@@ -8,6 +8,7 @@ use wf_types::trigger::{TriggerCondition, TriggerTemplate};
 /// time and means no capacity at runtime, so fixtures never emit it).
 pub(crate) fn event_template(name: &str, event_type: &str, max_triggers: u32) -> TriggerTemplate {
     TriggerTemplate {
+        producer: None,
         source_id: None,
         source_version: None,
         name: name.to_string(),

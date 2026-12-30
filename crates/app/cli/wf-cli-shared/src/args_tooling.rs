@@ -242,9 +242,9 @@ pub enum TemplateVersionSub {
 pub enum TriggerSub {
     /// List trigger templates.
     List {
-        /// Filter by trigger type (schedule, event, condition).
-        #[arg(long = "type", value_name = "TYPE")]
-        trigger_type: Option<String>,
+        /// Filter by derived classification (schedule, webhook, event, condition, conditionless).
+        #[arg(long = "classification", value_name = "CLASSIFICATION")]
+        classification: Option<String>,
         /// Filter by category.
         #[arg(long, value_name = "CATEGORY")]
         category: Option<String>,

@@ -246,7 +246,7 @@ impl Entity for wf_types::TriggerTemplateStorageMetadata {
     fn metadata(&self) -> Self::Metadata {
         serde_json::json!({
             "name": self.name,
-            "triggerType": self.trigger_type,
+            "classification": self.classification(),
             "category": self.category,
             "enabled": self.enabled,
             "revision": self.revision,
@@ -367,9 +367,12 @@ impl Entity for wf_types::TriggerExecutionStorageMetadata {
     fn metadata(&self) -> Self::Metadata {
         serde_json::json!({
             "triggerName": self.trigger_name,
-            "triggerType": self.trigger_type,
+            "producerSource": self.producer_source.map(|p| p.as_str().to_string()),
+            "fireId": self.fire_id,
             "event": self.event,
             "executionId": self.execution_id,
+            "agentLoopId": self.agent_loop_id,
+            "childExecutionId": self.child_execution_id,
             "workflowId": self.workflow_id,
             "triggeredAt": self.triggered_at,
             "outcome": self.outcome.as_str(),

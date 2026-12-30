@@ -75,18 +75,25 @@ struct FlakySummaryRunner {
 
 #[async_trait]
 impl SubworkflowRunner for FlakySummaryRunner {
-    async fn run(&self, _workflow_id: &str, _input: Value) -> WorkflowResult<Value> {
+    async fn run(
+        &self,
+        _workflow_id: &str,
+        _input: Value,
+    ) -> WorkflowResult<wf_workflow::SubworkflowRunOutput> {
         let attempt = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if attempt <= self.fail_first {
             return Err(WorkflowError::TriggerError(format!(
                 "stub summary failure {attempt}"
             )));
         }
-        Ok(serde_json::to_value(vec![text_message(
-            MessageRole::Assistant,
-            "compressed summary",
-        )])
-        .expect("message array serializes"))
+        Ok(wf_workflow::SubworkflowRunOutput {
+            execution_id: "test-subworkflow-exec".to_string(),
+            output: (serde_json::to_value(vec![text_message(
+                MessageRole::Assistant,
+                "compressed summary",
+            )])
+            .expect("message array serializes")),
+        })
     }
 }
 
@@ -98,16 +105,23 @@ struct HangingFirstRunner {
 
 #[async_trait]
 impl SubworkflowRunner for HangingFirstRunner {
-    async fn run(&self, _workflow_id: &str, _input: Value) -> WorkflowResult<Value> {
+    async fn run(
+        &self,
+        _workflow_id: &str,
+        _input: Value,
+    ) -> WorkflowResult<wf_workflow::SubworkflowRunOutput> {
         let attempt = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         if attempt == 1 {
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
-        Ok(serde_json::to_value(vec![text_message(
-            MessageRole::Assistant,
-            "compressed summary",
-        )])
-        .expect("message array serializes"))
+        Ok(wf_workflow::SubworkflowRunOutput {
+            execution_id: "test-subworkflow-exec".to_string(),
+            output: (serde_json::to_value(vec![text_message(
+                MessageRole::Assistant,
+                "compressed summary",
+            )])
+            .expect("message array serializes")),
+        })
     }
 }
 
@@ -176,7 +190,6 @@ async fn start_routed_compression_listener(
         ledger: None,
         hook_handler_registry: None,
         signal_bus: None,
-        timer_bindings: None,
         schedule_state_store: None,
         shutdown: CancellationToken::new(),
         compression_route: Some(CompressionRouteConfig {

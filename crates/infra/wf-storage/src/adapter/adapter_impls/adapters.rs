@@ -710,8 +710,16 @@ impl<S: Store + StoreExt> TriggerExecutionStorageAdapter for TriggerExecutionSto
         &self,
         execution_id: &str,
     ) -> Result<Vec<wf_types::TriggerExecutionStorageMetadata>, StorageError> {
-        let filter = QueryFilter::new().with_field("executionId", execution_id);
-        self.entity_store.list(Some(&filter)).await
+        // An execution's trigger history covers both directions: rows it
+        // emitted (execution_id) and rows that created it (child link,
+        // whose execution_id is the absent/emitting side). The metadata
+        // filter language has no cross-field OR, so filter in memory.
+        let mut rows = self.entity_store.list(None).await?;
+        rows.retain(|row| {
+            row.execution_id.as_deref() == Some(execution_id)
+                || row.child_execution_id.as_deref() == Some(execution_id)
+        });
+        Ok(rows)
     }
 
     async fn list_by_workflow(
@@ -919,11 +927,11 @@ impl<S: Store + StoreExt> TemplateUsageStorageAdapter for TemplateUsageStorage<S
 // ─── TriggerTemplateStorageAdapter ───
 
 impl<S: Store + StoreExt> TriggerTemplateStorageAdapter for TriggerTemplateStorage<S> {
-    async fn list_by_trigger_type(
+    async fn list_by_classification(
         &self,
-        trigger_type: &str,
+        classification: &str,
     ) -> Result<Vec<wf_types::TriggerTemplateStorageMetadata>, StorageError> {
-        let filter = QueryFilter::new().with_field("triggerType", trigger_type);
+        let filter = QueryFilter::new().with_field("classification", classification);
         self.entity_store.list(Some(&filter)).await
     }
 

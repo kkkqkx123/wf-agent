@@ -231,6 +231,7 @@ pub async fn build_reference_context(ctx: &ApiContext) -> ValidationContext {
                     val_ctx
                         .trigger_templates
                         .push(wf_types::trigger::TriggerTemplate {
+                            producer: None,
                             source_id: Some(meta.id.clone()),
                             source_version: meta.version.clone(),
                             name: meta.name.clone(),

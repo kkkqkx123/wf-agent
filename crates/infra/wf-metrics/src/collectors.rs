@@ -28,7 +28,7 @@ pub use deploy::{DeployJobMetricsCollector, DeployJobStats};
 pub use error::{ErrorMetricsCollector, ErrorStats};
 pub use event::{EventMetricsCollector, EventStats};
 pub use http::{HttpMetricsCollector, HttpUsageStats};
-pub use node::{NodeExecutionRecord, NodeMetricsCollector, NodeUsageStats};
+pub use node::{NodeExecutionRecord, NodeMetricsCollector, NodeTypePerformance, NodeUsageStats};
 pub use resource::{ResourceMetricsCollector, ResourceSample};
 pub use retry_budget::{
     RetryBudgetConsumptionSummary, RetryBudgetMetricsCollector, RetryBudgetOutcomes,

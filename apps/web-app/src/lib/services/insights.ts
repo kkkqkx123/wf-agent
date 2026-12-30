@@ -15,7 +15,7 @@ import type {
 type QueryRow = Record<string, string | number | null>;
 
 interface PerfNodeDto {
-	node?: string;
+	node_type?: string;
 	calls?: number;
 	avg_ms?: number;
 	p95_ms?: number;
@@ -24,7 +24,7 @@ interface PerfNodeDto {
 
 function toPerfNode(d: PerfNodeDto): PerfNode {
 	return {
-		node: d.node ?? '',
+		nodeType: d.node_type ?? '',
 		calls: d.calls ?? 0,
 		avgMs: d.avg_ms ?? 0,
 		p95Ms: d.p95_ms ?? 0,
@@ -128,7 +128,7 @@ export async function listInsightAuditReports(): Promise<AuditReport[]> {
 }
 
 /**
- * Fetch performance node list via the top-node aggregator.
+ * Fetch per-node-type performance stats via the top-node-types endpoint.
  */
 export async function listPerformanceNodes(): Promise<PerfNode[]> {
 	const data = await call<unknown>(client.GET('/api/v1/analysis/stats/top-node-types'));

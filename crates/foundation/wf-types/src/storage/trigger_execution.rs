@@ -37,6 +37,53 @@ impl std::fmt::Display for UnknownTriggerExecutionOutcome {
 
 impl std::error::Error for UnknownTriggerExecutionOutcome {}
 
+/// Producer that fed one trigger fire, as stamped on the triggering
+/// event metadata by the runtime scheduler / webhook gateway. Engine
+/// events (including hook audit fires) carry no producer stamp and read
+/// as `Event`; the builtin compression route reports through the
+/// ledger as `Engine`. This replaces the former free-text ledger
+/// `trigger_type`, which every writer filled differently.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum TriggerProducerSource {
+    Event,
+    Schedule,
+    Webhook,
+    Engine,
+}
+
+impl TriggerProducerSource {
+    /// Canonical wire representation (matches the serde `snake_case` rename).
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Event => "event",
+            Self::Schedule => "schedule",
+            Self::Webhook => "webhook",
+            Self::Engine => "engine",
+        }
+    }
+}
+
+impl std::fmt::Display for TriggerProducerSource {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+impl FromStr for TriggerProducerSource {
+    type Err = UnknownTriggerExecutionOutcome;
+
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "event" => Ok(Self::Event),
+            "schedule" => Ok(Self::Schedule),
+            "webhook" => Ok(Self::Webhook),
+            "engine" => Ok(Self::Engine),
+            other => Err(UnknownTriggerExecutionOutcome(other.to_string())),
+        }
+    }
+}
+
 impl FromStr for TriggerExecutionOutcome {
     type Err = UnknownTriggerExecutionOutcome;
 
@@ -61,9 +108,26 @@ pub struct TriggerExecutionStorageMetadata {
     pub template_id: Option<super::super::Id>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub template_version: Option<String>,
-    pub trigger_type: String,
+    /// Producer that fed this fire, from the event metadata stamp;
+    /// absent (legacy rows) reads as an event-bus fire.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer_source: Option<TriggerProducerSource>,
+    /// Producer fire identity (`<template>:<tick>` / caller `fire_id`)
+    /// shared with the governor budget key for execution-less fires.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fire_id: Option<String>,
     pub event: String,
+    /// Execution that emitted the triggering event (or the parent
+    /// execution for nested actions); absent for cold-start fires.
     pub execution_id: Option<super::super::Id>,
+    /// Agent loop that emitted the triggering event, when the emitter
+    /// was an agent loop rather than a workflow run.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_loop_id: Option<super::super::Id>,
+    /// Execution this fire created (cold-start workflow/agent runs and
+    /// nested child executions), when the action spawned one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_execution_id: Option<super::super::Id>,
     pub workflow_id: Option<super::super::Id>,
     pub outcome: TriggerExecutionOutcome,
     pub result: Option<Value>,

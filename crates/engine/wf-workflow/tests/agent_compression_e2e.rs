@@ -61,13 +61,16 @@ impl SubworkflowRunner for SummaryRunner {
         &self,
         _workflow_id: &str,
         _input: serde_json::Value,
-    ) -> WorkflowResult<serde_json::Value> {
-        Ok(serde_json::json!([{
-            "id": "m1",
-            "role": "assistant",
-            "content": {"type": "text", "text": "compressed summary"},
-            "timestamp": 0
-        }]))
+    ) -> WorkflowResult<wf_workflow::SubworkflowRunOutput> {
+        Ok(wf_workflow::SubworkflowRunOutput {
+            execution_id: "test-subworkflow-exec".to_string(),
+            output: (serde_json::json!([{
+                "id": "m1",
+                "role": "assistant",
+                "content": {"type": "text", "text": "compressed summary"},
+                "timestamp": 0
+            }])),
+        })
     }
 }
 
@@ -143,7 +146,8 @@ impl HookHandler for AgentCompressionHandler {
             else {
                 return;
             };
-            let compressed: Vec<Message> = serde_json::from_value(output).unwrap_or_default();
+            let compressed: Vec<Message> =
+                serde_json::from_value(output.output).unwrap_or_default();
             bus.publish(
                 wf_execution_shared::build_context_compression_completed_event(
                     execution_id.as_str(),

@@ -130,8 +130,8 @@ pub(super) async fn run_items(params: ChainRunParams) -> ChainRunOutput {
                             );
                             ItemOutcome::Failed(e.to_string())
                         }
-                        Ok(Ok(output)) => {
-                            match serde_json::from_value::<Vec<Message>>(output) {
+                        Ok(Ok(run_output)) => {
+                            match serde_json::from_value::<Vec<Message>>(run_output.output) {
                                 Ok(messages) if !messages.is_empty() => {
                                     ItemOutcome::Messages(messages)
                                 }
@@ -216,7 +216,7 @@ pub(crate) async fn run_single_with_retry(
     run_timeout_ms: u64,
     max_retries: u32,
     shutdown: &CancellationToken,
-) -> (u32, Result<Vec<Message>, SingleRunError>) {
+) -> (u32, Result<(Vec<Message>, String), SingleRunError>) {
     let max_attempts = max_retries.saturating_add(1);
     let mut attempts = 0u32;
     loop {
@@ -237,10 +237,14 @@ pub(crate) async fn run_single_with_retry(
                 warn!("Compression sub-workflow '{workflow_id}' failed: {e}");
                 Some(e.to_string())
             }
-            Some(Ok(Ok(output))) => match serde_json::from_value::<Vec<Message>>(output) {
-                Ok(messages) if !messages.is_empty() => return (attempts, Ok(messages)),
-                _ => Some("compression sub-workflow returned no messages".to_string()),
-            },
+            Some(Ok(Ok(run_output))) => {
+                match serde_json::from_value::<Vec<Message>>(run_output.output.clone()) {
+                    Ok(messages) if !messages.is_empty() => {
+                        return (attempts, Ok((messages, run_output.execution_id)));
+                    }
+                    _ => Some("compression sub-workflow returned no messages".to_string()),
+                }
+            }
         };
         if let Some(error) = failed {
             if attempts >= max_attempts {

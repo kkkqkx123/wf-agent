@@ -78,17 +78,24 @@ struct RecordingChainRunner {
 
 #[async_trait::async_trait]
 impl SubworkflowRunner for RecordingChainRunner {
-    async fn run(&self, workflow_id: &str, _input: Value) -> WorkflowResult<Value> {
+    async fn run(
+        &self,
+        workflow_id: &str,
+        _input: Value,
+    ) -> WorkflowResult<wf_workflow::SubworkflowRunOutput> {
         self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         self.workflow_ids
             .lock()
             .unwrap()
             .push(workflow_id.to_string());
-        Ok(serde_json::to_value(vec![text_message(
-            MessageRole::Assistant,
-            "repressed summary",
-        )])
-        .expect("message array serializes"))
+        Ok(wf_workflow::SubworkflowRunOutput {
+            execution_id: "test-subworkflow-exec".to_string(),
+            output: (serde_json::to_value(vec![text_message(
+                MessageRole::Assistant,
+                "repressed summary",
+            )])
+            .expect("message array serializes")),
+        })
     }
 }
 

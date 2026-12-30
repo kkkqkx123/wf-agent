@@ -47,21 +47,21 @@
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
 
 	const TABS = [
-		{ id: 'query', label: message('config.navigation.query') },
-		{ id: 'integrations', label: message('page.insights.tabIntegrations') },
 		{ id: 'audit', label: message('config.navigation.audit') },
+		{ id: 'integrations', label: message('page.insights.tabIntegrations') },
 		{ id: 'errors', label: message('config.navigation.errors') },
 		{ id: 'performance', label: message('config.navigation.performance') },
+		{ id: 'query', label: message('config.navigation.query') },
 	];
 
 	const requestedTab = parseListParams(page.url as unknown as URL).tab;
 	let tab = $state(
-		requestedTab && TABS.some((item) => item.id === requestedTab) ? requestedTab : 'query',
+		requestedTab && TABS.some((item) => item.id === requestedTab) ? requestedTab : 'audit',
 	);
 
 	$effect(() => {
 		gotoWithParams(page.url as unknown as URL, {
-			tab: tab === 'query' ? '' : tab,
+			tab: tab === 'audit' ? '' : tab,
 		});
 	});
 	let queryResult = $state<QueryResult>({
@@ -389,13 +389,6 @@
 	{refreshing}
 	onrefresh={() => void reload()}
 >
-	{#snippet actions()}
-		<Button variant="outline" size="sm" onclick={() => void exportAdhocQuery()}>
-			<Icon name="download" size="sm" />
-			{t('page.insights.export')}
-		</Button>
-	{/snippet}
-
 	{#snippet tabs(panelId: string)}
 		<Segmented items={TABS} bind:value={tab} {panelId} />
 	{/snippet}
@@ -412,6 +405,10 @@
 					<Button size="sm" disabled={queryBusy} onclick={() => void runAdhocQuery()}>
 						<Icon name="play" size="sm" />
 						{queryBusy ? t('page.insights.running') : t('page.insights.runQuery')}
+					</Button>
+					<Button variant="outline" size="sm" onclick={() => void exportAdhocQuery()}>
+						<Icon name="download" size="sm" />
+						{t('page.insights.export')}
 					</Button>
 					<span class="ml-auto text-micro tabular-nums text-muted-foreground">
 						{t('page.insights.elapsedMs', { ms: queryResult.elapsedMs })}
@@ -626,14 +623,14 @@
 			{:else}
 				<Card title={t('page.insights.nodePerformance')}>
 					<ul class="space-y-3">
-						{#each perfNodes as node (node.node)}
+						{#each perfNodes as perf (perf.nodeType)}
 							<li>
 								<div class="flex items-center justify-between gap-3 text-caption">
-									<span class="truncate font-mono">{node.node}</span>
+									<span class="truncate font-mono">{perf.nodeType}</span>
 									<span class="shrink-0 tabular-nums text-muted-foreground">
 										{t('page.insights.avgP95', {
-											avg: formatDuration(node.avgMs),
-											p95: formatDuration(node.p95Ms),
+											avg: formatDuration(perf.avgMs),
+											p95: formatDuration(perf.p95Ms),
 										})}
 									</span>
 								</div>
@@ -641,13 +638,13 @@
 									<span class="h-1.5 flex-1 overflow-hidden rounded-full bg-muted">
 										<span
 											class="block h-full rounded-full bg-chart-1"
-											style:width="{node.share * 100}%"
+											style:width="{perf.share * 100}%"
 										></span>
 									</span>
 									<span
 										class="w-10 shrink-0 text-right text-micro tabular-nums text-muted-foreground"
 									>
-										{Math.round(node.share * 100)}%
+										{Math.round(perf.share * 100)}%
 									</span>
 								</div>
 							</li>

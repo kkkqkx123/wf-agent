@@ -8,7 +8,7 @@ use crate::error::StorageError;
 pub struct TriggerTemplateListOptions {
     pub offset: Option<u64>,
     pub limit: Option<u64>,
-    pub trigger_type_filter: Option<String>,
+    pub classification_filter: Option<String>,
     pub name_filter: Option<String>,
     pub category_filter: Option<String>,
     pub enabled_filter: Option<bool>,
@@ -23,8 +23,8 @@ impl From<TriggerTemplateListOptions> for QueryFilter {
         if let Some(limit) = opts.limit {
             filter.add_op(FilterOp::Limit(limit));
         }
-        if let Some(value) = opts.trigger_type_filter {
-            filter.add_op(FilterOp::Eq("triggerType".into(), value));
+        if let Some(value) = opts.classification_filter {
+            filter.add_op(FilterOp::Eq("classification".into(), value));
         }
         if let Some(value) = opts.name_filter {
             filter.add_op(FilterOp::Eq("name".into(), value));
@@ -42,9 +42,9 @@ impl From<TriggerTemplateListOptions> for QueryFilter {
 pub trait TriggerTemplateStorageAdapter:
     BaseStorageAdapter<wf_types::TriggerTemplateStorageMetadata, TriggerTemplateListOptions>
 {
-    fn list_by_trigger_type<'a>(
+    fn list_by_classification<'a>(
         &'a self,
-        trigger_type: &'a str,
+        classification: &'a str,
     ) -> impl Future<Output = Result<Vec<wf_types::TriggerTemplateStorageMetadata>, StorageError>>
            + Send
            + 'a;

@@ -1,11 +1,11 @@
 //! Schedule (cron) and webhook producer specifications.
 //!
 //! The scheduler owns time and the gateway owns HTTP ingress; the types here
-//! own the validated shape both sides agree on. Custom resources declare them
-//! through `CustomTriggerCondition`; the registrar stores the validated spec
-//! as JSON under [`SCHEDULE_SPEC_METADATA_KEY`] / [`WEBHOOK_SPEC_METADATA_KEY`]
-//! in `TriggerTemplate.metadata`, and the scheduler / gateway read it back.
-//! Conditions themselves still translate to `NODE_CUSTOM_EVENT` through
+//! own the validated shape both sides agree on. A producer is a typed field
+//! on the trigger template itself ([`TriggerProducer`]): the scheduler and
+//! the gateway read it back from the live template, and storage round-trips
+//! carry it because it is part of the persisted definition. Conditions
+//! themselves still translate to `NODE_CUSTOM_EVENT` through
 //! `TriggerSource::translate_schedule_to_condition` /
 //! `translate_webhook_to_condition`, reusing the competition scope keys.
 //!
@@ -18,10 +18,6 @@
 use chrono::{DateTime, Datelike, FixedOffset, Local, TimeZone, Timelike, Utc};
 use serde::{Deserialize, Serialize};
 
-/// Metadata key holding the validated [`ScheduleSpec`] JSON of a template.
-pub const SCHEDULE_SPEC_METADATA_KEY: &str = "schedule_spec";
-/// Metadata key holding the validated [`WebhookSpec`] JSON of a template.
-pub const WEBHOOK_SPEC_METADATA_KEY: &str = "webhook_spec";
 /// Metadata key carrying the scheduler/webhook fire identity for idempotency
 /// and for the execution-creating quota key (`<name>:<fire_id>`).
 pub const FIRE_ID_METADATA_KEY: &str = "fire_id";
@@ -44,10 +40,10 @@ pub enum ScheduleMisfirePolicy {
     FireAll,
 }
 
-/// Where a schedule tick is routed.
+/// Where a producer (schedule tick or webhook ingress) is routed.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
-pub enum ScheduleTarget {
+pub enum TriggerTarget {
     /// The tick names a live execution resolved at fire time through the
     /// runtime timer-binding table (`schedule_name -> execution_id`).
     #[default]
@@ -64,7 +60,7 @@ pub enum ScheduleTarget {
     },
 }
 
-impl ScheduleTarget {
+impl TriggerTarget {
     /// Whether this target needs an execution-creating trigger action.
     pub fn is_creating(&self) -> bool {
         matches!(self, Self::Create { .. })
@@ -97,7 +93,7 @@ pub struct ScheduleSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tz: Option<String>,
     #[serde(default)]
-    pub target: ScheduleTarget,
+    pub target: TriggerTarget,
     #[serde(default)]
     pub misfire: ScheduleMisfirePolicy,
     #[serde(default = "default_enabled")]
@@ -144,12 +140,11 @@ pub enum WebhookAuth {
     Token { token: String },
 }
 
-/// Validated webhook ingress specification.
+/// Validated webhook ingress specification. The mounted route is
+/// `POST /api/v1/webhooks/{name}` where the name is the template name, so
+/// the mount point needs no second path field to stay unique.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WebhookSpec {
-    /// Mounted as `POST /api/v1/hooks/{name}`; globally unique across
-    /// templates (validated at registration).
-    pub path: String,
     #[serde(default)]
     pub auth: WebhookAuth,
     /// Body keys copied into the published event metadata (absent copies the
@@ -157,18 +152,12 @@ pub struct WebhookSpec {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub input_mapping: Option<Vec<String>>,
     #[serde(default)]
-    pub target: ScheduleTarget,
+    pub target: TriggerTarget,
 }
 
 impl WebhookSpec {
-    /// Validate path shape, auth completeness and target.
+    /// Validate auth completeness and target.
     pub fn validate(&self, trigger_name: &str) -> Result<(), String> {
-        if self.path.trim().is_empty() || !self.path.starts_with('/') {
-            return Err(format!(
-                "trigger '{}' has an invalid webhook path '{}': must start with '/'",
-                trigger_name, self.path
-            ));
-        }
         if let WebhookAuth::Token { token } = &self.auth {
             if token.trim().is_empty() {
                 return Err(format!(
@@ -196,6 +185,84 @@ impl WebhookSpec {
         }
         self.target.validate(trigger_name)?;
         Ok(())
+    }
+}
+
+/// External producer attached to a trigger template: how events for this
+/// subscription enter the bus. Absence means an ordinary event subscription
+/// whose condition is authored directly; presence derives the condition
+/// (the producer signal translated to `NODE_CUSTOM_EVENT` under the
+/// template name) and is validated together with the target/action pairing
+/// at registration. The scheduler (cron) and the webhook gateway are the
+/// two producers; both publish through `TriggerSource::translate_*` so
+/// producer templates reuse the event competition scopes.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", content = "spec", rename_all = "snake_case")]
+pub enum TriggerProducer {
+    Schedule(ScheduleSpec),
+    Webhook(WebhookSpec),
+}
+
+impl TriggerProducer {
+    /// Where fires of this producer are routed.
+    pub fn target(&self) -> &TriggerTarget {
+        match self {
+            Self::Schedule(spec) => &spec.target,
+            Self::Webhook(spec) => &spec.target,
+        }
+    }
+
+    /// The subscription condition this producer derives for the named
+    /// template: the producer signal becomes a `NODE_CUSTOM_EVENT` whose
+    /// secondary discriminator is the template name.
+    pub fn condition(&self, template_name: &str) -> super::TriggerCondition {
+        match self {
+            Self::Schedule(_) => {
+                super::TriggerSource::translate_schedule_to_condition(template_name)
+            }
+            Self::Webhook(_) => super::TriggerSource::translate_webhook_to_condition(template_name),
+        }
+    }
+
+    /// Validate the producer spec and its pairing with the template action:
+    /// a creation target needs an execution-creating action, an
+    /// execution-scoped target needs a contextual one. Execution-scoped
+    /// schedules are rejected outright: no definition surface binds a
+    /// schedule name to a live execution yet, so such a tick would register
+    /// as a template that can never fire. Execution-scoped webhooks stay
+    /// valid because the request body names the live execution.
+    pub fn validate_for_registration(
+        &self,
+        trigger_name: &str,
+        action: Option<&super::TriggerAction>,
+    ) -> Result<(), String> {
+        match self {
+            Self::Schedule(spec) => {
+                spec.validate(trigger_name)?;
+                if matches!(spec.target, TriggerTarget::ExecutionScoped) {
+                    return Err(format!(
+                        "trigger '{trigger_name}' declares an execution-scoped schedule, but no definition surface binds a schedule to a live execution yet; use a Create target for cron producers (webhook producers may stay execution-scoped)"
+                    ));
+                }
+            }
+            Self::Webhook(spec) => spec.validate(trigger_name)?,
+        }
+        let target = self.target();
+        if let Some(action) = action {
+            match (target.is_creating(), action.is_execution_creating()) {
+                (true, false) => Err(format!(
+                    "trigger '{trigger_name}' targets creation but its action '{}' needs an emitting execution; use an execution-creating action (execute_workflow / execute_agent)",
+                    action.action_name()
+                )),
+                (false, true) => Err(format!(
+                    "trigger '{trigger_name}' targets a live execution but its action '{}' cold-starts a fresh run; use a creation target or an execution-scoped action",
+                    action.action_name()
+                )),
+                _ => Ok(()),
+            }
+        } else {
+            Ok(())
+        }
     }
 }
 
@@ -515,19 +582,19 @@ mod tests {
 
     #[test]
     fn creation_target_requires_exactly_one_backend() {
-        let good = ScheduleTarget::Create {
+        let good = TriggerTarget::Create {
             workflow_id: Some("w".to_string()),
             agent_id: None,
             input: None,
         };
         assert!(good.validate("t").is_ok());
-        let bad = ScheduleTarget::Create {
+        let bad = TriggerTarget::Create {
             workflow_id: Some("w".to_string()),
             agent_id: Some("a".to_string()),
             input: None,
         };
         assert!(bad.validate("t").is_err());
-        let empty = ScheduleTarget::Create {
+        let empty = TriggerTarget::Create {
             workflow_id: None,
             agent_id: None,
             input: None,
@@ -538,18 +605,59 @@ mod tests {
     #[test]
     fn webhook_spec_validation() {
         let spec = WebhookSpec {
-            path: "/hooks/deploy".to_string(),
             auth: WebhookAuth::Token {
                 token: "secret".to_string(),
             },
             input_mapping: None,
-            target: ScheduleTarget::ExecutionScoped,
+            target: TriggerTarget::ExecutionScoped,
         };
         assert!(spec.validate("hook").is_ok());
         let bad = WebhookSpec {
-            path: "hooks/deploy".to_string(),
+            auth: WebhookAuth::Token {
+                token: String::new(),
+            },
             ..spec.clone()
         };
         assert!(bad.validate("hook").is_err());
+    }
+
+    #[test]
+    fn producer_rejects_execution_scoped_schedule_and_mismatched_action() {
+        let scoped = TriggerProducer::Schedule(ScheduleSpec {
+            cron: "0 2 * * *".to_string(),
+            tz: None,
+            target: TriggerTarget::ExecutionScoped,
+            misfire: ScheduleMisfirePolicy::Skip,
+            enabled: true,
+        });
+        assert!(
+            scoped.validate_for_registration("t", None).is_err(),
+            "execution-scoped schedules have no binding surface yet"
+        );
+        let creating = TriggerProducer::Webhook(WebhookSpec {
+            auth: WebhookAuth::None,
+            input_mapping: None,
+            target: TriggerTarget::Create {
+                workflow_id: Some("w".to_string()),
+                agent_id: None,
+                input: None,
+            },
+        });
+        let contextual = super::super::TriggerAction::SetVariable {
+            variable_name: "x".to_string(),
+            value: serde_json::json!(1),
+        };
+        assert!(creating
+            .validate_for_registration("t", Some(&contextual))
+            .is_err());
+        let cold = super::super::TriggerAction::ExecuteWorkflow {
+            workflow_id: "w".to_string(),
+            input: None,
+            timeout: None,
+        };
+        assert!(creating.validate_for_registration("t", Some(&cold)).is_ok());
+        let condition = creating.condition("deploy");
+        assert_eq!(condition.event_type, "NODE_CUSTOM_EVENT");
+        assert_eq!(condition.event_name.as_deref(), Some("deploy"));
     }
 }

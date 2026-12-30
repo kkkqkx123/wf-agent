@@ -258,10 +258,10 @@ mod tests {
     async fn works_for_other_adapter_types() {
         let ctx = StorageContext::new_memory();
         let template = wf_types::TriggerTemplateStorageMetadata {
+            producer: None,
             revision: 0,
             id: "tr-1".into(),
             name: "on push".into(),
-            trigger_type: "event".into(),
             description: None,
             version: None,
             category: None,

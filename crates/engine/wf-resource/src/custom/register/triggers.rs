@@ -16,43 +16,6 @@ fn now_ts() -> i64 {
         .unwrap_or(0)
 }
 
-/// The producer target and the trigger action must agree: a creation target
-/// publishes events without an `execution_id`, which only execution-creating
-/// actions can run; an execution-scoped target binds a live execution, where
-/// a cold-start action has nothing to anchor to.
-fn check_target_action_match(
-    trigger_name: &str,
-    target: &wf_types::trigger::ScheduleTarget,
-    action: Option<&wf_types::trigger::TriggerAction>,
-) -> Result<(), String> {
-    let Some(action) = action else {
-        return Ok(());
-    };
-    match (target.is_creating(), action.is_execution_creating()) {
-        (true, false) => Err(format!(
-            "trigger '{}' targets creation but its action '{}' needs an emitting execution; use an execution-creating action (execute_workflow / execute_agent)",
-            trigger_name,
-            action.action_name()
-        )),
-        (false, true) => Err(format!(
-            "trigger '{}' targets a live execution but its action '{}' cold-starts a fresh run; use a creation target or an execution-scoped action",
-            trigger_name,
-            action.action_name()
-        )),
-        _ => Ok(()),
-    }
-}
-
-/// Webhook path declared by a registered template, if any.
-fn template_webhook_path(template: &TriggerTemplate) -> Option<&str> {
-    template
-        .metadata
-        .as_ref()?
-        .get(wf_types::trigger::WEBHOOK_SPEC_METADATA_KEY)?
-        .get("path")?
-        .as_str()
-}
-
 pub fn register_custom_triggers(
     registry: &ConcurrentRegistry<TriggerTemplate>,
     triggers: Vec<CustomTriggerDefinition>,
@@ -74,7 +37,7 @@ pub fn register_custom_triggers(
             ));
             continue;
         }
-        let (condition, producer_spec, producer_enabled) = match &t.condition {
+        let (condition, producer, producer_enabled) = match &t.condition {
             // Custom event triggers match `NODE_CUSTOM_EVENT` events by their
             // concrete `event_name`.
             CustomTriggerCondition::Event { value } => (
@@ -89,11 +52,10 @@ pub fn register_custom_triggers(
                 None,
                 None,
             ),
-            // Schedules are fed by the runtime scheduler: validate the cron
-            // expression, timezone and target here; the condition reuses the
-            // event competition scope keys through
-            // `translate_schedule_to_condition`, and the validated spec
-            // travels in the template metadata for the scheduler to read.
+            // Schedules are fed by the runtime scheduler: the typed
+            // producer carries the validated spec on the template itself;
+            // the condition reuses the event competition scope keys through
+            // `translate_schedule_to_condition`.
             CustomTriggerCondition::Schedule {
                 cron,
                 tz,
@@ -101,71 +63,45 @@ pub fn register_custom_triggers(
                 misfire,
                 enabled,
             } => {
-                let spec = wf_types::trigger::ScheduleSpec {
-                    cron: cron.clone(),
-                    tz: tz.clone(),
-                    target: target.clone(),
-                    misfire: *misfire,
-                    enabled: *enabled,
-                };
-                if let Err(e) = spec.validate(&t.name) {
+                let producer =
+                    wf_types::trigger::TriggerProducer::Schedule(wf_types::trigger::ScheduleSpec {
+                        cron: cron.clone(),
+                        tz: tz.clone(),
+                        target: target.clone(),
+                        misfire: *misfire,
+                        enabled: *enabled,
+                    });
+                if let Err(e) = producer.validate_for_registration(&t.name, t.action.as_ref()) {
                     total.merge(Summary::err(&t.name, e));
                     continue;
                 }
-                if let Err(e) = check_target_action_match(&t.name, target, t.action.as_ref()) {
-                    total.merge(Summary::err(&t.name, e));
-                    continue;
-                }
-                let condition =
-                    wf_types::trigger::TriggerSource::translate_schedule_to_condition(&t.name);
-                let spec_json = serde_json::to_value(&spec).unwrap_or(serde_json::Value::Null);
-                (
-                    condition,
-                    Some((
-                        wf_types::trigger::SCHEDULE_SPEC_METADATA_KEY.to_string(),
-                        spec_json,
-                    )),
-                    Some(*enabled),
-                )
+                let condition = producer.condition(&t.name);
+                (condition, Some(producer), Some(*enabled))
             }
-            // Webhooks are fed by the server ingress gateway: validate path
-            // shape, auth completeness and target; path uniqueness is checked
-            // against already-registered templates below.
+            // Webhooks are fed by the server ingress gateway at
+            // `POST /api/v1/webhooks/{name}`; the typed producer carries
+            // auth, input mapping and target on the template itself.
             CustomTriggerCondition::Webhook {
-                path,
                 auth,
                 input_mapping,
                 target,
             } => {
-                let spec = wf_types::trigger::WebhookSpec {
-                    path: path.clone(),
-                    auth: auth.clone(),
-                    input_mapping: input_mapping.clone(),
-                    target: target.clone(),
-                };
-                if let Err(e) = spec.validate(&t.name) {
+                let producer =
+                    wf_types::trigger::TriggerProducer::Webhook(wf_types::trigger::WebhookSpec {
+                        auth: auth.clone(),
+                        input_mapping: input_mapping.clone(),
+                        target: target.clone(),
+                    });
+                if let Err(e) = producer.validate_for_registration(&t.name, t.action.as_ref()) {
                     total.merge(Summary::err(&t.name, e));
                     continue;
                 }
-                if let Err(e) = check_target_action_match(&t.name, target, t.action.as_ref()) {
-                    total.merge(Summary::err(&t.name, e));
-                    continue;
-                }
-                let condition =
-                    wf_types::trigger::TriggerSource::translate_webhook_to_condition(&t.name);
-                let spec_json = serde_json::to_value(&spec).unwrap_or(serde_json::Value::Null);
-                (
-                    condition,
-                    Some((
-                        wf_types::trigger::WEBHOOK_SPEC_METADATA_KEY.to_string(),
-                        spec_json,
-                    )),
-                    None,
-                )
+                let condition = producer.condition(&t.name);
+                (condition, Some(producer), None)
             }
         };
 
-        let mut metadata: HashMap<String, serde_json::Value> = t
+        let metadata_map: HashMap<String, serde_json::Value> = t
             .metadata
             .and_then(|m| match m {
                 serde_json::Value::Object(obj) => {
@@ -175,16 +111,14 @@ pub fn register_custom_triggers(
                 _ => None,
             })
             .unwrap_or_default();
-        if let Some((key, value)) = producer_spec {
-            metadata.insert(key, value);
-        }
-        let metadata = if metadata.is_empty() {
+        let metadata = if metadata_map.is_empty() {
             None
         } else {
-            Some(metadata)
+            Some(metadata_map)
         };
 
         let template = TriggerTemplate {
+            producer,
             source_id: None,
             source_version: None,
             name: t.name.clone(),
@@ -219,32 +153,6 @@ pub fn register_custom_triggers(
         .iter()
         .filter_map(|key| registry.get(key).map(|t| t.as_ref().clone()))
         .collect();
-    // Webhook paths are globally unique: a second template claiming an
-    // already-mounted path would shadow ingress routing.
-    let mut webhook_paths: HashMap<String, String> = HashMap::new();
-    for template in &existing {
-        if let Some(path) = template_webhook_path(template) {
-            webhook_paths.insert(path.to_string(), template.name.clone());
-        }
-    }
-    let mut candidates_without_path_conflict: Vec<TriggerTemplate> = Vec::new();
-    for template in candidates {
-        if let Some(path) = template_webhook_path(&template) {
-            if let Some(owner) = webhook_paths.get(path) {
-                total.merge(Summary::err(
-                    &template.name,
-                    format!(
-                        "webhook path '{}' is already claimed by trigger '{}'; paths must be globally unique",
-                        path, owner
-                    ),
-                ));
-                continue;
-            }
-            webhook_paths.insert(path.to_string(), template.name.clone());
-        }
-        candidates_without_path_conflict.push(template);
-    }
-    let candidates = candidates_without_path_conflict;
     // Unified registration entry: single-template shape (already applied
     // per candidate above, re-checked idempotently) plus the merged-set
     // scope check.
@@ -378,7 +286,7 @@ mod tests {
             condition: CustomTriggerCondition::Schedule {
                 cron: "0 2 * * *".to_string(),
                 tz: Some("UTC".to_string()),
-                target: wf_types::trigger::ScheduleTarget::Create {
+                target: wf_types::trigger::TriggerTarget::Create {
                     workflow_id: Some("nightly_flow".to_string()),
                     agent_id: None,
                     input: None,
@@ -395,10 +303,9 @@ mod tests {
         };
         let webhook = CustomTriggerDefinition {
             condition: CustomTriggerCondition::Webhook {
-                path: "/hooks/x".to_string(),
                 auth: wf_types::trigger::WebhookAuth::None,
                 input_mapping: None,
-                target: wf_types::trigger::ScheduleTarget::Create {
+                target: wf_types::trigger::TriggerTarget::Create {
                     workflow_id: None,
                     agent_id: Some("child".to_string()),
                     input: None,
@@ -424,22 +331,23 @@ mod tests {
         let condition = cron_template.condition.as_ref().unwrap();
         assert_eq!(condition.event_type, "NODE_CUSTOM_EVENT");
         assert_eq!(condition.event_name.as_deref(), Some("cron-trigger"));
-        let spec = cron_template
-            .metadata
-            .as_ref()
-            .and_then(|m| m.get(wf_types::trigger::SCHEDULE_SPEC_METADATA_KEY))
-            .expect("schedule spec stored");
-        assert_eq!(spec["cron"], serde_json::json!("0 2 * * *"));
+        let Some(wf_types::trigger::TriggerProducer::Schedule(spec)) = &cron_template.producer
+        else {
+            panic!("schedule producer stored on template");
+        };
+        assert_eq!(spec.cron, "0 2 * * *");
         let hook_template = regs
             .trigger_templates
             .get("hook-trigger")
             .expect("webhook registered");
-        let hook_spec = hook_template
-            .metadata
-            .as_ref()
-            .and_then(|m| m.get(wf_types::trigger::WEBHOOK_SPEC_METADATA_KEY))
-            .expect("webhook spec stored");
-        assert_eq!(hook_spec["path"], serde_json::json!("/hooks/x"));
+        assert!(
+            matches!(
+                &hook_template.producer,
+                Some(wf_types::trigger::TriggerProducer::Webhook(_))
+            ),
+            "webhook producer stored on template"
+        );
+        assert!(hook_template.metadata.is_none());
     }
 
     #[test]
@@ -449,7 +357,7 @@ mod tests {
             condition: CustomTriggerCondition::Schedule {
                 cron: "not a cron".to_string(),
                 tz: None,
-                target: wf_types::trigger::ScheduleTarget::ExecutionScoped,
+                target: wf_types::trigger::TriggerTarget::ExecutionScoped,
                 misfire: wf_types::trigger::ScheduleMisfirePolicy::Skip,
                 enabled: true,
             },
@@ -459,27 +367,40 @@ mod tests {
             condition: CustomTriggerCondition::Schedule {
                 cron: "0 2 * * *".to_string(),
                 tz: Some("Asia/Shanghai".to_string()),
-                target: wf_types::trigger::ScheduleTarget::ExecutionScoped,
+                target: wf_types::trigger::TriggerTarget::ExecutionScoped,
                 misfire: wf_types::trigger::ScheduleMisfirePolicy::Skip,
                 enabled: true,
             },
             ..event_trigger("bad-tz")
         };
-        let bad_path = CustomTriggerDefinition {
+        let bad_auth = CustomTriggerDefinition {
             condition: CustomTriggerCondition::Webhook {
-                path: "hooks/x".to_string(),
-                auth: wf_types::trigger::WebhookAuth::None,
+                auth: wf_types::trigger::WebhookAuth::Token {
+                    token: String::new(),
+                },
                 input_mapping: None,
-                target: wf_types::trigger::ScheduleTarget::ExecutionScoped,
+                target: wf_types::trigger::TriggerTarget::ExecutionScoped,
             },
-            ..event_trigger("bad-path")
+            ..event_trigger("bad-auth")
+        };
+        // Execution-scoped schedules have no binding surface yet and are
+        // rejected instead of registering a template that can never fire.
+        let scoped_schedule = CustomTriggerDefinition {
+            condition: CustomTriggerCondition::Schedule {
+                cron: "0 2 * * *".to_string(),
+                tz: None,
+                target: wf_types::trigger::TriggerTarget::ExecutionScoped,
+                misfire: wf_types::trigger::ScheduleMisfirePolicy::Skip,
+                enabled: true,
+            },
+            ..event_trigger("scoped-schedule")
         };
         // Creation target with an execution-scoped action never fires.
         let mismatched = CustomTriggerDefinition {
             condition: CustomTriggerCondition::Schedule {
                 cron: "0 2 * * *".to_string(),
                 tz: None,
-                target: wf_types::trigger::ScheduleTarget::Create {
+                target: wf_types::trigger::TriggerTarget::Create {
                     workflow_id: Some("w".to_string()),
                     agent_id: None,
                     input: None,
@@ -491,10 +412,16 @@ mod tests {
         };
         let summary = register_custom_triggers(
             &regs.trigger_templates,
-            vec![bad_cron, bad_tz, bad_path, mismatched],
+            vec![bad_cron, bad_tz, bad_auth, scoped_schedule, mismatched],
             false,
         );
-        for id in ["bad-cron", "bad-tz", "bad-path", "mismatched"] {
+        for id in [
+            "bad-cron",
+            "bad-tz",
+            "bad-auth",
+            "scoped-schedule",
+            "mismatched",
+        ] {
             assert!(
                 summary.failed.iter().any(|f| f.id == id),
                 "{:?}",
@@ -505,14 +432,15 @@ mod tests {
     }
 
     #[test]
-    fn duplicate_webhook_path_is_rejected() {
+    fn scoped_webhooks_mount_by_template_name_without_path_state() {
+        // Webhook mounts are keyed by template name, so two scoped
+        // webhooks coexist without any path bookkeeping.
         let regs = ResourceRegistries::new();
         let first = CustomTriggerDefinition {
             condition: CustomTriggerCondition::Webhook {
-                path: "/hooks/shared".to_string(),
                 auth: wf_types::trigger::WebhookAuth::None,
                 input_mapping: None,
-                target: wf_types::trigger::ScheduleTarget::ExecutionScoped,
+                target: wf_types::trigger::TriggerTarget::ExecutionScoped,
             },
             ..event_trigger("first-hook")
         };
@@ -520,15 +448,15 @@ mod tests {
         assert!(summary.failed.is_empty(), "{:?}", summary.failed);
         let second = CustomTriggerDefinition {
             condition: CustomTriggerCondition::Webhook {
-                path: "/hooks/shared".to_string(),
                 auth: wf_types::trigger::WebhookAuth::None,
                 input_mapping: None,
-                target: wf_types::trigger::ScheduleTarget::ExecutionScoped,
+                target: wf_types::trigger::TriggerTarget::ExecutionScoped,
             },
             ..event_trigger("second-hook")
         };
         let summary = register_custom_triggers(&regs.trigger_templates, vec![second], false);
-        assert!(summary.failed.iter().any(|f| f.id == "second-hook"));
-        assert!(!regs.trigger_templates.has("second-hook"));
+        assert!(summary.failed.is_empty(), "{:?}", summary.failed);
+        assert!(regs.trigger_templates.has("first-hook"));
+        assert!(regs.trigger_templates.has("second-hook"));
     }
 }

@@ -145,7 +145,6 @@ async fn context_compression_chain_end_to_end() {
         ledger: None,
         hook_handler_registry: None,
         signal_bus: None,
-        timer_bindings: None,
         schedule_state_store: None,
         shutdown: CancellationToken::new(),
         compression_route: Some(CompressionRouteConfig {

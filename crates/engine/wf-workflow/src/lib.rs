@@ -127,8 +127,8 @@ pub use stream::{
     WorkflowStreamKind, WorkflowStreamSubscription,
 };
 pub use trigger::{
-    SubworkflowRunner, TriggerActionRunner, TriggerEventListener, TriggerStateRecord,
-    TriggerStateRegistry, TriggerTemplateRegistry,
+    SubworkflowRunOutput, SubworkflowRunner, TriggerActionRunner, TriggerEventListener,
+    TriggerStateRecord, TriggerStateRegistry, TriggerTemplateRegistry,
 };
 pub use types::WorkflowExecutionParams as WorkflowExecutionParamsType;
 pub use validation::{format_validation_report, GraphValidator};

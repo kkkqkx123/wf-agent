@@ -814,7 +814,6 @@ impl Runtime {
         });
         let execution_contexts = trigger_subsystem.execution_contexts;
         let trigger_state_registry = trigger_subsystem.trigger_state_registry;
-        let timer_bindings = trigger_subsystem.timer_bindings;
         let listener = trigger_subsystem.listener;
 
         // Stage 7: file-checkpoint stack (manager + manual watcher + GC
@@ -918,7 +917,6 @@ impl Runtime {
             trigger_listener_shutdown: Some(listener.shutdown),
             trigger_listener_handle: Some(listener.handle),
             trigger_state_registry,
-            timer_bindings,
             hook_handler_registry,
             signal_bus: signal_bus.clone(),
             agent_registry,

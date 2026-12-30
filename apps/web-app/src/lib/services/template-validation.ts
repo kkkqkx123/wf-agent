@@ -32,11 +32,17 @@ function missingFieldChecks(kind: TemplateKind, record: Record<string, unknown>)
 	if (typeof record.name !== 'string' || !record.name.trim()) {
 		checks.push({ field: 'name', message: 'name: required' });
 	}
-	if (
-		kind === 'trigger' &&
-		(typeof record.trigger_type !== 'string' || !record.trigger_type.trim())
-	) {
-		checks.push({ field: 'trigger_type', message: 'trigger_type: required' });
+	if (kind === 'trigger') {
+		const hasProducer =
+			typeof record.producer === 'object' && record.producer !== null;
+		const hasCondition =
+			typeof record.condition === 'object' && record.condition !== null;
+		if (!hasProducer && !hasCondition) {
+			checks.push({
+				field: 'condition',
+				message: 'condition: required (or a producer spec)',
+			});
+		}
 	}
 	if (kind === 'node' && (typeof record.node_type !== 'string' || !record.node_type.trim())) {
 		checks.push({ field: 'node_type', message: 'node_type: required' });

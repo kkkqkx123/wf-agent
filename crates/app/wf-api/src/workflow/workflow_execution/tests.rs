@@ -1083,9 +1083,9 @@ async fn directory_bindings_resolve_on_execute_and_guard_fails_closed() {
 
 fn trigger_stored(event_type: &str, version: &str) -> wf_types::TriggerTemplateStorageMetadata {
     wf_types::TriggerTemplateStorageMetadata {
+        producer: None,
         id: "tt-1".into(),
         name: "guard".into(),
-        trigger_type: "event".into(),
         description: None,
         version: Some(version.into()),
         category: None,

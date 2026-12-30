@@ -13,10 +13,17 @@ async fn compression_fire_takes_over_immediately() {
     struct StuckRunner(Arc<AtomicBool>);
     #[async_trait]
     impl SubworkflowRunner for StuckRunner {
-        async fn run(&self, _workflow_id: &str, _input: Value) -> WorkflowResult<Value> {
+        async fn run(
+            &self,
+            _workflow_id: &str,
+            _input: Value,
+        ) -> WorkflowResult<wf_workflow::SubworkflowRunOutput> {
             self.0.store(true, Ordering::SeqCst);
             tokio::time::sleep(Duration::from_secs(10)).await;
-            Ok(Value::Null)
+            Ok(wf_workflow::SubworkflowRunOutput {
+                execution_id: "test-subworkflow-exec".to_string(),
+                output: (Value::Null),
+            })
         }
     }
 
@@ -175,7 +182,6 @@ async fn routed_compression_end_to_end_via_listener() {
         ledger: None,
         hook_handler_registry: None,
         signal_bus: None,
-        timer_bindings: None,
         schedule_state_store: None,
         shutdown: CancellationToken::new(),
         compression_route: Some(CompressionRouteConfig {

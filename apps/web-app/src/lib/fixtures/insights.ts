@@ -328,43 +328,47 @@ export const errorAnalyses: ErrorAnalysis[] = [
 	},
 ];
 
+/**
+ * Per-node-type performance as `/analysis/stats/top-node-types` reports it:
+ * rows aggregate the duration histogram by node type and `share` is the
+ * fraction of recorded calls, not of total time.
+ */
 export const perfNodes: PerfNode[] = [
 	{
-		node: 'integration-test',
-		calls: 148,
-		avgMs: 262_000,
-		p95Ms: 410_000,
-		share: 0.34,
+		nodeType: 'SCRIPT',
+		calls: 322,
+		avgMs: 900,
+		p95Ms: 2_400,
+		share: 0.44,
 	},
 	{
-		node: 'build-bundle',
-		calls: 148,
-		avgMs: 188_000,
-		p95Ms: 260_000,
-		share: 0.24,
+		nodeType: 'LLM',
+		calls: 214,
+		avgMs: 6_800,
+		p95Ms: 14_200,
+		share: 0.29,
 	},
 	{
-		node: 'prompt-sweep',
-		calls: 76,
-		avgMs: 154_000,
-		p95Ms: 298_000,
+		nodeType: 'HTTP',
+		calls: 130,
+		avgMs: 350,
+		p95Ms: 1_200,
 		share: 0.18,
 	},
 	{
-		node: 'publish-artifact',
-		calls: 142,
-		avgMs: 74_000,
-		p95Ms: 132_000,
-		share: 0.11,
+		nodeType: 'AGENT_LOOP',
+		calls: 48,
+		avgMs: 15_400,
+		p95Ms: 41_000,
+		share: 0.07,
 	},
 	{
-		node: 'collect-logs',
-		calls: 61,
-		avgMs: 42_000,
-		p95Ms: 88_000,
-		share: 0.08,
+		nodeType: 'APPROVAL',
+		calls: 12,
+		avgMs: 60_000,
+		p95Ms: 180_000,
+		share: 0.02,
 	},
-	{ node: 'checkout', calls: 148, avgMs: 18_000, p95Ms: 34_000, share: 0.05 },
 ];
 
 export const events: EventRecord[] = [
@@ -374,7 +378,7 @@ export const events: EventRecord[] = [
 		source: 'exec-7f31c2a9',
 		at: minutesAgo(14),
 		executionId: 'exec-7f31c2a9',
-		payload: '{"trigger":"schedule:daily-0200"}',
+		payload: '{"trigger":"nightly-build","producer_source":"schedule"}',
 	},
 	{
 		id: 'evt-2',

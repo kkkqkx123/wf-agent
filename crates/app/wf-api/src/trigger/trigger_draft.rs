@@ -90,10 +90,10 @@ mod tests {
 
     fn draft_template(id: &str) -> wf_types::TriggerTemplateStorageMetadata {
         wf_types::TriggerTemplateStorageMetadata {
+            producer: None,
             revision: 0,
             id: id.into(),
             name: format!("draft-{id}"),
-            trigger_type: "event".into(),
             description: None,
             version: None,
             category: None,

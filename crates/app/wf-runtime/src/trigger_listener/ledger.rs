@@ -91,14 +91,36 @@ pub(crate) async fn record_trigger_execution(
     let Some(storage) = ledger.storage.as_ref() else {
         return;
     };
+    // Producer and fire identity travel on the triggering event's
+    // metadata (stamped by the scheduler / webhook gateway); engine
+    // events carry no stamp and read as plain event-bus fires. The
+    // emitting execution stays in `execution_id`; a child the action
+    // created goes to `child_execution_id` so parent-side history and
+    // cold-start origin lookups both resolve.
+    let producer_source = event
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get(wf_types::trigger::PRODUCER_SOURCE_METADATA_KEY))
+        .and_then(|value| value.as_str())
+        .and_then(|source| source.parse::<wf_types::TriggerProducerSource>().ok())
+        .unwrap_or(wf_types::TriggerProducerSource::Event);
+    let fire_id = event
+        .metadata
+        .as_ref()
+        .and_then(|meta| meta.get(wf_types::trigger::FIRE_ID_METADATA_KEY))
+        .and_then(|value| value.as_str())
+        .map(str::to_string);
     let metadata = wf_types::TriggerExecutionStorageMetadata {
+        producer_source: Some(producer_source),
+        fire_id,
+        agent_loop_id: event.agent_loop_id.clone(),
+        child_execution_id,
         id: Id::new(),
         trigger_name: template.name.clone(),
         template_id: template.source_id.clone(),
         template_version: template.source_version.clone(),
-        trigger_type: "event".to_string(),
         event: event.r#type.as_str().to_string(),
-        execution_id: child_execution_id.or_else(|| event.execution_id.clone()),
+        execution_id: event.execution_id.clone(),
         workflow_id: event.workflow_id.clone(),
         outcome,
         result: None,

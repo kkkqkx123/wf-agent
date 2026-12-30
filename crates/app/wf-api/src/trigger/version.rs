@@ -188,10 +188,10 @@ mod tests {
 
     fn template(id: &str) -> wf_types::TriggerTemplateStorageMetadata {
         wf_types::TriggerTemplateStorageMetadata {
+            producer: None,
             revision: 0,
             id: id.into(),
             name: format!("template-{id}"),
-            trigger_type: "event".into(),
             description: None,
             version: Some("1.0.0".into()),
             category: None,

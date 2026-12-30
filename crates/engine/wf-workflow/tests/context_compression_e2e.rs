@@ -65,7 +65,7 @@ impl SubworkflowRunner for SummaryRunner {
         &self,
         workflow_id: &str,
         input: serde_json::Value,
-    ) -> WorkflowResult<serde_json::Value> {
+    ) -> WorkflowResult<wf_workflow::SubworkflowRunOutput> {
         assert_eq!(workflow_id, self.summary_flow_id);
         self.calls.fetch_add(1, Ordering::SeqCst);
 
@@ -164,7 +164,10 @@ impl SubworkflowRunner for SummaryRunner {
                 variables: None,
             })
             .await?;
-        Ok(output.result)
+        Ok(wf_workflow::SubworkflowRunOutput {
+            execution_id: "test-subworkflow-exec".to_string(),
+            output: (output.result),
+        })
     }
 }
 
@@ -238,7 +241,8 @@ impl HookHandler for CompressionHandler {
             else {
                 return;
             };
-            let compressed: Vec<Message> = serde_json::from_value(output).unwrap_or_default();
+            let compressed: Vec<Message> =
+                serde_json::from_value(output.output).unwrap_or_default();
             let _ = contexts
                 .write_context(
                     execution_id.as_str(),

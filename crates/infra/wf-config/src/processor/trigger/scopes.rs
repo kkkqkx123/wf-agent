@@ -61,7 +61,10 @@ pub fn validate_trigger_registration(
 ///
 /// `existing` holds the templates already registered, `incoming` the batch
 /// about to be added. Same-name incoming entries replace the existing entry
-/// of the same name before grouping. Every violated scope is reported;
+/// of the same name before grouping, and so do incoming entries carrying
+/// the same stored source id (a rename replace still registers under the
+/// old name until the save lands, and the old entry must not compete
+/// against its own replacement). Every violated scope is reported;
 /// callers reject the incoming members of a violated scope and warn on
 /// violated scopes with no incoming member.
 pub fn check_trigger_scopes(
@@ -73,12 +76,16 @@ pub fn check_trigger_scopes(
 
     let mut merged: Vec<TriggerTemplate> = Vec::new();
     let replaced: HashSet<&str> = incoming.iter().map(|t| t.name.as_str()).collect();
-    merged.extend(
-        existing
-            .iter()
-            .filter(|t| !replaced.contains(t.name.as_str()))
-            .cloned(),
-    );
+    let replaced_sources: HashSet<&str> = incoming
+        .iter()
+        .filter_map(|t| t.source_id.as_deref())
+        .collect();
+    merged.extend(existing.iter().filter(|t| {
+        !replaced.contains(t.name.as_str())
+            && !t.source_id
+                .as_deref()
+                .is_some_and(|id| replaced_sources.contains(id))
+    }).cloned());
     merged.extend(incoming.iter().cloned());
 
     let incoming_names: HashSet<&str> = incoming.iter().map(|t| t.name.as_str()).collect();

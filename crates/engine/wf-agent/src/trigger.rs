@@ -65,6 +65,10 @@ pub struct TriggeredAgentExecutionConfig {
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct TriggeredTaskSubmission {
     pub task_id: String,
+    /// Real child execution id generated for this submission, so callers
+    /// can link their own records (e.g. the trigger ledger) to the child
+    /// run instead of guessing an identity.
+    pub child_execution_id: String,
     pub status: String,
     pub submit_time: i64,
 }
@@ -233,6 +237,7 @@ impl TriggeredAgentExecutionManager {
 
         let submission = TriggeredTaskSubmission {
             task_id: task_id.clone(),
+            child_execution_id: child_execution_id.clone(),
             status: "QUEUED".to_string(),
             submit_time: wf_common::now(),
         };
@@ -287,7 +292,11 @@ impl TriggeredAgentExecutionManager {
             )
             .await;
             match result {
-                Ok(_) => Ok(submission),
+                Ok(output) => {
+                    let mut submission = submission;
+                    submission.child_execution_id = output.agent_loop_id.to_string();
+                    Ok(submission)
+                }
                 Err(e) => Err(e),
             }
         } else {

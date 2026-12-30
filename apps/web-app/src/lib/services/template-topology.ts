@@ -257,13 +257,26 @@ export function summarizeTemplate(kind: TemplateKind, raw: unknown): KeyValue[] 
 		}
 		return summary;
 	}
-	const typeKey = kind === 'trigger' ? 'trigger_type' : 'node_type';
-	const typeValue = definition[typeKey] ?? record[typeKey];
+	if (kind === 'trigger') {
+		// Derived server-side from the producer spec / condition shape:
+		// producer templates read by producer kind, plain subscriptions by
+		// their condition event type.
+		const producer = asRecord(definition.producer);
+		const producerKind = typeof producer.kind === 'string' ? producer.kind : null;
+		const condition = asRecord(definition.condition);
+		const eventType = typeof condition.event_type === 'string' ? condition.event_type : null;
+		const source = producerKind ?? eventType;
+		if (source) {
+			summary.push({
+				key: 'Trigger source',
+				value: producerKind ? `${producerKind} producer` : source,
+			});
+		}
+		return summary;
+	}
+	const typeValue = definition.node_type ?? record.node_type;
 	if (typeof typeValue === 'string' && typeValue) {
-		summary.push({
-			key: kind === 'trigger' ? 'Trigger type' : 'Node type',
-			value: typeValue,
-		});
+		summary.push({ key: 'Node type', value: typeValue });
 	}
 	return summary;
 }

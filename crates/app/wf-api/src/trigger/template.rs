@@ -13,7 +13,7 @@ use crate::infra::error::{not_found, ApiResult};
 /// Trigger template filter.
 #[derive(Debug, Clone, Default)]
 pub struct AgentTriggerTemplateFilter {
-    pub trigger_type: Option<String>,
+    pub classification: Option<String>,
     pub category: Option<String>,
     pub tags: Option<Vec<String>>,
     pub enabled: Option<bool>,
@@ -25,7 +25,9 @@ pub struct AgentTriggerTemplateFilter {
 pub struct AgentTriggerTemplateSummary {
     pub id: String,
     pub name: String,
-    pub trigger_type: String,
+    /// Derived from producer + condition shape (see
+    /// `TriggerTemplateStorageMetadata::classification`); never stored.
+    pub classification: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -44,7 +46,7 @@ pub async fn query(
     let options = filter.map(|f| TriggerTemplateListOptions {
         offset: None,
         limit: None,
-        trigger_type_filter: f.trigger_type.clone(),
+        classification_filter: f.classification.clone(),
         name_filter: f.name.clone(),
         category_filter: f.category.clone(),
         enabled_filter: f.enabled,
@@ -64,14 +66,14 @@ pub async fn query(
     Ok(templates)
 }
 
-pub async fn query_by_type(
+pub async fn query_by_classification(
     ctx: &ApiContext,
-    trigger_type: &str,
+    classification: &str,
 ) -> ApiResult<Vec<TriggerTemplateStorageMetadata>> {
     query(
         ctx,
         Some(&AgentTriggerTemplateFilter {
-            trigger_type: Some(trigger_type.to_string()),
+            classification: Some(classification.to_string()),
             ..AgentTriggerTemplateFilter::default()
         }),
     )
@@ -116,8 +118,8 @@ pub async fn summaries(
         .into_iter()
         .map(|t| AgentTriggerTemplateSummary {
             id: t.id.to_string(),
-            name: t.name,
-            trigger_type: t.trigger_type,
+            classification: t.classification().to_string(),
+            name: t.name.clone(),
             description: t.description,
             category: t.category,
             tags: t.tags,
@@ -150,15 +152,23 @@ pub async fn search(
 /// and the registry consume. Single conversion shared by save and dry-run
 /// so both check the same document.
 pub fn to_typed(template: &TriggerTemplateStorageMetadata) -> TriggerTemplate {
+    // Producer-driven templates derive their condition from the producer
+    // spec at conversion time, so the stored condition can never drift
+    // from the spec the scheduler / gateway actually read.
+    let condition = match &template.producer {
+        Some(producer) => Some(producer.condition(&template.name)),
+        None => template
+            .condition
+            .as_ref()
+            .and_then(|value| serde_json::from_value(value.clone()).ok()),
+    };
     TriggerTemplate {
+        producer: template.producer.clone(),
         name: template.name.clone(),
         source_id: Some(template.id.clone()),
         source_version: template.version.clone(),
         description: template.description.clone(),
-        condition: template
-            .condition
-            .as_ref()
-            .and_then(|value| serde_json::from_value(value.clone()).ok()),
+        condition,
         action: template
             .action_config
             .as_ref()
@@ -204,11 +214,6 @@ pub(crate) async fn validate_formal_save(
     if template.name.trim().is_empty() {
         return Err(crate::infra::error::ApiError::Validation(
             "name: required".to_string(),
-        ));
-    }
-    if template.trigger_type.trim().is_empty() {
-        return Err(crate::infra::error::ApiError::Validation(
-            "trigger_type: required".to_string(),
         ));
     }
     wf_types::validate_business_version(template.version.as_deref())
@@ -258,6 +263,11 @@ pub(crate) async fn validate_formal_save(
 pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -> ApiResult<()> {
     validate_formal_save(ctx, template).await?;
     let mut template = template.clone();
+    // Persist the producer-derived condition alongside the spec so the
+    // stored row reads the same way `to_typed` rebuilds it.
+    if let Some(producer) = &template.producer {
+        template.condition = serde_json::to_value(producer.condition(&template.name)).ok();
+    }
     // The revision continues from the stored row, never from the incoming
     // document: a snapshot or clone payload carries a stale revision
     // that must not leak into the formal row.
@@ -363,10 +373,10 @@ pub async fn clone_template(
     let source = get(ctx, id).await?;
     let now = wf_common::now();
     let cloned = TriggerTemplateStorageMetadata {
+        producer: None,
         revision: 0,
         id: format!("cloned-{}", wf_common::generate_id()),
         name: new_name.to_string(),
-        trigger_type: source.trigger_type,
         description: source.description,
         version: source.version,
         category: source.category,
@@ -385,34 +395,6 @@ pub async fn clone_template(
     };
     save(ctx, &cloned).await?;
     Ok(cloned)
-}
-
-/// Classify a trigger template by the shape of its persisted condition:
-/// `schedule` when no condition is attached, `event` when the condition
-/// carries an event type, `condition` for a pure expression condition.
-///
-/// This is a storage-shape bucket for listing, not a source claim: the
-/// `schedule` bucket holds condition-less rows that never match in the
-/// event listener (there is no scheduler; see `TriggerSource`). Do not
-/// read it as "fires on a schedule".
-///
-/// Single canonical classification shared with the trigger template
-/// builder; the `event_type` key is accepted in both the serialized
-/// `TriggerCondition` form (`event_type`) and imported form (`eventType`).
-pub fn trigger_type_of(condition: Option<&serde_json::Value>) -> &'static str {
-    let Some(condition) = condition else {
-        return "schedule";
-    };
-    let event_type = condition
-        .get("eventType")
-        .or_else(|| condition.get("event_type"))
-        .and_then(|v| v.as_str())
-        .unwrap_or("");
-    if event_type.is_empty() {
-        "condition"
-    } else {
-        "event"
-    }
 }
 
 /// Infer the action type from the serialized action config's type:
@@ -448,12 +430,34 @@ mod tests {
         ))
     }
 
-    fn make_template(id: &str, trigger_type: &str) -> TriggerTemplateStorageMetadata {
+    fn make_template(id: &str, kind: &str) -> TriggerTemplateStorageMetadata {
+        let (condition, producer) = match kind {
+            "schedule" => (
+                None,
+                Some(wf_types::trigger::TriggerProducer::Schedule(
+                    wf_types::trigger::ScheduleSpec {
+                        cron: "0 2 * * *".to_string(),
+                        tz: None,
+                        target: wf_types::trigger::TriggerTarget::Create {
+                            workflow_id: Some("w".to_string()),
+                            agent_id: None,
+                            input: None,
+                        },
+                        misfire: wf_types::trigger::ScheduleMisfirePolicy::Skip,
+                        enabled: true,
+                    },
+                )),
+            ),
+            _ => (
+                Some(serde_json::json!({"event_type": "AGENT_STARTED"})),
+                None,
+            ),
+        };
         TriggerTemplateStorageMetadata {
+            producer,
             revision: 0,
             id: id.into(),
             name: format!("template-{id}"),
-            trigger_type: trigger_type.into(),
             description: Some(format!("desc {id}")),
             version: None,
             category: Some("infra".into()),
@@ -462,7 +466,7 @@ mod tests {
             max_triggers: Some(10),
             priority: Some(1),
             dispatch_mode: None,
-            condition: None,
+            condition,
             action_config: None,
             created_at: 1000,
             updated_at: 1000,
@@ -472,7 +476,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn query_by_type_category_tags_and_search() {
+    async fn query_by_classification_category_tags_and_search() {
         let ctx = make_ctx();
         save(&ctx, &make_template("tt-1", "event")).await.unwrap();
         save(&ctx, &make_template("tt-2", "schedule"))
@@ -482,7 +486,7 @@ mod tests {
         let all = query(&ctx, None).await.unwrap();
         assert_eq!(all.len(), 2);
 
-        let events = query_by_type(&ctx, "event").await.unwrap();
+        let events = query_by_classification(&ctx, "event").await.unwrap();
         assert_eq!(events.len(), 1);
 
         let infra = query_by_category(&ctx, "infra").await.unwrap();
@@ -533,7 +537,7 @@ mod tests {
 
         let summaries = summaries(&ctx, None).await.unwrap();
         assert_eq!(summaries.len(), 1);
-        assert_eq!(summaries[0].trigger_type, "event");
+        assert_eq!(summaries[0].classification, "event");
 
         let loaded = get(&ctx, "tt-1").await.unwrap();
         assert_eq!(loaded.name, "template-tt-1");
@@ -565,25 +569,24 @@ mod tests {
     }
 
     #[test]
-    fn trigger_type_classification() {
-        assert_eq!(trigger_type_of(None), "schedule");
-
-        assert_eq!(
-            trigger_type_of(Some(&serde_json::json!({"eventType": "MESSAGE_RECEIVED"}))),
-            "event"
-        );
-        assert_eq!(
-            trigger_type_of(Some(&serde_json::json!({"event_type": "AGENT_STARTED"}))),
-            "event"
-        );
-        assert_eq!(
-            trigger_type_of(Some(&serde_json::json!({"eventType": ""}))),
-            "condition"
-        );
-        assert_eq!(
-            trigger_type_of(Some(&serde_json::json!({"condition": "x > 1"}))),
-            "condition"
-        );
+    fn classification_derives_from_producer_and_condition() {
+        assert_eq!(make_template("c1", "schedule").classification(), "schedule");
+        assert_eq!(make_template("c2", "event").classification(), "event");
+        let mut conditionless = make_template("c3", "event");
+        conditionless.condition = None;
+        assert_eq!(conditionless.classification(), "conditionless");
+        let mut expression = make_template("c4", "event");
+        expression.condition = Some(serde_json::json!({"condition": "x > 1"}));
+        assert_eq!(expression.classification(), "condition");
+        let mut webhook = make_template("c5", "event");
+        webhook.producer = Some(wf_types::trigger::TriggerProducer::Webhook(
+            wf_types::trigger::WebhookSpec {
+                auth: wf_types::trigger::WebhookAuth::None,
+                input_mapping: None,
+                target: wf_types::trigger::TriggerTarget::ExecutionScoped,
+            },
+        ));
+        assert_eq!(webhook.classification(), "webhook");
         let mut pause = make_template("tt-pause", "event");
         pause.action_config = Some(serde_json::json!({"type": "pause_workflow_execution"}));
         assert_eq!(infer_action_type(&pause), "pause");

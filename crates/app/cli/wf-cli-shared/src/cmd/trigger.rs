@@ -11,15 +11,15 @@ pub async fn run(cli: &Cli, sub: &TriggerSub) -> CliResult<()> {
     let client = handle.client();
     match sub {
         TriggerSub::List {
-            trigger_type,
+            classification,
             category,
             tags,
             enabled,
             name,
         } => {
             let mut params: Vec<String> = Vec::new();
-            if let Some(t) = trigger_type {
-                params.push(format!("trigger_type={t}"));
+            if let Some(t) = classification {
+                params.push(format!("classification={t}"));
             }
             let path = if params.is_empty() {
                 "/api/v1/templates/trigger".to_string()

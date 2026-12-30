@@ -24,6 +24,7 @@ pub(crate) fn builtin_compression_template() -> TriggerTemplate {
         serde_json::json!(true),
     );
     TriggerTemplate {
+        producer: None,
         source_id: None,
         source_version: None,
         name: BUILTIN_COMPRESSION_TEMPLATE_NAME.to_string(),

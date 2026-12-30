@@ -990,7 +990,9 @@ pub fn install_bundle(
             continue;
         }
         tool_registry.register_tool(tool.clone());
-        registries.owners.set(ResourceKind::Tool, key.clone(), owner);
+        registries
+            .owners
+            .set(ResourceKind::Tool, key.clone(), owner);
         total.merge(Summary::ok(&key));
     }
 
@@ -1004,7 +1006,8 @@ pub fn install_bundle(
         }
         triggers_to_apply.push(trigger.clone());
     }
-    let trigger_summary = register_trigger_candidates(registries, triggers_to_apply, skip_if_exists);
+    let trigger_summary =
+        register_trigger_candidates(registries, triggers_to_apply, skip_if_exists);
     for name in &trigger_summary.succeeded {
         registries
             .owners
@@ -1056,9 +1059,17 @@ pub fn install_bundle(
             continue;
         }
         let result = if skip_if_exists {
-            register_item_skip(&registries.tool_descriptions, key.clone(), description.clone())
+            register_item_skip(
+                &registries.tool_descriptions,
+                key.clone(),
+                description.clone(),
+            )
         } else {
-            register_item_strict(&registries.tool_descriptions, key.clone(), description.clone())
+            register_item_strict(
+                &registries.tool_descriptions,
+                key.clone(),
+                description.clone(),
+            )
         };
         if result.is_ok() {
             registries
@@ -1231,7 +1242,10 @@ pub fn uninstall_bundle(
         }
     }
     for tool in &bundle.tools {
-        if !registries.owners.is_owned_by(ResourceKind::Tool, &tool.id, owner) {
+        if !registries
+            .owners
+            .is_owned_by(ResourceKind::Tool, &tool.id, owner)
+        {
             continue;
         }
         if tool_registry.remove_tool(&tool.id).is_some() {
@@ -1355,6 +1369,7 @@ mod tests {
 
     fn trigger(name: &str) -> TriggerTemplate {
         TriggerTemplate {
+            producer: None,
             source_id: None,
             source_version: None,
             name: name.to_string(),

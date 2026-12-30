@@ -323,28 +323,24 @@ pub struct ConflictRow {
     pub detail: String,
 }
 
-/// Catalog entry kind: the four merged source groups.
+/// Catalog entry kind: the merged source groups. Trigger definitions
+/// ride the Templates source; per-execution trigger history is not a
+/// catalog source because a fire only means something inside its own
+/// execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CatalogKind {
     Templates,
     Resources,
-    Triggers,
     Events,
 }
 
 impl CatalogKind {
-    pub const ALL: &'static [CatalogKind] = &[
-        Self::Templates,
-        Self::Resources,
-        Self::Triggers,
-        Self::Events,
-    ];
+    pub const ALL: &'static [CatalogKind] = &[Self::Templates, Self::Resources, Self::Events];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Templates => "Templates",
             Self::Resources => "Resources",
-            Self::Triggers => "Triggers",
             Self::Events => "Events",
         }
     }
@@ -409,7 +405,7 @@ impl CatalogRow {
     pub fn qualifier(&self) -> &str {
         match self.kind {
             CatalogKind::Templates => self.summary.as_str(),
-            CatalogKind::Resources | CatalogKind::Triggers => self.status.as_str(),
+            CatalogKind::Resources => self.status.as_str(),
             CatalogKind::Events => self.summary.as_str(),
         }
     }
@@ -851,11 +847,10 @@ pub fn filter_catalog(
 }
 
 /// Per-kind counts in [`CatalogKind::ALL`] order, for the tab strip.
-pub fn catalog_counts(rows: &[CatalogRow]) -> [(CatalogKind, usize); 4] {
+pub fn catalog_counts(rows: &[CatalogRow]) -> [(CatalogKind, usize); 3] {
     let mut counts = [
         (CatalogKind::Templates, 0),
         (CatalogKind::Resources, 0),
-        (CatalogKind::Triggers, 0),
         (CatalogKind::Events, 0),
     ];
     for row in rows {

@@ -224,8 +224,11 @@ function samples(): Sample[] {
 		{ method: 'GET', path: '/api/v1/templates/library', query: { limit: 50, offset: 0 } },
 		{ method: 'GET', path: '/api/v1/templates/node', query: { limit: 50, offset: 0 } },
 		{ method: 'GET', path: '/api/v1/templates/trigger', query: { limit: 50, offset: 0 } },
-		{ method: 'GET', path: '/api/v1/trigger-executions', query: { limit: 50, offset: 0 } },
-		{ method: 'GET', path: '/api/v1/trigger-executions/stats' },
+		{
+			method: 'GET',
+			path: '/api/v1/trigger-executions/by-execution/exec-7f31c2a9',
+			query: { limit: 50, offset: 0 },
+		},
 	];
 }
 

@@ -6,8 +6,6 @@ use serde::{Deserialize, Serialize};
 pub struct TriggerTemplateStorageMetadata {
     pub id: super::super::Id,
     pub name: String,
-    /// `event` | `condition` | `schedule`.
-    pub trigger_type: String,
     pub description: Option<String>,
     /// Business version label of the template, when it carries one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -22,9 +20,15 @@ pub struct TriggerTemplateStorageMetadata {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispatch_mode: Option<crate::trigger::TriggerDispatchMode>,
     /// Serialized trigger condition (event name / condition expression).
+    /// For producer-driven templates this is the derived producer
+    /// condition, recomputed from `producer` at save time.
     pub condition: Option<serde_json::Value>,
     /// Serialized trigger action config.
     pub action_config: Option<serde_json::Value>,
+    /// External producer feeding this template (cron schedule or webhook
+    /// ingress). Absent means an ordinary event subscription.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer: Option<crate::trigger::TriggerProducer>,
     /// First-class derivation lineage: set when created from a template or
     /// cloned. Absent means sourceless; never backfilled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -36,4 +40,34 @@ pub struct TriggerTemplateStorageMetadata {
     pub revision: u64,
     pub created_at: super::super::Timestamp,
     pub updated_at: super::super::Timestamp,
+}
+
+impl TriggerTemplateStorageMetadata {
+    /// Derived listing classification, computed from the producer and the
+    /// condition shape rather than stored: `schedule` / `webhook` for
+    /// producer-driven templates, `event` when the condition carries an
+    /// event type, `condition` for a pure expression condition, and
+    /// `conditionless` when no condition is attached (such a template
+    /// never matches; the name must not be read as "fires on a schedule").
+    pub fn classification(&self) -> &'static str {
+        match &self.producer {
+            Some(crate::trigger::TriggerProducer::Schedule(_)) => "schedule",
+            Some(crate::trigger::TriggerProducer::Webhook(_)) => "webhook",
+            None => match &self.condition {
+                None => "conditionless",
+                Some(condition) => {
+                    let event_type = condition
+                        .get("event_type")
+                        .or_else(|| condition.get("eventType"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    if event_type.is_empty() {
+                        "condition"
+                    } else {
+                        "event"
+                    }
+                }
+            },
+        }
+    }
 }

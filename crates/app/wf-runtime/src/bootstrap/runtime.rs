@@ -12,7 +12,7 @@ use crate::lifecycle::{ShutdownHandle, ShutdownWaiter};
 use crate::metrics::MetricsContext;
 use crate::mode::ModeInfo;
 use crate::storage_manager::StorageManager;
-use crate::trigger_listener::{ExecutionContextRegistry, TimerBindingRegistry};
+use crate::trigger_listener::ExecutionContextRegistry;
 
 pub struct Runtime {
     pub storage_manager: StorageManager,
@@ -51,11 +51,6 @@ pub struct Runtime {
     /// Trigger runtime state registry: the listener records fired triggers
     /// here and checkpoints capture them as the `trigger_states` audit trail.
     pub trigger_state_registry: Arc<wf_workflow::TriggerStateRegistry>,
-    /// Runtime mount table of execution-scoped schedule timers: whoever owns
-    /// a timed execution binds its schedule name here so scheduler ticks name
-    /// the live execution. Shared with the scheduler background task.
-    pub timer_bindings: Arc<TimerBindingRegistry>,
-    /// Shared hook handler registry: engine hook points and signals
     /// (context compression) fire through it; the compression service is
     /// registered on the `CONTEXT_COMPRESSION_REQUESTED` signal point.
     pub hook_handler_registry: Arc<HookHandlerRegistry>,

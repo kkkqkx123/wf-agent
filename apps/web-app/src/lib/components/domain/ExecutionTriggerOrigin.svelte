@@ -40,9 +40,14 @@
 			{#each records as record (record.id)}
 				<li class="border-b border-border/60 pb-3 last:border-0 last:pb-0">
 					<div class="flex flex-wrap items-center gap-2">
-						<span class="font-mono text-caption text-foreground">{record.triggerName}</span>
-						{#if record.triggerType}
-							<span class="text-micro text-muted-foreground">{record.triggerType}</span>
+						<span class="font-mono text-caption text-foreground">
+							{record.triggerName}{record.templateVersion ? `@${record.templateVersion}` : ''}
+						</span>
+						{#if record.producerSource}
+							<span class="text-micro text-muted-foreground">{record.producerSource}</span>
+						{/if}
+						{#if record.actionType}
+							<span class="font-mono text-micro text-muted-foreground">{record.actionType}</span>
 						{/if}
 						<StatusBadge status={record.outcome} size="sm" />
 						<span class="ml-auto text-micro tabular-nums text-muted-foreground">

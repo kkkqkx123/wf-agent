@@ -571,7 +571,7 @@ pub fn draw_catalog(
     let statuses: Vec<String> = rows
         .iter()
         .map(|row| match row.kind {
-            CatalogKind::Resources | CatalogKind::Triggers => row.status.clone(),
+            CatalogKind::Resources => row.status.clone(),
             CatalogKind::Templates | CatalogKind::Events => String::new(),
         })
         .collect();

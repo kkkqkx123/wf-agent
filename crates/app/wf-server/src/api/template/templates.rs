@@ -272,7 +272,9 @@ pub(crate) async fn handle_import_node_template(
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
 pub(crate) struct ListTriggerTemplatesQuery {
-    trigger_type: Option<String>,
+    /// Derived classification filter: `schedule` | `webhook` | `event` |
+    /// `condition` | `conditionless`.
+    classification: Option<String>,
     /// Page limit
     limit: Option<u64>,
     /// Page offset
@@ -297,7 +299,7 @@ pub(crate) async fn handle_list_trigger_templates(
     Query(query): Query<ListTriggerTemplatesQuery>,
 ) -> impl IntoResponse {
     let filter = wf_api::AgentTriggerTemplateFilter {
-        trigger_type: query.trigger_type,
+        classification: query.classification,
         category: query.category,
         tags: query.tags.as_deref().map(|raw| {
             raw.split(',')

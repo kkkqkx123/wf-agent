@@ -18,6 +18,7 @@ async fn context_trigger_sets_variable_on_live_execution() {
         &registries.trigger_templates,
         "on_flag".to_string(),
         Arc::new(TriggerTemplate {
+            producer: None,
             source_id: None,
             source_version: None,
             name: "on_flag".to_string(),
@@ -90,6 +91,7 @@ async fn context_trigger_skips_events_without_live_context() {
         &registries.trigger_templates,
         "on_flag_2".to_string(),
         Arc::new(TriggerTemplate {
+            producer: None,
             source_id: None,
             source_version: None,
             name: "on_flag_2".to_string(),

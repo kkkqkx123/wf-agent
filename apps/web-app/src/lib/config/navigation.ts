@@ -33,12 +33,6 @@ export const NAV_GROUPS: NavGroup[] = [
 				description: message('config.navigation.executionsDescription'),
 			},
 			{
-				href: '/triggers',
-				label: message('config.navigation.triggers'),
-				icon: 'zap',
-				description: message('config.navigation.triggersDescription'),
-			},
-			{
 				href: '/dashboard',
 				label: message('config.navigation.dashboard'),
 				icon: 'gauge',

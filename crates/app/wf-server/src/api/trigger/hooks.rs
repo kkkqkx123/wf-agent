@@ -3,9 +3,9 @@
 //! Unrelated to the engine hook pipeline (`wf-execution-shared::hooks`):
 //! this module only translates external HTTP calls into trigger events.
 //!
-//! Each trigger template carrying a `webhook_spec` is mounted as
-//! `POST /api/v1/hooks/{name}` (the template name; the spec `path` is the
-//! documented external path operators map onto it). The gateway's job ends at
+//! Each trigger template carrying a webhook `TriggerProducer` is mounted
+//! as `POST /api/v1/webhooks/{name}` (the template name is the mount
+//! point; no separate path is declared). The gateway's job ends at
 //! ingress: authenticate, route the execution, fold the body into event
 //! metadata and publish a `NODE_CUSTOM_EVENT` through
 //! `TriggerSource::translate_webhook_to_condition`. Matching, competition,
@@ -30,8 +30,8 @@ use axum::routing::post;
 use axum::Json;
 use wf_api::Registry;
 use wf_api::{
-    ScheduleTarget, WebhookAuth, WebhookSpec, FIRE_ID_METADATA_KEY, PRODUCER_SOURCE_METADATA_KEY,
-    TRIGGER_INPUT_METADATA_KEY, WEBHOOK_SPEC_METADATA_KEY,
+    TriggerProducer, TriggerTarget, WebhookAuth, FIRE_ID_METADATA_KEY,
+    PRODUCER_SOURCE_METADATA_KEY, TRIGGER_INPUT_METADATA_KEY,
 };
 
 use crate::envelope::{err, ok, InvalidParams};
@@ -41,7 +41,7 @@ use crate::router::ApiState;
 const RESERVED_BODY_KEYS: [&str; 2] = ["execution_id", "fire_id"];
 
 pub(crate) fn routes() -> axum::Router<ApiState> {
-    axum::Router::new().route("/hooks/{name}", post(handle_webhook_fire))
+    axum::Router::new().route("/webhooks/{name}", post(handle_webhook_fire))
 }
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
@@ -53,7 +53,7 @@ pub(crate) struct FireResponse {
 
 #[utoipa::path(
     post,
-    path = "/api/v1/hooks/{name}",
+    path = "/api/v1/webhooks/{name}",
     tag = "trigger",
     params(("name" = String, Path, description = "name")),
     request_body = serde_json::Value,
@@ -73,27 +73,14 @@ pub(crate) async fn handle_webhook_fire(
         )))
         .into_response();
     };
-    let spec_value = template
-        .metadata
-        .as_ref()
-        .and_then(|meta| meta.get(WEBHOOK_SPEC_METADATA_KEY).cloned());
-    let Some(spec_value) = spec_value else {
+    let Some(TriggerProducer::Webhook(spec)) = &template.producer else {
         return err(InvalidParams::validation(format!(
             "trigger '{}' is not a webhook",
             name
         )))
         .into_response();
     };
-    let spec: WebhookSpec = match serde_json::from_value(spec_value) {
-        Ok(spec) => spec,
-        Err(e) => {
-            return err(InvalidParams::validation(format!(
-                "trigger '{}' has an unreadable webhook_spec: {}",
-                name, e
-            )))
-            .into_response();
-        }
-    };
+    let spec = spec.clone();
     if let Err(e) = spec.validate(&name) {
         return err(InvalidParams::validation(e)).into_response();
     }
@@ -110,15 +97,15 @@ pub(crate) async fn handle_webhook_fire(
     // Execution routing: scoped targets need a live execution id; creation
     // targets publish execution-less for the cold-start actions.
     let execution_id = match (&spec.target, body_execution_id) {
-        (ScheduleTarget::ExecutionScoped, Some(id)) if !id.is_empty() => Some(id),
-        (ScheduleTarget::ExecutionScoped, _) => {
+        (TriggerTarget::ExecutionScoped, Some(id)) if !id.is_empty() => Some(id),
+        (TriggerTarget::ExecutionScoped, _) => {
             return err(InvalidParams::validation(format!(
                 "webhook '{}' targets a live execution but the body carries no execution_id",
                 name
             )))
             .into_response();
         }
-        (ScheduleTarget::Create { .. }, _) => None,
+        (TriggerTarget::Create { .. }, _) => None,
     };
 
     let fire_id = body
@@ -133,7 +120,6 @@ pub(crate) async fn handle_webhook_fire(
             serde_json::json!("webhook"),
         ),
         ("fired_at".to_string(), serde_json::json!(wf_api::now())),
-        ("path".to_string(), serde_json::json!(spec.path)),
         (
             FIRE_ID_METADATA_KEY.to_string(),
             serde_json::json!(fire_id.clone()),

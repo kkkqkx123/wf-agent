@@ -197,7 +197,6 @@ function toUnifiedExecution(d: UnifiedExecutionDto): Execution {
 		durationMs: null,
 		progress: completed ? 1 : 0,
 		currentNode: null,
-		trigger: null,
 		tasksTotal: 0,
 		tasksDone: completed ? 1 : 0,
 		failedNodes: 0,

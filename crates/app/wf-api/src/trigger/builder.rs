@@ -7,7 +7,7 @@
 
 use wf_core::registry::Registry;
 use wf_storage::adapter::base::BaseStorageAdapter;
-use wf_types::trigger::{TriggerAction, TriggerCondition, TriggerTemplate};
+use wf_types::trigger::{TriggerAction, TriggerCondition, TriggerProducer, TriggerTemplate};
 use wf_types::Metadata;
 
 use crate::infra::context::ApiContext;
@@ -19,6 +19,7 @@ pub struct TriggerTemplateBuilder {
     description: Option<String>,
     condition: Option<TriggerCondition>,
     action: Option<TriggerAction>,
+    producer: Option<TriggerProducer>,
     enabled: Option<bool>,
     max_triggers: Option<u32>,
     priority: Option<i32>,
@@ -37,6 +38,7 @@ impl TriggerTemplateBuilder {
             description: None,
             condition: None,
             action: None,
+            producer: None,
             enabled: None,
             max_triggers: None,
             priority: None,
@@ -56,6 +58,14 @@ impl TriggerTemplateBuilder {
     /// Set the matching condition.
     pub fn condition(mut self, condition: TriggerCondition) -> Self {
         self.condition = Some(condition);
+        self
+    }
+
+    /// Attach an external producer (cron schedule or webhook ingress).
+    /// The subscription condition is derived from the producer at build
+    /// time, replacing any authored condition.
+    pub fn producer(mut self, producer: TriggerProducer) -> Self {
+        self.producer = Some(producer);
         self
     }
 
@@ -104,12 +114,17 @@ impl TriggerTemplateBuilder {
     /// build it.
     pub fn build(self) -> crate::ApiResult<TriggerTemplate> {
         let now = wf_common::now();
+        let condition = match &self.producer {
+            Some(producer) => Some(producer.condition(&self.name)),
+            None => self.condition,
+        };
         let template = TriggerTemplate {
+            producer: self.producer,
             source_id: None,
             source_version: None,
             name: self.name,
             description: self.description,
-            condition: self.condition,
+            condition,
             action: self.action,
             enabled: self.enabled,
             max_triggers: self.max_triggers,
@@ -184,11 +199,10 @@ impl TriggerTemplateBuilder {
             .as_ref()
             .and_then(|c| serde_json::to_value(c).ok());
         let metadata = wf_types::TriggerTemplateStorageMetadata {
+            producer: template.producer.clone(),
             revision: 0,
             id: wf_types::Id::from(wf_common::generate_id()),
             name: template.name.clone(),
-            trigger_type: crate::trigger::template::trigger_type_of(condition_value.as_ref())
-                .to_string(),
             description: template.description.clone(),
             version: None,
             category: None,

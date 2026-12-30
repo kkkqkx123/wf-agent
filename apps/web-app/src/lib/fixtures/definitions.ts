@@ -119,8 +119,18 @@ export const triggerTemplateRecords: TemplateRecord[] = [
 		definition: {
 			id: 'tpl-trigger-schedule',
 			name: 'Daily Schedule',
-			trigger_type: 'schedule',
-			config: { cron: '0 2 * * *', timezone: 'UTC' },
+			producer: {
+				kind: 'schedule',
+				spec: {
+					cron: '0 2 * * *',
+					tz: 'UTC',
+					target: { kind: 'create', workflow_id: 'release-train' },
+					misfire: 'fire_once',
+					enabled: true,
+				},
+			},
+			condition: { event_type: 'NODE_CUSTOM_EVENT', event_name: 'Daily Schedule' },
+			action_config: { action_type: 'execute_workflow', workflow_id: 'release-train' },
 		},
 	},
 	{
@@ -138,8 +148,15 @@ export const triggerTemplateRecords: TemplateRecord[] = [
 		definition: {
 			id: 'tpl-trigger-webhook',
 			name: 'Webhook',
-			trigger_type: 'webhook',
-			config: { path: '/hooks/deploy', secret_ref: 'preview-secret' },
+			producer: {
+				kind: 'webhook',
+				spec: {
+					auth: { mode: 'token', token: 'preview-secret' },
+					target: { kind: 'create', agent_id: 'triage-agent' },
+				},
+			},
+			condition: { event_type: 'NODE_CUSTOM_EVENT', event_name: 'Webhook' },
+			action_config: { action_type: 'execute_agent', agent_id: 'triage-agent' },
 		},
 	},
 ];
@@ -169,8 +186,19 @@ export const templateDraftRecords: Record<'node' | 'trigger', TemplateDraftRecor
 			definition: {
 				id: 'tpl-trigger-webhook',
 				name: 'Webhook (signature check)',
-				trigger_type: 'webhook',
-				config: { path: '/hooks/deploy', verify_signature: true },
+				producer: {
+					kind: 'webhook',
+					spec: {
+						auth: { mode: 'token', token: 'preview-secret' },
+						target: { kind: 'create', agent_id: 'triage-agent' },
+					},
+				},
+				condition: { event_type: 'NODE_CUSTOM_EVENT', event_name: 'Webhook (signature check)' },
+				action_config: {
+					action_type: 'execute_agent',
+					agent_id: 'triage-agent',
+					prompt: 'Summarize the deploy event',
+				},
 			},
 			issues: [],
 		},

@@ -23,7 +23,6 @@ fn app() -> Router {
         &ctx,
         "secured",
         json!({
-            "path": "/hooks/secured",
             "auth": {"mode": "token", "token": "hook-secret"},
             "target": {"kind": "create", "workflow_id": "wf-hook"}
         }),
@@ -32,7 +31,6 @@ fn app() -> Router {
         &ctx,
         "live",
         json!({
-            "path": "/hooks/live",
             "auth": {"mode": "none"},
             "target": {"kind": "execution_scoped"}
         }),
@@ -45,7 +43,7 @@ fn register_hook(ctx: &ApiContext, name: &str, spec: Value) {
         "name": name,
         "created_at": 1000,
         "updated_at": 1000,
-        "metadata": {"webhook_spec": spec}
+        "producer": {"kind": "webhook", "spec": spec}
     }))
     .expect("webhook trigger template");
     register_item_skip(
@@ -63,7 +61,7 @@ async fn call(
 ) -> (StatusCode, Value) {
     let mut builder = Request::builder()
         .method("POST")
-        .uri(format!("/api/v1/hooks/{name}"))
+        .uri(format!("/api/v1/webhooks/{name}"))
         .header("content-type", "application/json");
     for (key, value) in headers {
         builder = builder.header(*key, *value);

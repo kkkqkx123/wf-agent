@@ -5,6 +5,7 @@
 //! report options), kept out of the HTTP layer so any transport
 //! (server/CLI) can consume them.
 
+use serde::Serialize;
 use serde_json::Value;
 
 use wf_metrics::collectors::tool::ToolUsageStats;
@@ -13,7 +14,6 @@ use wf_metrics::collectors::{
     NodeUsageStats, TemplateUsageStats, TimeoutStats, WorkflowUsageStats,
 };
 use wf_metrics::formatter::{format_registry_json, format_registry_prometheus};
-use wf_metrics::metric::LabelGroup;
 use wf_metrics::{MetricReport, MetricsRegistry, ReportCallback, ReportOptions};
 
 use crate::{ApiContext, ApiError, ApiResult};
@@ -122,18 +122,47 @@ pub fn top_workflows(
     )
 }
 
-/// Top node types by execution count, derived from the node collector's
-/// `by_node_type` groups. Sorted descending, truncated to `limit`.
-pub fn top_node_types(registry: &MetricsRegistry, limit: usize) -> Vec<LabelGroup> {
-    let mut by_type = registry.node().usage_stats().by_node_type;
-    by_type.sort_by(|a, b| {
-        b.value
-            .partial_cmp(&a.value)
-            .unwrap_or(std::cmp::Ordering::Equal)
-            .then_with(|| label_key(&a.labels, "node_type").cmp(&label_key(&b.labels, "node_type")))
+/// Performance profile of one node type served by the top-node-types
+/// endpoint.
+#[derive(Debug, Clone, Serialize)]
+pub struct NodeTypePerformance {
+    pub node_type: String,
+    /// Completed executions recorded for this node type (failures included,
+    /// they also observe a duration).
+    pub calls: u64,
+    pub avg_ms: f64,
+    pub p95_ms: f64,
+    /// Fraction of all recorded node executions attributed to this type,
+    /// computed against the total across every type before truncation.
+    pub share: f64,
+}
+
+/// Top node types by recorded call count with their duration profile.
+/// Sorted by call count descending (ties broken by type name), truncated
+/// to `limit`.
+pub fn top_node_types(registry: &MetricsRegistry, limit: usize) -> Vec<NodeTypePerformance> {
+    let mut stats = registry.node().node_type_performance();
+    let total_calls: u64 = stats.iter().map(|s| s.calls).sum();
+    stats.sort_by(|a, b| {
+        b.calls
+            .cmp(&a.calls)
+            .then_with(|| a.node_type.cmp(&b.node_type))
     });
-    by_type.truncate(limit);
-    by_type
+    stats.truncate(limit);
+    stats
+        .into_iter()
+        .map(|s| NodeTypePerformance {
+            share: if total_calls > 0 {
+                s.calls as f64 / total_calls as f64
+            } else {
+                0.0
+            },
+            node_type: s.node_type,
+            calls: s.calls,
+            avg_ms: s.avg_duration_ms,
+            p95_ms: s.p95_duration_ms,
+        })
+        .collect()
 }
 
 /// Per-profile agent usage statistics, sorted by execution count descending
@@ -183,10 +212,6 @@ pub fn registry(ctx: &ApiContext) -> ApiResult<&MetricsRegistry> {
     ctx.metrics.as_deref().ok_or_else(|| {
         ApiError::execution("metrics registry is not configured for this context".to_string())
     })
-}
-
-fn label_key(labels: &std::collections::HashMap<String, String>, key: &str) -> String {
-    labels.get(key).cloned().unwrap_or_default()
 }
 
 /// Sort `(id, stats)` pairs by the stats' `total` field descending with a
@@ -314,7 +339,23 @@ mod tests {
         let registry = seeded_registry();
         let top = top_node_types(&registry, 10);
         assert_eq!(top.len(), 2);
-        assert!(top[0].value >= top[1].value);
+        assert!(top[0].calls >= top[1].calls);
+        let total_share: f64 = top.iter().map(|p| p.share).sum();
+        assert!((total_share - 1.0).abs() < 1e-9);
+        let llm = top
+            .iter()
+            .find(|p| p.node_type == "Llm")
+            .expect("llm stats");
+        assert_eq!(llm.calls, 1);
+        assert!((llm.avg_ms - 5.0).abs() < 1e-9);
+        // p95 is a bucket-interpolated estimate, not the raw observation.
+        assert!(llm.p95_ms > 0.0 && llm.p95_ms <= 5.0);
+    }
+
+    #[test]
+    fn top_node_types_truncates_to_limit() {
+        let registry = seeded_registry();
+        assert_eq!(top_node_types(&registry, 1).len(), 1);
     }
 
     #[test]

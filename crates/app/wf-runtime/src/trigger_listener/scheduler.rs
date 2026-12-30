@@ -6,17 +6,17 @@
 //! scheduler shares the listener shutdown token, so it lives and dies with
 //! the trigger subsystem (`assemble_trigger_subsystem`).
 //!
-//! Execution routing splits the two trigger semantics:
-//!
-//! - execution-scoped ticks resolve their target through the
-//!   [`TimerBindingRegistry`] (`schedule_name -> execution_id`), populated at
-//!   runtime by whoever owns the timed execution; ticks without a binding are
-//!   skipped (a static execution id in a template would be stale the moment
-//!   the execution ends, and registration time never knows runtime ids);
-//! - creation ticks publish events without an `execution_id`; only
-//!   execution-creating actions (`TriggerAction::is_execution_creating`)
-//!   match those, and the `fire_id` metadata keys their idempotency and
-//!   quota.
+//! Execution routing: schedule producers are creation-only. Registration
+//! rejects execution-scoped schedules because no definition surface binds a
+//! schedule name to a live execution yet (a static execution id in a
+//! template would be stale the moment the execution ends, and registration
+//! time never knows runtime ids), so every tick this scheduler publishes
+//! is execution-less; only execution-creating actions
+//! (`TriggerAction::is_execution_creating`) match those, and the `fire_id`
+//! metadata keys their idempotency and quota. Execution-scoped timing
+//! needs a schedule-ownership surface on definitions first; until then
+//! scoped webhooks (whose body names the execution) are the scoped
+//! producer path.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,7 +24,6 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use chrono::DateTime;
-use dashmap::DashMap;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, warn};
 use wf_core::registry::Registry;
@@ -32,8 +31,8 @@ use wf_core::EventBus;
 use wf_resource::registry::ResourceRegistries;
 use wf_types::events::{BaseEvent, EventType};
 use wf_types::trigger::{
-    CronSchedule, ScheduleMisfirePolicy, ScheduleSpec, ScheduleTarget, FIRE_ID_METADATA_KEY,
-    PRODUCER_SOURCE_METADATA_KEY, SCHEDULE_SPEC_METADATA_KEY, TRIGGER_INPUT_METADATA_KEY,
+    CronSchedule, ScheduleMisfirePolicy, ScheduleSpec, TriggerProducer, TriggerTarget,
+    FIRE_ID_METADATA_KEY, PRODUCER_SOURCE_METADATA_KEY, TRIGGER_INPUT_METADATA_KEY,
 };
 
 /// How often the scheduler re-reads templates even when no tick is near
@@ -41,45 +40,6 @@ use wf_types::trigger::{
 const TEMPLATE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 /// Upper bound on catch-up fires for one template under `FireAll`.
 const MAX_CATCH_UP_FIRES: u32 = 10;
-
-/// Runtime mount table of execution-scoped timers: `schedule_name` bound to
-/// the live execution the tick should name. Whoever owns a timed execution
-/// binds at start and unbinds at end; the scheduler joins the schedule
-/// definition with this table at fire time.
-///
-/// No engine caller writes bindings yet, so execution-scoped ticks are always
-/// skipped until bindings are wired (automatic bind/unbind on execution
-/// start/end is a follow-up pending the schedule-ownership config surface).
-/// Prefer a creation target (`ScheduleTarget::Create`) when the schedule must
-/// fire without a live execution.
-#[derive(Debug, Default)]
-pub struct TimerBindingRegistry {
-    bindings: DashMap<String, String>,
-}
-
-impl TimerBindingRegistry {
-    pub fn new() -> Self {
-        Self {
-            bindings: DashMap::new(),
-        }
-    }
-
-    /// Bind a schedule to a live execution (replaces any previous binding).
-    pub fn bind(&self, schedule_name: &str, execution_id: &str) {
-        self.bindings
-            .insert(schedule_name.to_string(), execution_id.to_string());
-    }
-
-    /// Remove the binding (idempotent; call when the execution ends).
-    pub fn unbind(&self, schedule_name: &str) {
-        self.bindings.remove(schedule_name);
-    }
-
-    /// Bound execution of a schedule, if any.
-    pub fn bound_execution(&self, schedule_name: &str) -> Option<String> {
-        self.bindings.get(schedule_name).map(|id| id.clone())
-    }
-}
 
 /// Durable per-schedule fire cursor (`last_fire` unix seconds). The default
 /// is process-local memory; a shared-storage implementation keeps multi-copy
@@ -123,7 +83,6 @@ impl ScheduleStateStore for MemoryScheduleStateStore {
 pub struct SchedulerDeps {
     pub event_bus: Arc<EventBus>,
     pub registries: Arc<ResourceRegistries>,
-    pub bindings: Arc<TimerBindingRegistry>,
     pub state_store: Arc<dyn ScheduleStateStore>,
     pub shutdown: CancellationToken,
 }
@@ -149,22 +108,20 @@ fn snapshot_schedules(registries: &Arc<ResourceRegistries>) -> Vec<ScheduleEntry
         if !template.enabled.unwrap_or(true) {
             continue;
         }
-        let Some(metadata) = &template.metadata else {
+        let Some(TriggerProducer::Schedule(spec)) = &template.producer else {
             continue;
         };
-        let Some(spec_value) = metadata.get(SCHEDULE_SPEC_METADATA_KEY) else {
+        let spec = spec.clone();
+        // Defense in depth: registration rejects execution-scoped
+        // schedules, but a template registered around validation must
+        // never tick silently for a live execution it cannot name.
+        if matches!(spec.target, TriggerTarget::ExecutionScoped) {
+            warn!(
+                "Schedule '{}' is execution-scoped, skipping (no binding surface exists yet; use a Create target)",
+                template.name
+            );
             continue;
-        };
-        let spec: ScheduleSpec = match serde_json::from_value(spec_value.clone()) {
-            Ok(spec) => spec,
-            Err(e) => {
-                warn!(
-                    "Schedule '{}' has an unreadable schedule_spec, skipping: {}",
-                    template.name, e
-                );
-                continue;
-            }
-        };
+        }
         if !spec.enabled {
             continue;
         }
@@ -185,15 +142,10 @@ fn snapshot_schedules(registries: &Arc<ResourceRegistries>) -> Vec<ScheduleEntry
     entries
 }
 
-/// Publish one tick as a `NODE_CUSTOM_EVENT`. Execution-scoped ticks name the
-/// bound execution; creation ticks carry no `execution_id` and stamp
-/// `fire_id` plus the target input for the creation runners.
-fn publish_tick(
-    bus: &Arc<EventBus>,
-    entry: &ScheduleEntry,
-    fire_at: i64,
-    execution_id: Option<String>,
-) {
+/// Publish one tick as a `NODE_CUSTOM_EVENT`. Creation ticks carry no
+/// `execution_id` and stamp `fire_id` plus the target input for the
+/// creation runners.
+fn publish_tick(bus: &Arc<EventBus>, entry: &ScheduleEntry, fire_at: i64) {
     let fire_id = format!("{}:{}", entry.name, fire_at);
     let mut metadata: HashMap<String, serde_json::Value> = HashMap::from([
         (
@@ -219,7 +171,7 @@ fn publish_tick(
             serde_json::json!(source_version),
         );
     }
-    if let ScheduleTarget::Create {
+    if let TriggerTarget::Create {
         input: Some(input), ..
     } = &entry.spec.target
     {
@@ -230,7 +182,7 @@ fn publish_tick(
         r#type: EventType::NodeCustomEvent,
         timestamp: wf_common::now(),
         workflow_id: None,
-        execution_id,
+        execution_id: None,
         agent_loop_id: None,
         event_name: Some(entry.name.clone()),
         metadata: Some(metadata),
@@ -286,26 +238,7 @@ async fn fire_due_entry(
         return last;
     }
     let fire = |fire_at: i64| {
-        let execution_id = match &entry.spec.target {
-            ScheduleTarget::ExecutionScoped => {
-                let bound = deps.bindings.bound_execution(&entry.name);
-                if bound.is_none() {
-                    warn!(
-                        "Schedule '{}' has no bound execution, skipping tick (bind the schedule to a live execution, or use a creation target)",
-                        entry.name
-                    );
-                }
-                bound
-            }
-            ScheduleTarget::Create { .. } => None,
-        };
-        // Execution-scoped ticks without a binding are skipped (above);
-        // creation ticks always publish execution-less.
-        let should_publish = !matches!(&entry.spec.target, ScheduleTarget::ExecutionScoped)
-            || execution_id.is_some();
-        if should_publish {
-            publish_tick(&deps.event_bus, entry, fire_at, execution_id);
-        }
+        publish_tick(&deps.event_bus, entry, fire_at);
     };
     match entry.spec.misfire {
         ScheduleMisfirePolicy::Skip => {

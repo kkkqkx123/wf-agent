@@ -814,12 +814,6 @@
 					{formatBytes(execution.memoryPeakBytes)}
 				</dd>
 			</div>
-			<div>
-				<dt class="text-micro text-muted-foreground">
-					{t('domain.inspector.trigger')}
-				</dt>
-				<dd class="truncate text-caption">{execution.trigger ?? '—'}</dd>
-			</div>
 		</dl>
 	</div>
 

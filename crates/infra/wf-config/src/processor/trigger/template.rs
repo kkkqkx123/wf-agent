@@ -140,6 +140,11 @@ pub fn validate_trigger_template(template: &TriggerTemplate) -> ConfigResult<()>
             }
         }
     }
+    if let Some(producer) = &template.producer {
+        producer
+            .validate_for_registration(&template.name, template.action.as_ref())
+            .map_err(ConfigError::Validation)?;
+    }
     if let Some(action) = &template.action {
         // The builtin compression action is reserved for the code-built
         // builtin template: user configuration can never carry it (the

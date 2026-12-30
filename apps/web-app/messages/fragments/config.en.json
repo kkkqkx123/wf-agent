@@ -17,8 +17,6 @@
 	"config.navigation.gitDescription": "User repository workbench: status, files, branches and terminal",
 	"config.navigation.ide": "IDE",
 	"config.navigation.ideDescription": "Lightweight file tree, editor and terminal",
-	"config.navigation.triggers": "Triggers",
-	"config.navigation.triggersDescription": "Trigger records and hook test dispatch",
 	"config.navigation.resources": "Resources",
 	"config.navigation.resourcesDescription": "Profiles, providers, tools, scripts and skills",
 	"config.navigation.models": "Models",

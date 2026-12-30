@@ -40,6 +40,7 @@ async fn trigger_execution_recorded_and_trigger_states_snapshotted() {
         &registries.trigger_templates,
         "audit-trigger".to_string(),
         Arc::new(TriggerTemplate {
+            producer: None,
             source_id: None,
             source_version: None,
             name: "audit-trigger".to_string(),
@@ -131,7 +132,12 @@ async fn trigger_execution_recorded_and_trigger_states_snapshotted() {
         .find(|r| r.trigger_name == "audit-trigger")
         .expect("recorded")
         .clone();
-    assert_eq!(record.trigger_type, "event");
+    assert_eq!(
+        record.producer_source,
+        Some(wf_types::TriggerProducerSource::Event)
+    );
+    assert_eq!(record.execution_id.as_deref(), Some("audit-loop"));
+    assert!(record.child_execution_id.is_some());
     assert_eq!(record.event, "HOOK_TRIGGERED");
     assert_eq!(
         record.action_type.as_deref(),
@@ -146,6 +152,7 @@ async fn trigger_execution_recorded_and_trigger_states_snapshotted() {
 fn hook_agent_trigger_template(name: &str, model: &str) -> TriggerTemplate {
     let ts = wf_common::now();
     TriggerTemplate {
+        producer: None,
         source_id: None,
         source_version: None,
         name: name.to_string(),

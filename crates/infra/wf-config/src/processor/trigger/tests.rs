@@ -3,6 +3,7 @@ use wf_types::trigger::config::TriggerAction;
 
 fn make_template() -> TriggerTemplate {
     TriggerTemplate {
+        producer: None,
         source_id: None,
         source_version: None,
         name: "on-file-change".to_string(),

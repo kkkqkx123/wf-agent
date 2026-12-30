@@ -2,6 +2,7 @@ use super::*;
 
 fn trigger_template(event_type: &str, version: &str) -> wf_types::trigger::TriggerTemplate {
     wf_types::trigger::TriggerTemplate {
+        producer: None,
         name: "guard".to_string(),
         source_id: Some(wf_types::Id::from("tt-1")),
         source_version: Some(version.to_string()),

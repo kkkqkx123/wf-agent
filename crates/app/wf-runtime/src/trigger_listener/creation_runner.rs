@@ -67,19 +67,24 @@ impl TriggerActionRunner for CreationRunner {
         let start = wf_common::now();
 
         let run = self.runner.run(workflow_id, input);
-        let (outcome, error) = tokio::select! {
+        let (outcome, error, child_execution_id) = tokio::select! {
             output = tokio::time::timeout(
                 std::time::Duration::from_millis(timeout_ms),
                 run,
             ) => match output {
-                Ok(Ok(_)) => (TriggerExecutionOutcome::Completed, None::<WorkflowError>),
-                Ok(Err(e)) => (TriggerExecutionOutcome::Failed, Some(e)),
+                Ok(Ok(run_output)) => (
+                    TriggerExecutionOutcome::Completed,
+                    None::<WorkflowError>,
+                    Some(wf_types::Id::from(run_output.execution_id)),
+                ),
+                Ok(Err(e)) => (TriggerExecutionOutcome::Failed, Some(e), None),
                 Err(_) => (
                     TriggerExecutionOutcome::Failed,
                     Some(WorkflowError::ExecutionTimeout(format!(
                         "Cold-started workflow '{}' timed out after {}ms",
                         workflow_id, timeout_ms
                     ))),
+                    None,
                 ),
             },
             _ = self.shutdown.cancelled() => (
@@ -90,6 +95,7 @@ impl TriggerActionRunner for CreationRunner {
                         detail: "aborted at listener shutdown".to_string(),
                     },
                 )),
+                None,
             ),
         };
         if let Some(error) = &error {
@@ -107,7 +113,7 @@ impl TriggerActionRunner for CreationRunner {
                 outcome,
                 error: error.as_ref().map(|e| e.to_string()),
                 execution_time_ms: wf_common::now() - start,
-                child_execution_id: None,
+                child_execution_id,
             },
         )
         .await;

@@ -13,6 +13,7 @@
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import Timeline from '#lib/components/domain/Timeline.svelte';
 	import TimelineOutline from '#lib/components/domain/TimelineOutline.svelte';
+	import ExecutionTriggerOrigin from '#lib/components/domain/ExecutionTriggerOrigin.svelte';
 	import ToolCallCard from '#lib/components/domain/ToolCallCard.svelte';
 	import {
 		applyExecutionOverlay,
@@ -396,7 +397,10 @@
 						]}
 					/>
 				</Card>
-				{#if usage}
+				<div class="mt-3">
+						<ExecutionTriggerOrigin executionId={loop.id} />
+					</div>
+					{#if usage}
 					<Card title={t('domain.session.usage')} class="mt-3">
 						<KeyValueList
 							items={[

@@ -136,14 +136,16 @@ pub(super) async fn fetch_settings(client: &WfClient) -> CliResult<ScreenData> {
     })))
 }
 
-/// Fetch the unified catalog: the four former screens load in parallel
-/// and merge into one row list. Each source degrades independently so a
-/// single failing endpoint still renders the other groups.
+/// Fetch the unified catalog: the former screens load in parallel and
+/// merge into one row list. Each source degrades independently so a
+/// single failing endpoint still renders the other groups. Trigger
+/// definitions ride the templates source; per-execution trigger history
+/// has no catalog source because a fire only means something inside its
+/// own execution.
 pub(super) async fn fetch_catalog(client: &WfClient) -> CliResult<(ScreenData, bool)> {
-    let (templates, resources, triggers, events) = tokio::join!(
+    let (templates, resources, events) = tokio::join!(
         client.get_json::<serde_json::Value>("/api/v1/templates/library"),
         client.get_json::<serde_json::Value>("/api/v1/tools"),
-        client.get_json::<serde_json::Value>("/api/v1/trigger-executions"),
         client.get_json::<serde_json::Value>("/api/v1/events"),
     );
     let mut rows: Vec<CatalogRow> = Vec::new();
@@ -196,26 +198,6 @@ pub(super) async fn fetch_catalog(client: &WfClient) -> CliResult<(ScreenData, b
                     .unwrap_or_else(|| text_of(&item, &["status"]));
                 CatalogRow {
                     kind: CatalogKind::Resources,
-                    id: if id.is_empty() { name.clone() } else { id },
-                    name,
-                    status,
-                    summary: String::new(),
-                    detail: pretty_detail(&item),
-                }
-            }));
-        }
-        Err(err) => record_failure(err),
-    }
-    match triggers {
-        Ok(data) => {
-            let (items, more) = page_of(&data);
-            has_more |= more;
-            rows.extend(items.into_iter().map(|item| {
-                let id = text_of(&item, &["id"]);
-                let name = text_of(&item, &["trigger_name", "name", "hook"]);
-                let status = text_of(&item, &["status"]);
-                CatalogRow {
-                    kind: CatalogKind::Triggers,
                     id: if id.is_empty() { name.clone() } else { id },
                     name,
                     status,

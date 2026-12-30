@@ -20,7 +20,7 @@ import {
 	executionPathStats,
 	executionReasoningSteps,
 } from '#lib/fixtures/executionDetail';
-import { executionTimeline } from '#lib/fixtures/triggers';
+import { executionTimeline } from '#lib/fixtures/executions';
 import { camelToSnakeDeep, cursorPageView, rawTextBody, type MockRouter } from '../router';
 
 interface LifecycleState {

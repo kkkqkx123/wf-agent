@@ -73,10 +73,11 @@ pub struct CustomTriggerDefinition {
 /// Trigger source declared by custom resources. `Event` matches bus events
 /// directly; `Schedule` is fed by the runtime scheduler (cron ticking,
 /// misfire policy, execution routing) and `Webhook` by the server ingress
-/// gateway (HTTP route, auth, execution routing). Both producers publish
+/// gateway (`POST /api/v1/webhooks/{name}` where the name is the template
+/// name, auth, execution routing). Both producers publish
 /// `NODE_CUSTOM_EVENT`s via `TriggerSource::translate_schedule_to_condition`
-/// / `translate_webhook_to_condition`. The validated producer spec travels in
-/// `TriggerTemplate.metadata` (`schedule_spec` / `webhook_spec`).
+/// / `translate_webhook_to_condition` and register as the typed
+/// `TriggerProducer` field on the built template.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type")]
 pub enum CustomTriggerCondition {
@@ -88,7 +89,7 @@ pub enum CustomTriggerCondition {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         tz: Option<String>,
         #[serde(default)]
-        target: wf_types::trigger::ScheduleTarget,
+        target: wf_types::trigger::TriggerTarget,
         #[serde(default)]
         misfire: wf_types::trigger::ScheduleMisfirePolicy,
         #[serde(default = "default_schedule_enabled")]
@@ -96,13 +97,12 @@ pub enum CustomTriggerCondition {
     },
     #[serde(rename = "webhook")]
     Webhook {
-        path: String,
         #[serde(default)]
         auth: wf_types::trigger::WebhookAuth,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         input_mapping: Option<Vec<String>>,
         #[serde(default)]
-        target: wf_types::trigger::ScheduleTarget,
+        target: wf_types::trigger::TriggerTarget,
     },
 }
 

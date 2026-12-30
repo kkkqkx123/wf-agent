@@ -74,21 +74,22 @@ pub async fn get_trigger_execution_stats(
 }
 
 /// Execution history of triggers scoped by execution id, newest first,
-/// optionally filtered by trigger name.
+/// optionally filtered by trigger name. The scope covers both directions:
+/// rows the execution emitted and rows that created it (child link), so a
+/// cold-started run's origin and a parent run's reactions read through the
+/// same surface.
 pub async fn execution_history(
     ctx: &StorageContext,
     execution_id: &str,
     trigger_name: Option<&str>,
 ) -> crate::ApiResult<Vec<TriggerExecutionStorageMetadata>> {
-    let options = TriggerExecutionListOptions {
-        offset: None,
-        limit: None,
-        trigger_name_filter: trigger_name.map(ToOwned::to_owned),
-        execution_id_filter: Some(execution_id.to_string()),
-        workflow_id_filter: None,
-        outcome_filter: None,
-    };
-    let mut records = ctx.trigger_execution.list(Some(options)).await?;
+    let mut records = ctx
+        .trigger_execution
+        .list_by_execution(execution_id)
+        .await?;
+    if let Some(name) = trigger_name {
+        records.retain(|r| r.trigger_name == name);
+    }
     records.sort_by_key(|r| std::cmp::Reverse(r.triggered_at));
     Ok(records)
 }
@@ -121,11 +122,14 @@ mod tests {
         triggered_at: i64,
     ) -> TriggerExecutionStorageMetadata {
         TriggerExecutionStorageMetadata {
+            producer_source: None,
+            fire_id: None,
+            agent_loop_id: None,
+            child_execution_id: None,
             template_id: None,
             template_version: None,
             id: id.into(),
             trigger_name: trigger_name.into(),
-            trigger_type: "webhook".into(),
             event: "push".into(),
             execution_id: Some(format!("exec-{}", id)),
             workflow_id: Some(workflow_id.into()),
@@ -225,5 +229,26 @@ mod tests {
         let removed = cleanup_old_trigger_executions(&ctx, 1500).await.unwrap();
         assert_eq!(removed, 1);
         assert_eq!(list_trigger_executions(&ctx, None).await.unwrap().len(), 2);
+
+        // A cold-start row (no emitting execution) is found from the
+        // child execution it created, in both query directions.
+        let mut cold = make_trigger_execution(
+            "te-cold",
+            "on-cron",
+            "wf-9",
+            TriggerExecutionOutcome::Completed,
+            4000,
+        );
+        cold.execution_id = None;
+        cold.child_execution_id = Some("exec-created".into());
+        cold.producer_source = Some(wf_types::TriggerProducerSource::Schedule);
+        cold.fire_id = Some("on-cron:4000".into());
+        save_trigger_execution(&ctx, &cold).await.unwrap();
+        let by_child = list_by_execution(&ctx, "exec-created").await.unwrap();
+        assert_eq!(by_child.len(), 1);
+        assert_eq!(by_child[0].producer_source, cold.producer_source);
+        let history = execution_history(&ctx, "exec-created", None).await.unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].fire_id.as_deref(), Some("on-cron:4000"));
     }
 }

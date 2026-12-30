@@ -27,6 +27,16 @@ pub trait TriggerTemplateRegistry: Send + Sync {
     fn templates(&self, event: &BaseEvent) -> Vec<TriggerTemplate>;
 }
 
+/// Result of one triggered sub-workflow run: the child execution id the
+/// runner created plus its final output. The id travels back so callers
+/// can link ledger rows to the execution they created instead of
+/// recording an unattributable fire.
+#[derive(Debug, Clone)]
+pub struct SubworkflowRunOutput {
+    pub execution_id: String,
+    pub output: serde_json::Value,
+}
+
 /// Executes a triggered sub-workflow and returns its final output.
 /// Implemented by wf-runtime over the workflow coordinator. Used by
 /// concrete [`TriggerActionRunner`] implementations (e.g. the compression
@@ -37,7 +47,7 @@ pub trait SubworkflowRunner: Send + Sync {
         &self,
         workflow_id: &str,
         input: serde_json::Value,
-    ) -> WorkflowResult<serde_json::Value>;
+    ) -> WorkflowResult<SubworkflowRunOutput>;
 }
 
 /// Executes the action of a matched trigger template for one event.

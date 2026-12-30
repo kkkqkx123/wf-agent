@@ -20,7 +20,6 @@ export interface Execution {
 	durationMs: number | null;
 	progress: number;
 	currentNode: string | null;
-	trigger: string | null;
 	tasksTotal: number;
 	tasksDone: number;
 	failedNodes: number;
@@ -595,13 +594,23 @@ export interface Approval {
 /** One firing recorded by the event-driven trigger listener. The record is
  * an execution-scoped ledger entry: the trigger definition lives in the
  * template domain, while this row links a fire to the execution it started
- * or notified. */
+ * or notified. Producer, fire identity and child linkage come from the
+ * backend ledger row; there is no cross-execution trigger taxonomy. */
 export interface TriggerRecord {
 	id: string;
 	triggerName: string;
-	triggerType: string;
+	/** Stored definition the firing template was built from; empty for code-built templates. */
+	templateId: string;
+	templateVersion: string;
+	/** Producer that fed the fire: event, schedule, webhook or engine. */
+	producerSource: string;
+	fireId: string;
 	event: string;
+	/** Execution that emitted the triggering event; empty for cold-start fires. */
 	executionId: string;
+	agentLoopId: string;
+	/** Execution this fire created, when the action spawned one. */
+	childExecutionId: string;
 	workflowId: string;
 	/** Terminal state of the fire: completed, failed or abandoned. */
 	outcome: string;
@@ -611,14 +620,6 @@ export interface TriggerRecord {
 	/** Action result serialized for display; empty when the fire carried none. */
 	result: string;
 	triggeredAt: string;
-}
-
-export interface Hook {
-	name: string;
-	description: string;
-	deliveries: number;
-	lastStatus: string;
-	lastDeliveredAt: string | null;
 }
 
 export interface ModelProfile {
@@ -728,7 +729,7 @@ export interface ErrorAnalysis {
 }
 
 export interface PerfNode {
-	node: string;
+	nodeType: string;
 	calls: number;
 	avgMs: number;
 	p95Ms: number;

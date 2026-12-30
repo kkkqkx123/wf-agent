@@ -157,6 +157,13 @@ pub struct TriggerTemplate {
     pub condition: Option<super::TriggerCondition>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub action: Option<super::TriggerAction>,
+    /// External producer feeding this subscription (cron schedule or
+    /// webhook ingress), when the template is producer-driven. The
+    /// condition above is then the producer signal translated to
+    /// `NODE_CUSTOM_EVENT` under this template's name; absence means an
+    /// ordinary event subscription with an authored condition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub producer: Option<super::TriggerProducer>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub enabled: Option<bool>,
     /// Maximum firings counted per execution (`execution_id:template_name`).

@@ -61,18 +61,10 @@ export function templateFormFields(kind: TemplateKind): TemplateFormField[] {
 		];
 	}
 	if (kind === 'trigger') {
-		return [
-			NAME_FIELD,
-			{
-				key: 'trigger_type',
-				label: t('domain.templateForm.triggerType'),
-				required: true,
-				multiline: false,
-			},
-			DESCRIPTION_FIELD,
-			CATEGORY_FIELD,
-			TAGS_FIELD,
-		];
+		// Classification is derived server-side from the producer spec and
+		// condition shape; the form edits neither. Producer/condition live
+		// in the JSON tab and survive structured edits untouched.
+		return [NAME_FIELD, DESCRIPTION_FIELD, CATEGORY_FIELD, TAGS_FIELD];
 	}
 	return [NAME_FIELD, DESCRIPTION_FIELD, VERSION_FIELD, CATEGORY_FIELD, TAGS_FIELD];
 }

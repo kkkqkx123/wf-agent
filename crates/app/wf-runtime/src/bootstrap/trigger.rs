@@ -19,7 +19,6 @@ use crate::trigger_listener::{
 pub(super) struct TriggerSubsystem {
     pub(super) execution_contexts: Arc<ExecutionContextRegistry>,
     pub(super) trigger_state_registry: Arc<wf_workflow::TriggerStateRegistry>,
-    pub(super) timer_bindings: Arc<crate::trigger_listener::TimerBindingRegistry>,
     pub(super) listener: crate::trigger_listener::TriggerListenerHandle,
 }
 
@@ -229,7 +228,6 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
         ledger: Some(ledger.clone()),
         hook_handler_registry: Some(hook_handler_registry.clone()),
         signal_bus: Some(signal_bus.clone()),
-        timer_bindings: None,
         schedule_state_store: None,
         shutdown: trigger_shutdown.clone(),
         // The builtin compression route runs through the listener: the
@@ -265,7 +263,6 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
     TriggerSubsystem {
         execution_contexts,
         trigger_state_registry,
-        timer_bindings: listener.timer_bindings.clone(),
         listener,
     }
 }

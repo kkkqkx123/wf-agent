@@ -17,6 +17,18 @@ pub struct NodeUsageStats {
     pub by_node_type: Vec<crate::metric::LabelGroup>,
 }
 
+/// Duration profile aggregated for one node type, merged across every
+/// label series (node ids and executions) that recorded the type.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NodeTypePerformance {
+    pub node_type: String,
+    /// Completed executions observed on the duration histogram; failures
+    /// are included because they also record a duration.
+    pub calls: u64,
+    pub avg_duration_ms: f64,
+    pub p95_duration_ms: f64,
+}
+
 /// Inputs for a single node execution recording.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NodeExecutionRecord<'a> {
@@ -244,6 +256,78 @@ impl NodeMetricsCollector {
         }
     }
 
+    /// Per-node-type duration profile from the execution duration histogram.
+    ///
+    /// Snapshots are kept per label series by the collector; this merges the
+    /// series that share a `node_type`, re-deriving the average from the
+    /// cumulative sums and the p95 from the merged bucket counts so the
+    /// estimate matches the collector's own interpolation.
+    pub fn node_type_performance(&self) -> Vec<NodeTypePerformance> {
+        use std::collections::{BTreeMap, HashMap};
+
+        let snapshots = self.inner.export_snapshots(&crate::metric::MetricFilter {
+            name: Some(node_metrics::EXECUTION_DURATION.to_string()),
+            metric_type: Some(crate::metric::MetricType::Histogram),
+            ..Default::default()
+        });
+
+        let mut order: Vec<String> = Vec::new();
+        let mut calls: HashMap<String, u64> = HashMap::new();
+        let mut sums: HashMap<String, f64> = HashMap::new();
+        let mut merged: HashMap<String, BTreeMap<u64, u64>> = HashMap::new();
+        for snapshot in snapshots {
+            let Some(node_type) = snapshot.labels.get("node_type") else {
+                continue;
+            };
+            if !calls.contains_key(node_type) {
+                order.push(node_type.clone());
+            }
+            *calls.entry(node_type.clone()).or_insert(0) += snapshot.count;
+            *sums.entry(node_type.clone()).or_default() += snapshot.sum;
+            let buckets = merged.entry(node_type.clone()).or_default();
+            for bucket in &snapshot.buckets {
+                // Bucket bounds are non-negative f64 (the last is +inf), so
+                // their bit patterns sort like the values themselves.
+                *buckets.entry(bucket.upper_bound.to_bits()).or_default() += bucket.count;
+            }
+        }
+
+        order
+            .into_iter()
+            .map(|node_type| {
+                let count = calls.get(&node_type).copied().unwrap_or(0);
+                let sum = sums.get(&node_type).copied().unwrap_or(0.0);
+                let buckets = merged.get(&node_type);
+                let p95 = buckets
+                    .map(|bounds| {
+                        let bounds: Vec<crate::metric::HistogramBucket> = bounds
+                            .iter()
+                            .map(|(bound, count)| crate::metric::HistogramBucket {
+                                upper_bound: f64::from_bits(*bound),
+                                count: *count,
+                            })
+                            .collect();
+                        crate::collector_math::percentiles_from_buckets(
+                            &bounds,
+                            count as f64,
+                            &crate::collector::DEFAULT_PERCENTILE_TARGETS,
+                        )
+                        .into_iter()
+                        .find(|q| (q.percentile - 0.95).abs() < f64::EPSILON)
+                        .map(|q| q.value)
+                        .unwrap_or(0.0)
+                    })
+                    .unwrap_or(0.0);
+                NodeTypePerformance {
+                    node_type,
+                    calls: count,
+                    avg_duration_ms: if count > 0 { sum / count as f64 } else { 0.0 },
+                    p95_duration_ms: p95,
+                }
+            })
+            .collect()
+    }
+
     pub fn to_prometheus(&self) -> String {
         crate::formatter::format_collector_prometheus(&self.inner)
     }
@@ -303,6 +387,52 @@ mod tests {
         c.record_error("node-1", "Script", "syntax");
         let errors = crate::collectors::counter_total(&c.inner, node_metrics::ERROR_COUNT);
         assert_eq!(errors, 1.0);
+    }
+
+    #[test]
+    fn node_type_performance_aggregates_by_type() {
+        let c = collector();
+        for (execution_id, duration) in [("e1", 10.0), ("e2", 20.0), ("e3", 30.0)] {
+            c.record_execution(NodeExecutionRecord {
+                node_id: "n1",
+                node_type: "Llm",
+                execution_id,
+                success: true,
+                duration_ms: duration,
+                input_size: 1,
+                output_size: 1,
+                error_type: None,
+            });
+        }
+        c.record_execution(NodeExecutionRecord {
+            node_id: "n2",
+            node_type: "Script",
+            execution_id: "e4",
+            success: false,
+            duration_ms: 5.0,
+            input_size: 1,
+            output_size: 1,
+            error_type: Some("timeout"),
+        });
+
+        let perf = c.node_type_performance();
+        assert_eq!(perf.len(), 2);
+        let llm = perf
+            .iter()
+            .find(|p| p.node_type == "Llm")
+            .expect("llm stats");
+        assert_eq!(llm.calls, 3);
+        assert!((llm.avg_duration_ms - 20.0).abs() < 1e-9);
+        // p95 is interpolated from merged buckets: 10ms falls in the 10.0
+        // bucket, the rest in +Inf, so the estimate clamps toward 10.
+        assert!(llm.p95_duration_ms >= 10.0 && llm.p95_duration_ms <= 30.0);
+        let script = perf
+            .iter()
+            .find(|p| p.node_type == "Script")
+            .expect("script stats");
+        assert_eq!(script.calls, 1);
+        assert!((script.avg_duration_ms - 5.0).abs() < 1e-9);
+        assert!(script.p95_duration_ms > 0.0 && script.p95_duration_ms <= 5.0);
     }
 
     #[test]

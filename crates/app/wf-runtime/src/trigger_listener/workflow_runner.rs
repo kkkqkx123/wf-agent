@@ -25,7 +25,9 @@ use wf_types::workflow_execution::{
 use wf_types::TriggerExecutionOutcome;
 use wf_workflow::error::{WorkflowError, WorkflowResult};
 use wf_workflow::handler::NodeHandler;
-use wf_workflow::trigger::{SubworkflowRunner, TriggerActionRunner, TriggerTemplateRegistry};
+use wf_workflow::trigger::{
+    SubworkflowRunOutput, SubworkflowRunner, TriggerActionRunner, TriggerTemplateRegistry,
+};
 use wf_workflow::{WorkflowCoordinator, WorkflowExecutionEntity};
 
 use super::ledger::{record_trigger_execution, TriggerOutcome};
@@ -256,7 +258,7 @@ impl WorkflowRunner {
 
 #[async_trait]
 impl SubworkflowRunner for WorkflowRunner {
-    async fn run(&self, workflow_id: &str, input: Value) -> WorkflowResult<Value> {
+    async fn run(&self, workflow_id: &str, input: Value) -> WorkflowResult<SubworkflowRunOutput> {
         let template = self
             .registries
             .workflows
@@ -367,7 +369,10 @@ impl SubworkflowRunner for WorkflowRunner {
             WorkflowCoordinator::new(exec_ctx, graph, self.handlers.clone())?.with_entity(entity);
         let outcome = coordinator.execute().await;
         self.contexts.unregister(&execution_id);
-        outcome
+        outcome.map(|output| SubworkflowRunOutput {
+            execution_id: execution_id.clone(),
+            output,
+        })
     }
 }
 
@@ -559,8 +564,12 @@ impl TriggerActionRunner for SubworkflowActionRunner {
             };
             // One ledger reading of the wait outcome: the shutdown-arm
             // interruption is an abandonment, not an execution failure.
+            let child_execution_id = result
+                .as_ref()
+                .ok()
+                .map(|child_id| wf_types::Id::from(child_id.clone()));
             let outcome = match &result {
-                Ok(()) => TriggerExecutionOutcome::Completed,
+                Ok(_) => TriggerExecutionOutcome::Completed,
                 Err(WorkflowError::SharedError(
                     wf_execution_shared::error::ExecutionSharedError::InterruptionError { .. },
                 )) => TriggerExecutionOutcome::Abandoned,
@@ -578,11 +587,11 @@ impl TriggerActionRunner for SubworkflowActionRunner {
                     outcome,
                     error: result.as_ref().err().map(|e| e.to_string()),
                     execution_time_ms: wf_common::now() - start,
-                    child_execution_id: None,
+                    child_execution_id,
                 },
             )
             .await;
-            result
+            result.map(|_| ())
         } else {
             // Fire-and-forget: the emitting execution must not wait. The
             // ledger entry is written by the spawned task with the real
@@ -615,8 +624,8 @@ impl TriggerActionRunner for SubworkflowActionRunner {
                     &shutdown,
                 )
                 .await;
-                let (outcome, error) = match single {
-                    Ok(messages) => match serde_json::to_value(&messages) {
+                let (outcome, error, child_execution_id) = match single {
+                    Ok((messages, child_id)) => match serde_json::to_value(&messages) {
                         Ok(output) => match handle_subworkflow_output(
                             &contexts,
                             &bus,
@@ -641,13 +650,21 @@ impl TriggerActionRunner for SubworkflowActionRunner {
                         )
                         .await
                         {
-                            Ok(()) => (TriggerExecutionOutcome::Completed, None),
+                            Ok(()) => (
+                                TriggerExecutionOutcome::Completed,
+                                None,
+                                Some(wf_types::Id::from(child_id)),
+                            ),
                             Err(CompressionWriteBackError::Expired(detail)) => {
                                 warn!(
                                         "Triggered subworkflow '{}' write-back expired (stale version): {}",
                                         workflow_id, detail
                                     );
-                                (TriggerExecutionOutcome::Abandoned, Some(detail))
+                                (
+                                    TriggerExecutionOutcome::Abandoned,
+                                    Some(detail),
+                                    Some(wf_types::Id::from(child_id)),
+                                )
                             }
                             Err(CompressionWriteBackError::Failed(error)) => {
                                 let detail = error.to_string();
@@ -655,12 +672,20 @@ impl TriggerActionRunner for SubworkflowActionRunner {
                                         "Triggered subworkflow '{}' completed but write-back failed: {}",
                                         workflow_id, detail
                                     );
-                                (TriggerExecutionOutcome::Failed, Some(detail))
+                                (
+                                    TriggerExecutionOutcome::Failed,
+                                    Some(detail),
+                                    Some(wf_types::Id::from(child_id)),
+                                )
                             }
                         },
                         Err(e) => {
                             warn!("Triggered subworkflow '{workflow_id}' output not serializable: {e}");
-                            (TriggerExecutionOutcome::Failed, Some(e.to_string()))
+                            (
+                                TriggerExecutionOutcome::Failed,
+                                Some(e.to_string()),
+                                Some(wf_types::Id::from(child_id)),
+                            )
                         }
                     },
                     Err(super::compression::SingleRunError::Aborted) => {
@@ -671,11 +696,12 @@ impl TriggerActionRunner for SubworkflowActionRunner {
                         (
                             TriggerExecutionOutcome::Abandoned,
                             Some("aborted at listener shutdown".to_string()),
+                            None,
                         )
                     }
                     Err(super::compression::SingleRunError::Failed(error)) => {
                         warn!("Triggered subworkflow '{}' failed: {}", workflow_id, error);
-                        (TriggerExecutionOutcome::Failed, Some(error))
+                        (TriggerExecutionOutcome::Failed, Some(error), None)
                     }
                 };
                 if let Some(registry) = ledger
@@ -693,7 +719,7 @@ impl TriggerActionRunner for SubworkflowActionRunner {
                         outcome,
                         error,
                         execution_time_ms: wf_common::now() - start,
-                        child_execution_id: None,
+                        child_execution_id,
                     },
                 )
                 .await;
@@ -717,8 +743,10 @@ impl SubworkflowActionRunner {
         target_context_id: &str,
         expected_version: u64,
         token_limit: u64,
-    ) -> WorkflowResult<()> {
-        let output = self.runner.run(workflow_id, input).await?;
+    ) -> WorkflowResult<String> {
+        let run_output = self.runner.run(workflow_id, input).await?;
+        let output = run_output.output.clone();
+        let child_execution_id = run_output.execution_id.clone();
         handle_subworkflow_output(
             &self.contexts,
             &self.bus,
@@ -742,6 +770,7 @@ impl SubworkflowActionRunner {
             &output,
         )
         .await
-        .map_err(WorkflowError::from)
+        .map_err(WorkflowError::from)?;
+        Ok(child_execution_id)
     }
 }

@@ -207,7 +207,7 @@ impl TriggerActionRunner for AgentTriggerRunner {
             );
         }
 
-        let (outcome, error) = match parent {
+        let (outcome, error, child_execution_id) = match parent {
             Some(parent) => {
                 // Child input via the shared helper so the engine and the
                 // runtime never diverge on prefix/full-snapshot semantics.
@@ -262,8 +262,12 @@ impl TriggerActionRunner for AgentTriggerRunner {
                     .submit_triggered_execution(config, child_config, child_input)
                     .await
                 {
-                    Ok(_) => (TriggerExecutionOutcome::Completed, None),
-                    Err(e) => (TriggerExecutionOutcome::Failed, Some(e.to_string())),
+                    Ok(submission) => (
+                        TriggerExecutionOutcome::Completed,
+                        None,
+                        Some(wf_types::Id::from(submission.child_execution_id)),
+                    ),
+                    Err(e) => (TriggerExecutionOutcome::Failed, Some(e.to_string()), None),
                 }
             }
             None => {
@@ -313,20 +317,26 @@ impl TriggerActionRunner for AgentTriggerRunner {
                             None => run.await,
                         }
                     };
-                    let (outcome, error) = tokio::select! {
+                    let (outcome, error, child_execution_id) = tokio::select! {
                         output = timed_run => match output {
-                            Ok(_) => (TriggerExecutionOutcome::Completed, None),
+                            Ok(output) => (
+                                TriggerExecutionOutcome::Completed,
+                                None,
+                                Some(wf_types::Id::from(output.agent_loop_id.to_string())),
+                            ),
                             Err(e) => {
                                 warn!("Triggered agent execution failed: {}", e);
                                 (
                                     TriggerExecutionOutcome::Failed,
                                     Some(e.to_string()),
+                                    None,
                                 )
                             }
                         },
                         _ = shutdown.cancelled() => (
                             TriggerExecutionOutcome::Abandoned,
                             Some("aborted at listener shutdown".to_string()),
+                            None,
                         ),
                     };
                     record_trigger_execution(
@@ -338,7 +348,7 @@ impl TriggerActionRunner for AgentTriggerRunner {
                             outcome,
                             error,
                             execution_time_ms: wf_common::now() - start,
-                            child_execution_id: None,
+                            child_execution_id,
                         },
                     )
                     .await;
@@ -347,12 +357,10 @@ impl TriggerActionRunner for AgentTriggerRunner {
             }
         };
 
-        // Ledger linkage: the durable record must point at the emitting
-        // execution (via the `child_execution_id.or(event.execution_id)`
-        // fallback in `record_trigger_execution`). The real child execution
-        // id is generated inside `TriggeredAgentExecutionManager` and is not
-        // returned here, so report `None` instead of a fabricated id that
-        // would break the parent linkage.
+        // Ledger linkage: `execution_id` stays the emitting parent (the
+        // recorder derives it from the event) and `child_execution_id`
+        // carries the real child the manager created, returned on the
+        // submission descriptor.
         record_trigger_execution(
             &self.ledger,
             template,
@@ -362,7 +370,7 @@ impl TriggerActionRunner for AgentTriggerRunner {
                 outcome,
                 error: error.clone(),
                 execution_time_ms: wf_common::now() - start,
-                child_execution_id: None,
+                child_execution_id,
             },
         )
         .await;
@@ -452,14 +460,18 @@ impl AgentTriggerRunner {
         // a false success and never vanishes without a record.
         tokio::spawn(async move {
             let run = executor(child_config, child_input, None);
-            let (outcome, error) = match timeout {
+            let (outcome, error, child_execution_id) = match timeout {
                 Some(ms) => {
                     tokio::select! {
                         output = tokio::time::timeout(std::time::Duration::from_millis(ms), run) => match output {
-                            Ok(Ok(_)) => (TriggerExecutionOutcome::Completed, None),
+                            Ok(Ok(output)) => (
+                                TriggerExecutionOutcome::Completed,
+                                None,
+                                Some(wf_types::Id::from(output.agent_loop_id.to_string())),
+                            ),
                             Ok(Err(e)) => {
                                 warn!("Cold-started agent '{}' failed: {}", agent_id, e);
-                                (TriggerExecutionOutcome::Failed, Some(e.to_string()))
+                                (TriggerExecutionOutcome::Failed, Some(e.to_string()), None)
                             }
                             Err(_) => {
                                 warn!(
@@ -472,27 +484,34 @@ impl AgentTriggerRunner {
                                         "Execution timeout: Cold-started agent '{}' timed out after {}ms",
                                         agent_id, ms
                                     )),
+                                    None,
                                 )
                             }
                         },
                         _ = shutdown.cancelled() => (
                             TriggerExecutionOutcome::Abandoned,
                             Some("aborted at listener shutdown".to_string()),
+                            None,
                         ),
                     }
                 }
                 None => {
                     tokio::select! {
                         output = run => match output {
-                            Ok(_) => (TriggerExecutionOutcome::Completed, None),
+                            Ok(output) => (
+                                TriggerExecutionOutcome::Completed,
+                                None,
+                                Some(wf_types::Id::from(output.agent_loop_id.to_string())),
+                            ),
                             Err(e) => {
                                 warn!("Cold-started agent '{}' failed: {}", agent_id, e);
-                                (TriggerExecutionOutcome::Failed, Some(e.to_string()))
+                                (TriggerExecutionOutcome::Failed, Some(e.to_string()), None)
                             }
                         },
                         _ = shutdown.cancelled() => (
                             TriggerExecutionOutcome::Abandoned,
                             Some("aborted at listener shutdown".to_string()),
+                            None,
                         ),
                     }
                 }
@@ -506,7 +525,7 @@ impl AgentTriggerRunner {
                     outcome,
                     error,
                     execution_time_ms: wf_common::now() - start,
-                    child_execution_id: None,
+                    child_execution_id,
                 },
             )
             .await;
@@ -547,6 +566,7 @@ mod tests {
         registry.register(parent).expect("parent registers");
         let runner = AgentTriggerRunner::new(executor, registry, CancellationToken::new(), None);
         let template = TriggerTemplate {
+            producer: None,
             source_id: None,
             source_version: None,
             name: "t".to_string(),
@@ -657,6 +677,7 @@ mod tests {
             None,
         );
         let template = TriggerTemplate {
+            producer: None,
             source_id: None,
             source_version: None,
             name: "t".to_string(),

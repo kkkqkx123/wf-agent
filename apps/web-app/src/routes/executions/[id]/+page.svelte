@@ -160,7 +160,6 @@
 				durationMs: null,
 				progress: completed ? 1 : 0,
 				currentNode: typeof record.current_node_id === 'string' ? record.current_node_id : null,
-				trigger: null,
 				tasksTotal: 0,
 				tasksDone: completed ? 1 : 0,
 				failedNodes: 0,

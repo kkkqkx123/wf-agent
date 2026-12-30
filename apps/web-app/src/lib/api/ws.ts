@@ -3,6 +3,7 @@ import { call } from '#lib/api/envelope';
 import type { EventRecord } from '#lib/types/models';
 import type { StreamState } from '#lib/api/sse';
 import { reconnectDelay } from '#lib/chat/stream-backoff';
+import { parseHookEventSummary } from '#lib/utils/hook-event';
 
 export type WsSubscription =
 	| { executionId: string; since?: string | null }
@@ -80,6 +81,7 @@ function toEventRecord(wire: WsWireEvent): EventRecord | null {
 		at,
 		executionId,
 		payload: JSON.stringify(data),
+		hook: wire.eventType === 'HOOK_TRIGGERED' ? parseHookEventSummary(raw.metadata ?? data) : null,
 	};
 }
 

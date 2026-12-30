@@ -4,6 +4,8 @@ import { errorMessage } from '#lib/utils/error';
 import { issueTargetsNode } from '#lib/graph/execution-projection';
 import type { DisplayNode } from '#lib/graph/display-model';
 import type { TemplateKind } from '#lib/types/models';
+import { definitionHooks } from '#lib/services/hook-definition';
+import { hookAllowsTrigger, isKnownHookPoint } from '#lib/services/hook-vocabulary';
 
 /**
  * Unified validation issue shared by the template drawer, the workflow
@@ -27,22 +29,153 @@ interface FieldCheck {
 	message: string;
 }
 
+function asRecord(value: unknown): Record<string, unknown> {
+	return value && typeof value === 'object' && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: {};
+}
+
+function textOf(record: Record<string, unknown>, key: string): string {
+	const value = record[key];
+	return typeof value === 'string' ? value : '';
+}
+
+/**
+ * Local mirrors of the trigger rejections the server compile gate would
+ * raise from stable vocabulary alone: producer target pairing, hook
+ * point misuse and the NODE_CUSTOM_EVENT discriminator. Everything
+ * needing registry state (competition scopes, cron grammar) stays with
+ * the server gate.
+ */
+function triggerSemanticChecks(record: Record<string, unknown>): FieldCheck[] {
+	const checks: FieldCheck[] = [];
+	const producer = asRecord(record.producer);
+	const hasProducer = typeof record.producer === 'object' && record.producer !== null;
+	if (hasProducer) {
+		const spec = asRecord(producer.spec);
+		const target = asRecord(spec.target);
+		const targetKind =
+			typeof target.kind === 'string' && target.kind !== '' ? target.kind : 'create';
+		const workflowId = textOf(target, 'workflow_id');
+		const agentId = textOf(target, 'agent_id');
+		if (producer.kind === 'schedule') {
+			if (!textOf(spec, 'cron').trim()) {
+				checks.push({ field: 'producer.spec.cron', message: 'producer.spec.cron: required' });
+			}
+			if (targetKind === 'execution_scoped') {
+				checks.push({
+					field: 'producer.spec.target',
+					message:
+						'producer.spec.target: execution-scoped schedules are rejected; use a create target',
+				});
+			}
+		}
+		if (targetKind === 'create') {
+			const hasWorkflow = workflowId.trim() !== '';
+			const hasAgent = agentId.trim() !== '';
+			if (hasWorkflow === hasAgent) {
+				checks.push({
+					field: 'producer.spec.target',
+					message:
+						'producer.spec.target: a create target needs exactly one of workflow_id or agent_id',
+				});
+			}
+		}
+		if (producer.kind === 'webhook') {
+			const auth = asRecord(spec.auth);
+			if (auth.mode === 'token' && !textOf(auth, 'token').trim()) {
+				checks.push({
+					field: 'producer.spec.auth.token',
+					message: 'producer.spec.auth.token: required for token auth',
+				});
+			}
+		}
+		return checks;
+	}
+	const condition = asRecord(record.condition);
+	const hasCondition = typeof record.condition === 'object' && record.condition !== null;
+	if (!hasCondition) {
+		checks.push({
+			field: 'condition',
+			message: 'condition: required (or a producer spec)',
+		});
+		return checks;
+	}
+	const eventType = textOf(condition, 'event_type');
+	const expression = textOf(condition, 'condition');
+	if (eventType.trim() === '' && expression.trim() !== '') {
+		checks.push({
+			field: 'condition.condition',
+			message: 'condition.condition: an expression requires a concrete event_type',
+		});
+	}
+	if (isKnownHookPoint(eventType)) {
+		checks.push({
+			field: 'condition.event_type',
+			message:
+				'condition.event_type: hook points are not event types; subscribe to HOOK_TRIGGERED with metadata.hook_type instead',
+		});
+	}
+	if (eventType === 'NODE_CUSTOM_EVENT' && !textOf(condition, 'event_name').trim()) {
+		checks.push({
+			field: 'condition.event_name',
+			message: 'condition.event_name: required when event_type is NODE_CUSTOM_EVENT',
+		});
+	}
+	if (eventType === 'HOOK_TRIGGERED') {
+		const metadata = asRecord(condition.metadata);
+		const hookRaw = metadata.hook_type;
+		const hookTypes =
+			typeof hookRaw === 'string'
+				? [hookRaw]
+				: Array.isArray(hookRaw)
+					? hookRaw.filter((item): item is string => typeof item === 'string')
+					: [];
+		if (hookTypes.some((hookType) => !hookAllowsTrigger(hookType))) {
+			checks.push({
+				field: 'condition.metadata.hook_type',
+				message:
+					'condition.metadata.hook_type: BEFORE_* points and the compression signal are closed to triggers',
+			});
+		}
+	}
+	return checks;
+}
+
+/** Local mirrors of the canonical hook rejections: known point names,
+ * non-negative priority and a non-blank handler name when one is set. */
+function hookSemanticChecks(kind: TemplateKind, record: Record<string, unknown>): FieldCheck[] {
+	const checks: FieldCheck[] = [];
+	for (const entry of definitionHooks(kind, record)) {
+		if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+		const hook = entry as Record<string, unknown>;
+		const hookType = textOf(hook, 'hook_type');
+		if (!isKnownHookPoint(hookType)) {
+			checks.push({
+				field: 'hooks',
+				message: `hooks: unknown hook_type '${hookType}'`,
+			});
+		}
+		if (typeof hook.priority === 'number' && hook.priority < 0) {
+			checks.push({ field: 'hooks', message: 'hooks: priority must be >= 0' });
+		}
+		if ('handler' in hook && (!textOf(hook, 'handler') || textOf(hook, 'handler').trim() === '')) {
+			checks.push({ field: 'hooks', message: 'hooks: handler must not be empty' });
+		}
+	}
+	return checks;
+}
+
 function missingFieldChecks(kind: TemplateKind, record: Record<string, unknown>): FieldCheck[] {
 	const checks: FieldCheck[] = [];
 	if (typeof record.name !== 'string' || !record.name.trim()) {
 		checks.push({ field: 'name', message: 'name: required' });
 	}
 	if (kind === 'trigger') {
-		const hasProducer =
-			typeof record.producer === 'object' && record.producer !== null;
-		const hasCondition =
-			typeof record.condition === 'object' && record.condition !== null;
-		if (!hasProducer && !hasCondition) {
-			checks.push({
-				field: 'condition',
-				message: 'condition: required (or a producer spec)',
-			});
-		}
+		checks.push(...triggerSemanticChecks(record));
+	}
+	if (kind === 'workflow' || kind === 'agent') {
+		checks.push(...hookSemanticChecks(kind, record));
 	}
 	if (kind === 'node' && (typeof record.node_type !== 'string' || !record.node_type.trim())) {
 		checks.push({ field: 'node_type', message: 'node_type: required' });
@@ -60,11 +193,12 @@ function asLocalIssues(checks: FieldCheck[]): TemplateIssue[] {
 }
 
 /**
- * Synchronous local checks for live editor hints. Workflow and agent kinds
- * only validate through the server gate, so they report nothing here.
+ * Synchronous local checks for live editor hints. Workflow and agent
+ * kinds report hook entry problems here and everything else through
+ * the server gate; trigger kinds additionally mirror the producer and
+ * condition rejections that need only stable vocabulary.
  */
 export function localTemplateIssues(kind: TemplateKind, definition: unknown): TemplateIssue[] {
-	if (kind === 'workflow' || kind === 'agent') return [];
 	const record =
 		definition && typeof definition === 'object' ? (definition as Record<string, unknown>) : null;
 	if (!record) {

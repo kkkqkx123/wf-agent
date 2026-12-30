@@ -591,6 +591,35 @@ export interface Approval {
 	executionId: string;
 }
 
+/** Producer that fed one trigger fire, as stamped by the scheduler or
+ * webhook gateway; empty when the ledger row carries no stamp. */
+export type TriggerProducerSource = 'event' | 'schedule' | 'webhook' | 'engine' | '';
+
+/** Terminal state of one trigger action run; empty when the ledger row
+ * carries no outcome. Abandoned means the run never executed. */
+export type TriggerOutcome = 'completed' | 'failed' | 'abandoned' | '';
+
+/** Closed trigger action vocabulary; empty when the ledger row carries
+ * no action. The canonical name list lives with the trigger vocabulary
+ * service, which re-exports this union. */
+export type TriggerActionType =
+	| 'stop_workflow_execution'
+	| 'pause_workflow_execution'
+	| 'resume_workflow_execution'
+	| 'skip_node'
+	| 'set_variable'
+	| 'send_notification'
+	| 'execute_triggered_subworkflow'
+	| 'execute_script'
+	| 'execute_triggered_agent_execution'
+	| 'set_message_context'
+	| 'append_message_context'
+	| 'filter_message_context'
+	| 'execute_workflow'
+	| 'execute_agent'
+	| 'execute_context_compression'
+	| ''; 
+
 /** One firing recorded by the event-driven trigger listener. The record is
  * an execution-scoped ledger entry: the trigger definition lives in the
  * template domain, while this row links a fire to the execution it started
@@ -603,7 +632,7 @@ export interface TriggerRecord {
 	templateId: string;
 	templateVersion: string;
 	/** Producer that fed the fire: event, schedule, webhook or engine. */
-	producerSource: string;
+	producerSource: TriggerProducerSource;
 	fireId: string;
 	event: string;
 	/** Execution that emitted the triggering event; empty for cold-start fires. */
@@ -613,8 +642,8 @@ export interface TriggerRecord {
 	childExecutionId: string;
 	workflowId: string;
 	/** Terminal state of the fire: completed, failed or abandoned. */
-	outcome: string;
-	actionType: string;
+	outcome: TriggerOutcome;
+	actionType: TriggerActionType;
 	executionTimeMs: number;
 	error: string;
 	/** Action result serialized for display; empty when the fire carried none. */
@@ -736,6 +765,19 @@ export interface PerfNode {
 	share: number;
 }
 
+/** Structured face of a `HOOK_TRIGGERED` audit event, parsed from its
+ * metadata: the fired points, the aggregated handler outcome and veto
+ * reasons. Present only on hook audit events; null everywhere else. */
+export interface HookEventSummary {
+	hookTypes: string[];
+	/** Aggregated outcome: continue, vetoed (blocked at a gate point) or vetoed_observed. */
+	outcome: string;
+	blocked: boolean;
+	eventCategory: string;
+	durationMs: number | null;
+	vetoReasons: string[];
+}
+
 export interface EventRecord {
 	id: string;
 	type: string;
@@ -743,6 +785,8 @@ export interface EventRecord {
 	at: string;
 	executionId: string | null;
 	payload: string;
+	/** Parsed hook audit summary; present only on HOOK_TRIGGERED events. */
+	hook?: HookEventSummary | null;
 }
 
 export interface Dependency {

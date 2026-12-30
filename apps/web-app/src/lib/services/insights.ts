@@ -11,6 +11,7 @@ import type {
 	Dependency,
 	Diagnostic,
 } from '#lib/types/models';
+import { parseHookEventSummary } from '#lib/utils/hook-event';
 
 type QueryRow = Record<string, string | number | null>;
 
@@ -168,6 +169,10 @@ interface InsightHealthDto {
 
 function toInsightEvent(d: InsightEventDto): EventRecord {
 	const payload = d.payload;
+	const metadata =
+		payload && typeof payload === 'object' && !Array.isArray(payload)
+			? ((payload as Record<string, unknown>).metadata ?? payload)
+			: null;
 	return {
 		id: d.id ?? '',
 		type: d.type ?? '',
@@ -175,6 +180,7 @@ function toInsightEvent(d: InsightEventDto): EventRecord {
 		at: d.at ?? d.timestamp ?? '',
 		executionId: d.execution_id ?? d.executionId ?? null,
 		payload: typeof payload === 'string' ? payload : payload ? JSON.stringify(payload) : '',
+		hook: d.type === 'HOOK_TRIGGERED' ? parseHookEventSummary(metadata) : null,
 	};
 }
 

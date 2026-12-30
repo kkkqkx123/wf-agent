@@ -2,16 +2,21 @@ import { client } from '#lib/api/client';
 import { call, extractCursorPage } from '#lib/api/envelope';
 import type { CursorPageResult } from '#lib/api/envelope';
 import type { EventRecord, Dependency, Diagnostic } from '#lib/types/models';
+import { parseHookEventSummary } from '#lib/utils/hook-event';
+
+export { parseHookEventSummary } from '#lib/utils/hook-event';
 
 interface EventDto {
 	id?: string;
 	type?: string;
 	source?: string;
 	at?: string;
-	timestamp?: string;
+	timestamp?: string | number;
+	event_name?: string | null;
 	execution_id?: string | null;
 	executionId?: string | null;
 	payload?: string | Record<string, unknown>;
+	metadata?: Record<string, unknown> | null;
 }
 
 interface DependencyDto {
@@ -47,17 +52,30 @@ interface StorageDiagnoseDto {
 	detail?: string;
 }
 
+function asRecord(value: unknown): Record<string, unknown> | null {
+	return value && typeof value === 'object' && !Array.isArray(value)
+		? (value as Record<string, unknown>)
+		: null;
+}
+
 function toEvent(d: EventDto): EventRecord {
+	const metadata = asRecord(d.metadata) ?? asRecord(d.payload);
 	const payloadRaw = d.payload;
 	const payloadStr =
-		typeof payloadRaw === 'string' ? payloadRaw : payloadRaw ? JSON.stringify(payloadRaw) : '';
+		typeof payloadRaw === 'string'
+			? payloadRaw
+			: metadata
+				? JSON.stringify(metadata, null, 2)
+				: '';
+	const atRaw = d.at ?? d.timestamp ?? '';
 	return {
 		id: d.id ?? '',
 		type: d.type ?? '',
-		source: d.source ?? '',
-		at: d.at ?? d.timestamp ?? '',
+		source: d.source ?? d.event_name ?? '',
+		at: typeof atRaw === 'number' ? new Date(atRaw).toISOString() : String(atRaw),
 		executionId: d.execution_id ?? d.executionId ?? null,
 		payload: payloadStr,
+		hook: d.type === 'HOOK_TRIGGERED' ? parseHookEventSummary(metadata) : null,
 	};
 }
 
@@ -99,6 +117,8 @@ export async function listEvents(params?: {
 	executionId?: string;
 	workflowId?: string;
 	agentLoopId?: string;
+	/** Comma-separated event type names; absent lists every type. */
+	eventTypes?: string;
 }): Promise<CursorPageResult<EventRecord>> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/events', {
@@ -109,6 +129,7 @@ export async function listEvents(params?: {
 					execution_id: params?.executionId,
 					workflow_id: params?.workflowId,
 					agent_loop_id: params?.agentLoopId,
+					event_types: params?.eventTypes || undefined,
 				},
 			},
 		}),

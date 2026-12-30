@@ -106,6 +106,8 @@ pub(crate) struct ListEventsQuery {
     execution_id: Option<String>,
     agent_loop_id: Option<String>,
     workflow_id: Option<String>,
+    /// Comma-separated event type names (for example `HOOK_TRIGGERED`)
+    event_types: Option<String>,
 }
 
 #[utoipa::path(
@@ -124,6 +126,11 @@ pub(crate) async fn handle_list_events(
         Ok(page) => page,
         Err(message) => return err(InvalidParams::validation(message)).into_response(),
     };
+    let event_types = match query.event_types.as_deref().map(parse_event_types) {
+        Some(Ok(types)) => Some(types),
+        Some(Err(message)) => return err(InvalidParams::validation(message)).into_response(),
+        None => None,
+    };
     // `history` truncates to `limit` from the start, so deep pages
     // over-fetch past the offset. The fetch grows with the offset instead
     // of stopping at a cap, so deep pages stay correct.
@@ -133,7 +140,7 @@ pub(crate) async fn handle_list_events(
         agent_loop_id: query.agent_loop_id,
         workflow_id: query.workflow_id,
         limit: Some(fetch),
-        event_types: None,
+        event_types,
     };
     match wf_api::infra::events::history(&state.ctx, &options).await {
         Ok(events) => {

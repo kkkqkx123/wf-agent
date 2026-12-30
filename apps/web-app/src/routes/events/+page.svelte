@@ -8,6 +8,7 @@
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import FilterBar from '#lib/ui/components/FilterBar.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
+	import Select from '#lib/ui/components/Select.svelte';
 	import CursorPager from '#lib/ui/components/CursorPager.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import { LIST_GRID, ROW_ITEM_BUTTON, ROW_LIST } from '#lib/ui/components/variants';
@@ -46,6 +47,27 @@
 	let executionDraft = $state(initial.execution ?? '');
 	const EVENTS_PAGE = 100;
 
+	// Server-side type filter, so a global fire audit (HOOK_TRIGGERED,
+	// triggered subgraphs) does not depend on the loaded window.
+	const TYPE_NAMES = [
+		'HOOK_TRIGGERED',
+		'NODE_CUSTOM_EVENT',
+		'WORKFLOW_EXECUTION_STARTED',
+		'WORKFLOW_EXECUTION_COMPLETED',
+		'WORKFLOW_EXECUTION_FAILED',
+		'AGENT_STARTED',
+		'AGENT_COMPLETED',
+		'AGENT_FAILED',
+		'TRIGGERED_SUBGRAPH_STARTED',
+		'TRIGGERED_SUBGRAPH_COMPLETED',
+		'TRIGGERED_SUBGRAPH_FAILED',
+	];
+	const TYPE_OPTIONS = [
+		{ value: '', label: message('page.events.allTypes') },
+		...TYPE_NAMES.map((name) => ({ value: name, label: name })),
+	];
+	let typeFilter = $state(TYPE_NAMES.includes(initial.type ?? '') ? (initial.type as string) : '');
+
 	const eventList = new CursorPagedList<EventRecord>({
 		pageSize: EVENTS_PAGE,
 		key: (event) => event.id,
@@ -54,6 +76,7 @@
 				limit,
 				cursor: cursor ?? undefined,
 				executionId: executionFilter.trim() || undefined,
+				eventTypes: typeFilter || undefined,
 			}),
 	});
 
@@ -61,6 +84,7 @@
 		void gotoWithParams(page.url as unknown as URL, {
 			tab: tab === 'stream' ? '' : tab,
 			execution: executionFilter,
+			type: typeFilter,
 		});
 	});
 
@@ -112,6 +136,11 @@
 
 	function applyExecutionFilter(): void {
 		executionFilter = executionDraft.trim();
+		void eventList.reload();
+	}
+
+	function applyTypeFilter(value: string): void {
+		typeFilter = value;
 		void eventList.reload();
 	}
 
@@ -219,6 +248,15 @@
 					class="w-56"
 					onchange={applyExecutionFilter}
 				/>
+				<Select
+					size="sm"
+					title={t('page.events.typeFilter')}
+					value={typeFilter}
+					options={TYPE_OPTIONS}
+					placeholder={t('page.events.allTypes')}
+					class="w-48"
+					onchange={applyTypeFilter}
+				/>
 				<span class="shrink-0 text-caption text-muted-foreground">
 					{t('page.events.eventCount', { count: filtered.length })}
 				</span>
@@ -249,6 +287,23 @@
 								<span class="min-w-0 flex-1 truncate text-caption text-muted-foreground">
 									{event.source}
 								</span>
+								{#if event.hook}
+									<Badge variant="outline" class="shrink-0 font-mono">
+										{event.hook.hookTypes.join(', ')}
+									</Badge>
+									{#if event.hook.outcome}
+										<Badge
+											variant={event.hook.blocked
+												? 'danger'
+												: event.hook.outcome === 'vetoed_observed'
+													? 'warning'
+													: 'success'}
+											class="shrink-0 font-mono"
+										>
+											{event.hook.outcome}
+										</Badge>
+									{/if}
+								{/if}
 								{#if event.executionId}
 									<Badge variant="outline" class="shrink-0">{event.executionId}</Badge>
 								{/if}
@@ -269,6 +324,11 @@
 							{#if expandedId === event.id}
 								<div class="animate-panel-in border-t border-border bg-muted/40 px-3 py-2">
 									<pre class="overflow-x-auto font-mono text-micro">{event.payload}</pre>
+									{#if event.hook}
+										{#each event.hook.vetoReasons as reason, reasonIndex (reasonIndex)}
+											<p class="mt-1 text-micro text-destructive">{reason}</p>
+										{/each}
+									{/if}
 									<p class="mt-1 text-micro text-muted-foreground">
 										{formatDateTime(event.at)}
 									</p>

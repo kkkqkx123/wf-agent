@@ -3,13 +3,22 @@
  *
  * Preview mirrors the backend semantics: a fire is looked up by the
  * execution that emitted it or the execution it created. There is no
- * global ledger listing, aggregate, cleanup or hook-dispatch surface.
+ * global ledger listing, aggregate or cleanup surface, and no engine
+ * hook dispatch; the webhook gateway mount accepts test deliveries.
  */
 
 import { triggerRecords } from '#lib/fixtures/triggers';
 import { camelToSnakeDeep, pageView, type MockRouter } from '../router';
 
 export function registerTriggers(router: MockRouter): void {
+	router.on('POST', '/api/v1/webhooks/{name}', (params) => {
+		const name = params.name ?? '';
+		return {
+			fired: name !== '',
+			execution_id: null,
+			fire_id: `${name}:preview`,
+		};
+	});
 	router.on('GET', '/api/v1/trigger-executions/by-execution/{executionId}', (params) => {
 		const rows = triggerRecords.filter(
 			(row) =>

@@ -1111,5 +1111,10 @@
 	"page.settings.git.clearCredentialDesc": "通过 git 凭据助手擦除 {host} 的已保存凭据。",
 	"page.settings.git.clearCredentialConfirm": "确认清除",
 	"page.settings.git.clearCredentialDone": "已清除 {host} 的已保存凭据",
-	"page.settings.git.clearCredentialFailed": "清除已保存凭据失败"
+	"page.settings.git.clearCredentialFailed": "清除已保存凭据失败",
+	"page.events.allTypes": "全部类型",
+	"page.events.typeFilter": "事件类型",
+	"page.templateDetail.sendWebhook": "发送测试 Webhook",
+	"page.templateDetail.webhookFireFailed": "Webhook 投递失败",
+	"page.templateDetail.webhookFired": "Webhook 已投递（{fireId}）"
 }

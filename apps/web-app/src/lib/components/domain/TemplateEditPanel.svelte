@@ -6,6 +6,8 @@
 	import Segmented from '#lib/ui/components/Segmented.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import IssueList from '#lib/components/domain/IssueList.svelte';
+	import TriggerDefinitionForm from '#lib/components/domain/templates/TriggerDefinitionForm.svelte';
+	import HooksDefinitionForm from '#lib/components/domain/templates/HooksDefinitionForm.svelte';
 	import JsonEditor from '#lib/ui/components/JsonEditor.svelte';
 	import type { CanvasPosition } from '#lib/components/domain/GraphCanvas.svelte';
 	import { GraphEditStore } from '#lib/graph/edit-store.svelte';
@@ -195,6 +197,21 @@
 		editText = session.text;
 	}
 
+	/** Commit a structured-section edit: the session document stays the
+	 * single source of truth, the generic form merge on tab switch
+	 * spreads over it and preserves the sections it does not own. */
+	function commitDefinition(next: Record<string, unknown>): void {
+		session.applyText(JSON.stringify(next, null, 2));
+		editText = session.text;
+	}
+
+	const definitionRecord = $derived.by<Record<string, unknown> | null>(() => {
+		const value = parsedProjection.value;
+		return value && typeof value === 'object' && !Array.isArray(value)
+			? (value as Record<string, unknown>)
+			: null;
+	});
+
 	function switchTab(next: TemplateEditTab): boolean {
 		if (next === 'graph' && kind !== 'workflow') return false;
 		highlightField = null;
@@ -342,6 +359,12 @@
 				{/if}
 			</label>
 		{/each}
+		{#if kind === 'trigger' && definitionRecord}
+			<TriggerDefinitionForm definition={definitionRecord} onchange={commitDefinition} />
+		{/if}
+		{#if (kind === 'workflow' || kind === 'agent') && definitionRecord}
+			<HooksDefinitionForm {kind} definition={definitionRecord} onchange={commitDefinition} />
+		{/if}
 		<p class="text-micro text-muted-foreground">
 			{t('domain.templateEdit.formHint')}
 		</p>

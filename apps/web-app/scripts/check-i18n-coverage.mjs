@@ -39,6 +39,9 @@ const VALUE_ALLOWLIST = new Set([
 	'native',
 	'x-api-key',
 	'x-goog-api-key',
+	// Event-type and timezone wire tokens shown verbatim as form examples.
+	'NODE_CUSTOM_EVENT',
+	'UTC',
 	'TTFT',
 	'English',
 	'中文',

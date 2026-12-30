@@ -16224,6 +16224,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "event_types",
+            "in": "query",
+            "description": "Comma-separated event type names (for example `HOOK_TRIGGERED`)",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {

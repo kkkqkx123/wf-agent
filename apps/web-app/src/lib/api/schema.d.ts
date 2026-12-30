@@ -33391,6 +33391,8 @@ export interface operations {
                 execution_id?: string;
                 agent_loop_id?: string;
                 workflow_id?: string;
+                /** @description Comma-separated event type names (for example `HOOK_TRIGGERED`) */
+                event_types?: string;
             };
             header?: never;
             path?: never;

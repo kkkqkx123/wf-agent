@@ -10,7 +10,11 @@
 	} from '#lib/services/templates';
 	import type { TemplateKind } from '#lib/types/models';
 	import type { TemplateEditController } from '#lib/templates/template-edit-session.svelte';
+	import { fireWebhook } from '#lib/services/triggers';
+	import { parseTriggerDefinition } from '#lib/services/trigger-definition';
 	import { formatNumber } from '#lib/utils/format';
+	import { errorMessage } from '#lib/utils/error';
+	import { toasts } from '#lib/stores/toast.svelte';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -29,6 +33,29 @@
 		kind === 'workflow' ? parseTemplateTopology(detail.raw) : { nodes: [], edges: [] },
 	);
 	let selectedNodeId = $state<string | null>(null);
+	let webhookBusy = $state(false);
+
+	// The webhook gateway mount is the live template name; the stored
+	// producer spec carries the auth token the test delivery presents.
+	const triggerView = $derived(kind === 'trigger' ? parseTriggerDefinition(detail.raw) : null);
+	const isWebhook = $derived(triggerView?.producer.kind === 'webhook');
+
+	async function sendWebhook(): Promise<void> {
+		if (!triggerView || webhookBusy) return;
+		webhookBusy = true;
+		try {
+			const result = await fireWebhook(
+				detail.template.name,
+				{},
+				triggerView.producer.authMode === 'token' ? triggerView.producer.authToken : undefined,
+			);
+			toasts.success(t('page.templateDetail.webhookFired', { fireId: result.fireId }));
+		} catch (e) {
+			toasts.error(t('page.templateDetail.webhookFireFailed'), errorMessage(e));
+		} finally {
+			webhookBusy = false;
+		}
+	}
 </script>
 
 <div class="flex flex-wrap items-center gap-1.5 text-caption">
@@ -99,6 +126,12 @@
 	<Button variant="outline" size="sm" onclick={() => void controller.runClone()}>
 		{t('domain.template.cloneAsNew')}
 	</Button>
+	{#if isWebhook}
+		<Button variant="outline" size="sm" disabled={webhookBusy} onclick={() => void sendWebhook()}>
+			<Icon name="zap" size="sm" />
+			{t('page.templateDetail.sendWebhook')}
+		</Button>
+	{/if}
 	{#if kind === 'workflow'}
 		<Button variant="outline" size="sm" onclick={() => controller.requestView('graph')}>
 			{t('domain.template.editGraph')}

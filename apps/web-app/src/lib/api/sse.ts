@@ -4,6 +4,7 @@ import type { EventRecord } from '#lib/types/models';
 import { decodeSystemFrame } from '#lib/utils/stream-parser';
 import type { BaseEventFrame } from '#lib/utils/stream-parser';
 import { reconnectDelay } from '#lib/chat/stream-backoff';
+import { parseHookEventSummary } from '#lib/utils/hook-event';
 
 export type StreamState = 'connecting' | 'open' | 'reconnecting' | 'closed';
 
@@ -27,6 +28,7 @@ function toEventRecord(frame: BaseEventFrame | StreamFrame): EventRecord {
 		at: typeof frame.timestamp === 'number' ? new Date(frame.timestamp).toISOString() : '',
 		executionId: frame.execution_id ?? frame.agent_loop_id ?? null,
 		payload: frame.metadata ? JSON.stringify(frame.metadata) : '',
+		hook: frame.type === 'HOOK_TRIGGERED' ? parseHookEventSummary(frame.metadata) : null,
 	};
 }
 

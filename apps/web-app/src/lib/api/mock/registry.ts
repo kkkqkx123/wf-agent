@@ -22,6 +22,7 @@ import { registerInsights } from './routes/insights';
 import { registerResources } from './routes/resources';
 import { registerTemplates } from './routes/templates';
 import { registerTriggers } from './routes/triggers';
+import { registerEvents } from './routes/events';
 import { registerFileCheckpoint } from './routes/file-checkpoint';
 import { registerGit } from './routes/git';
 import { registerPty } from './routes/pty';
@@ -47,6 +48,7 @@ export function registerAllRoutes(router: MockRouter): void {
 	registerResources(router);
 	registerTemplates(router);
 	registerTriggers(router);
+	registerEvents(router);
 	registerFileCheckpoint(router);
 	registerGit(router);
 	registerPty(router);

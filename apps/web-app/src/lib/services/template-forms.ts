@@ -62,8 +62,10 @@ export function templateFormFields(kind: TemplateKind): TemplateFormField[] {
 	}
 	if (kind === 'trigger') {
 		// Classification is derived server-side from the producer spec and
-		// condition shape; the form edits neither. Producer/condition live
-		// in the JSON tab and survive structured edits untouched.
+		// condition shape; the form edits metadata only. The producer,
+		// condition and action sections live in the structured trigger
+		// section below these fields and round-trip through this merge
+		// untouched.
 		return [NAME_FIELD, DESCRIPTION_FIELD, CATEGORY_FIELD, TAGS_FIELD];
 	}
 	return [NAME_FIELD, DESCRIPTION_FIELD, VERSION_FIELD, CATEGORY_FIELD, TAGS_FIELD];

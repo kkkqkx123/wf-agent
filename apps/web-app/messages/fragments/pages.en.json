@@ -1111,5 +1111,10 @@
 	"page.settings.git.clearCredentialDesc": "Ask git credential helpers to erase stored credentials for {host}.",
 	"page.settings.git.clearCredentialConfirm": "Clear credential",
 	"page.settings.git.clearCredentialDone": "Cleared saved credentials for {host}",
-	"page.settings.git.clearCredentialFailed": "Could not clear saved credentials"
+	"page.settings.git.clearCredentialFailed": "Could not clear saved credentials",
+	"page.events.allTypes": "All types",
+	"page.events.typeFilter": "Event type",
+	"page.templateDetail.sendWebhook": "Send test webhook",
+	"page.templateDetail.webhookFireFailed": "Webhook delivery failed",
+	"page.templateDetail.webhookFired": "Webhook fired ({fireId})"
 }

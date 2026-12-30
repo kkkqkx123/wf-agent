@@ -223,7 +223,7 @@ mod tests {
         assert_eq!(updated.name, "Renamed");
         assert_eq!(updated.version.as_deref(), Some("1.1.0"));
         assert_eq!(
-            ctx.registries.workflows.get("wf-ver").unwrap().name,
+            ctx.registries.workflows().get("wf-ver").unwrap().name,
             "Renamed"
         );
 

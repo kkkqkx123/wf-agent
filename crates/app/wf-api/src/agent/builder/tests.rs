@@ -126,7 +126,7 @@ async fn agent_definition_register_adds_template() {
         .register(&ctx)
         .await
         .expect("register must succeed");
-    assert!(ctx.registries.agent_templates.has("agent-reg"));
+    assert!(ctx.registries.agent_templates().has("agent-reg"));
 }
 
 #[test]

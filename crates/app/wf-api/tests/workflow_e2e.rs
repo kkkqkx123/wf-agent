@@ -464,7 +464,7 @@ async fn workflow_search_and_versioned_update_via_api() {
     assert_eq!(original.name, "Billing Pipeline");
 
     // The registry index sees the updated definition for future executions.
-    let template = ctx.registries.workflows.get("wf-billing").unwrap();
+    let template = ctx.registries.workflows().get("wf-billing").unwrap();
     assert_eq!(template.name, "Billing Pipeline v2");
 
     // Versioned update without keep_original leaves no snapshot behind.

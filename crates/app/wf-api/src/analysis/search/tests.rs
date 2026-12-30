@@ -107,7 +107,7 @@ async fn test_search_finds_workflows_and_executions() {
 
     let (registries, ctx) = make_ctx();
     registries
-        .workflows
+        .workflows()
         .register(
             "wf-target".to_string(),
             Arc::new(make_workflow_template("wf-target", "target-flow", None)),
@@ -136,7 +136,7 @@ async fn test_search_filters_by_type() {
 
     let (registries, ctx) = make_ctx();
     registries
-        .workflows
+        .workflows()
         .register(
             "wf-target".to_string(),
             Arc::new(make_workflow_template("wf-target", "target-flow", None)),
@@ -170,7 +170,7 @@ async fn test_search_matches_description_and_tags() {
 
     let (registries, ctx) = make_ctx();
     registries
-        .workflows
+        .workflows()
         .register(
             "wf-tagged".to_string(),
             Arc::new(make_workflow_template(
@@ -277,7 +277,7 @@ async fn test_search_results_are_deterministic() {
     let (registries, ctx) = make_ctx();
     for i in 0..10 {
         registries
-            .workflows
+            .workflows()
             .register(
                 format!("wf-{i:02}"),
                 Arc::new(make_workflow_template(

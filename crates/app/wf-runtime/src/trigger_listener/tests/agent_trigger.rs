@@ -24,7 +24,7 @@ async fn agent_hook_trigger_runs_nested_agent_and_writes_back() {
     // (metadata condition: the hook event carries `hook` metadata).
     let ts = wf_common::now();
     let _ = wf_core::registry::MutableRegistry::register(
-        &registries.trigger_templates,
+        registries.trigger_templates(),
         "on_agent_hook".to_string(),
         Arc::new(TriggerTemplate {
             producer: None,
@@ -138,7 +138,7 @@ async fn nested_agent_uses_anchor_snapshot_and_publishes_conversation_writeback(
 
     let ts = wf_common::now();
     let _ = wf_core::registry::MutableRegistry::register(
-        &registries.trigger_templates,
+        registries.trigger_templates(),
         "on_iteration".to_string(),
         Arc::new(TriggerTemplate {
             producer: None,

@@ -722,7 +722,7 @@ mod tests {
             }))
             .expect("plugin template");
         register_item_skip(
-            &ctx.registries.node_templates,
+            ctx.registries.node_templates(),
             "nt-plugin".to_string(),
             plugin,
         );
@@ -736,7 +736,7 @@ mod tests {
             }))
             .expect("shared template");
         register_item_skip(
-            &ctx.registries.node_templates,
+            ctx.registries.node_templates(),
             "nt-shared".to_string(),
             shared,
         );

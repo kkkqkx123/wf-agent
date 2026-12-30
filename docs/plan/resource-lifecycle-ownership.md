@@ -98,9 +98,42 @@
 - 新增单元测试覆盖：owner 隔离（同名资源仅原 owner 可卸载）、非 owner 卸载不删他人
   资源、片段被模板引用时卸载失败且保留、严格模式预检失败时整体不落地。
 
-## 7. 后续路线（本次未实施）
+## 7. 后续路线
+
+第 2 节披露的后四项架构治理按独立主题分批推进。其中“`ResourceRegistries` 字段可见性
+收窄”已在本次实施（见 7.1）；其余三项作为后续路线保留（见 7.2）。
+
+### 7.1 已实施：`ResourceRegistries` 字段可见性与受控入口
+
+**目标**：把 `ResourceRegistries` 的注册表字段由对外 `pub` 收窄为 crate 私有，外部 crate
+的读写统一走受控入口，杜绝外部直接持有并改写底层注册表。
+
+**设计**：
+
+- 字段可见性：`network` / `fetch` / `fragments` / `templates` / `tool_descriptions` /
+  `trigger_templates` / `workflows` / `node_templates` / `agent_templates` / `owners`
+  由 `pub` 收窄为 `pub(crate)`，crate 内部实现继续直接访问。
+- 受控读入口：为七类 `ConcurrentRegistry` 提供同名访问器
+  （`fragments()` / `templates()` / `workflows()` / `agent_templates()` /
+  `node_templates()` / `trigger_templates()` / `tool_descriptions()`），返回
+  `&ConcurrentRegistry<T>`；`network()` / `fetch()` 返回 `&NetworkRegistry` /
+  `&FetchBackendRegistry`。外部读取一律经由这些方法，不再触碰字段。
+- 受控写入口：外部写入只经 `upsert_*` / `remove_*` 方法；补齐 `register_agent_template`
+  以对齐 `register_node_template` / `register_trigger_template` 的严格注册语义。原先把
+  三处外部直写（hydrate 持久化 Agent、模板库删除、单执行内冻结模板更新）改为走对应受控
+  方法。
+- 调用点：同步把 `wf-execution-shared`、`wf-workflow`、`wf-api`、`wf-runtime`、
+  `wf-server` 中的字段访问改为访问器调用。
+
+**兼容性**：字段私有化为破坏性变更；按 `AGENTS.md` 开发期不保证向后兼容。访问器返回
+底层 `&ConcurrentRegistry`，读语义与原字段一致；写仍以 `upsert_*` / `remove_*` 为唯一
+推荐入口。
+
+**验证**：`cargo check -p wf-resource` 通过；依赖 `wf-resource` 的 `wf-execution-shared`
+（含测试）编译通过，覆盖跨 crate 访问器调用点适配。
+
+### 7.2 仍待实施
 
 - `ToolRegistry` 中的共享依赖注入槽抽离为独立运行期服务上下文，收窄其职责。
-- `ResourceRegistries` 字段可见性由 `pub` 收窄，读写统一走受控入口。
 - `bootstrap_inner` 拆分为显式有序的装配阶段，形成可测试的装配流水线与对称 teardown。
 - 合并工具“定义（`ToolRegistry`）”与“描述（`tool_descriptions`）”双真相源。

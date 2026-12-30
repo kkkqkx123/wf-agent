@@ -104,7 +104,7 @@ fn resolve_llm_system_prompt(config: &Value, ctx: &NodeExecutionContext) -> Opti
     if let (None, Some(id)) = (system, template_id) {
         if let Some(regs) = ctx.resource_registries.as_deref() {
             use wf_core::registry::Registry;
-            if let Some(template) = regs.templates.get(id) {
+            if let Some(template) = regs.templates().get(id) {
                 warn_for_unserved_anchors(id, &template.content);
             }
         }
@@ -363,21 +363,17 @@ mod tests {
 
     #[test]
     fn template_render_is_frozen_within_one_execution() {
-        use wf_core::MutableRegistry as _;
         let regs = std::sync::Arc::new(wf_resource::registry::ResourceRegistries::new());
         let register = |content: &str| {
-            regs.templates.register_or_replace(
-                "t.freeze".to_string(),
-                std::sync::Arc::new(wf_types::Template {
-                    id: "t.freeze".to_string(),
-                    name: "t.freeze".to_string(),
-                    description: None,
-                    category: "system".to_string(),
-                    content: content.to_string(),
-                    variables: None,
-                    fragments: None,
-                }),
-            );
+            let _ = regs.upsert_prompt_template(wf_types::Template {
+                id: "t.freeze".to_string(),
+                name: "t.freeze".to_string(),
+                description: None,
+                category: "system".to_string(),
+                content: content.to_string(),
+                variables: None,
+                fragments: None,
+            });
         };
         register("version one");
         let vars = std::sync::Arc::new(dashmap::DashMap::new());

@@ -276,7 +276,10 @@ mod tests {
     }
 
     fn fold_node_config(registries: &ResourceRegistries, workflow_id: &str) -> serde_json::Value {
-        let template = registries.workflows.get(workflow_id).expect("chain baked");
+        let template = registries
+            .workflows()
+            .get(workflow_id)
+            .expect("chain baked");
         template
             .definition
             .nodes

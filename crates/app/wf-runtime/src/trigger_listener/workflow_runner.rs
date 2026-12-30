@@ -67,12 +67,12 @@ impl TriggerTemplateRegistry for ResourceTriggerRegistry {
     fn templates(&self, event: &BaseEvent) -> Vec<TriggerTemplate> {
         let mut templates: Vec<TriggerTemplate> = self
             .registries
-            .trigger_templates
+            .trigger_templates()
             .list()
             .iter()
             .filter_map(|key| {
                 self.registries
-                    .trigger_templates
+                    .trigger_templates()
                     .get(key)
                     .map(|template| template.as_ref().clone())
             })
@@ -261,7 +261,7 @@ impl SubworkflowRunner for WorkflowRunner {
     async fn run(&self, workflow_id: &str, input: Value) -> WorkflowResult<SubworkflowRunOutput> {
         let template = self
             .registries
-            .workflows
+            .workflows()
             .get(workflow_id)
             .ok_or_else(|| {
                 WorkflowError::TriggerError(format!(

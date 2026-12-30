@@ -18,7 +18,7 @@ const MAIN_AGENT_ID: &str = "@standard/main";
 fn registries() -> ResourceRegistries {
     let regs = ResourceRegistries::new();
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
         MAIN_AGENT_ID.into(),
         wf_resource::predefined::agent_templates::main_agent_template(),
     );

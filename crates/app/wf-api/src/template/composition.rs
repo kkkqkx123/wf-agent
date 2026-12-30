@@ -110,7 +110,7 @@ async fn resolve_referenced_template(
         });
     }
     ctx.registries
-        .node_templates
+        .node_templates()
         .get(template_id)
         .map(|template| template.as_ref().clone())
         .ok_or_else(|| ApiError::Validation(format!("node template '{template_id}' not found")))
@@ -218,7 +218,7 @@ mod tests {
     async fn definition_nodes_without_reference_are_untouched() {
         let ctx = make_ctx();
         ctx.registries
-            .node_templates
+            .node_templates()
             .register("nt-llm".into(), std::sync::Arc::new(node_template()))
             .expect("register");
         let mut definition = definition_with_template_node();

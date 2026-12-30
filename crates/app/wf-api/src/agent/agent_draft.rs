@@ -107,6 +107,6 @@ mod tests {
         .await
         .unwrap();
         assert!(get_draft(&ctx, "agent-draft").await.is_err());
-        assert!(ctx.registries.agent_templates.has("agent-draft"));
+        assert!(ctx.registries.agent_templates().has("agent-draft"));
     }
 }

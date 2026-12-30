@@ -102,7 +102,7 @@ pub async fn build_web_search_backend(
     let aggregator = wf_resource::build_web_backends(
         config,
         &proxies,
-        &registries.network,
+        registries.network(),
         domain_policy,
         metrics,
     )

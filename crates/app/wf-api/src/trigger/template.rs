@@ -223,12 +223,12 @@ pub(crate) async fn validate_formal_save(
         use wf_core::registry::Registry;
         let existing: Vec<TriggerTemplate> = ctx
             .registries
-            .trigger_templates
+            .trigger_templates()
             .list()
             .iter()
             .filter_map(|key| {
                 ctx.registries
-                    .trigger_templates
+                    .trigger_templates()
                     .get(key)
                     .map(|t| t.as_ref().clone())
             })
@@ -557,10 +557,10 @@ mod tests {
 
         save(&ctx, &template).await.unwrap();
 
-        assert!(ctx.registries.trigger_templates.has(&template.name));
+        assert!(ctx.registries.trigger_templates().has(&template.name));
         assert_eq!(
             ctx.registries
-                .trigger_templates
+                .trigger_templates()
                 .get(&template.name)
                 .unwrap()
                 .name,

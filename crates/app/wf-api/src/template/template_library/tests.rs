@@ -115,17 +115,17 @@ fn agent_template(id: &str, category: &str) -> AgentTemplate {
 fn make_ctx() -> Arc<ApiContext> {
     let registries = Arc::new(ResourceRegistries::new());
     register_item_skip(
-        &registries.workflows,
+        registries.workflows(),
         "wf-a".into(),
         workflow_template("wf-a", "analytics"),
     );
     register_item_skip(
-        &registries.workflows,
+        registries.workflows(),
         "wf-b".into(),
         workflow_template("wf-b", "writing"),
     );
     register_item_skip(
-        &registries.agent_templates,
+        registries.agent_templates(),
         "agent-a".into(),
         agent_template("agent-a", "analytics"),
     );
@@ -197,7 +197,7 @@ async fn usage_survives_context_rebuild() {
     let storage = StorageContext::new_memory();
     let registries = Arc::new(ResourceRegistries::new());
     register_item_skip(
-        &registries.workflows,
+        registries.workflows(),
         "wf-a".into(),
         workflow_template("wf-a", "analytics"),
     );
@@ -273,12 +273,12 @@ async fn clone_registers_and_get() {
         .await
         .unwrap();
     assert_ne!(cloned_id, "wf-clone-src");
-    assert!(ctx.registries.workflows.has(&cloned_id));
+    assert!(ctx.registries.workflows().has(&cloned_id));
 
     let cloned_agent = clone_agent_template(&ctx, "agent-a", "Agent Clone")
         .await
         .unwrap();
-    assert!(ctx.registries.agent_templates.has(&cloned_agent.id));
+    assert!(ctx.registries.agent_templates().has(&cloned_agent.id));
 
     let err = get_workflow_template(&ctx, "missing").unwrap_err();
     assert!(matches!(err, ApiError::NotFound { .. }));
@@ -346,7 +346,7 @@ async fn delete_keeps_the_workflow_and_clears_the_published_mark() {
 
     delete_workflow_template(&ctx, "wf-delete").await.unwrap();
 
-    assert!(!ctx.registries.workflows.has("wf-delete"));
+    assert!(!ctx.registries.workflows().has("wf-delete"));
     let stored = ctx
         .storage
         .workflow
@@ -371,13 +371,13 @@ async fn a_workflow_taken_out_of_the_library_can_be_published_again() {
     delete_workflow_template(&ctx, "wf-republish")
         .await
         .unwrap();
-    assert!(!ctx.registries.workflows.has("wf-republish"));
+    assert!(!ctx.registries.workflows().has("wf-republish"));
 
     publish_workflow_template(&ctx, "wf-republish")
         .await
         .unwrap();
 
-    assert!(ctx.registries.workflows.has("wf-republish"));
+    assert!(ctx.registries.workflows().has("wf-republish"));
     let stored = ctx
         .storage
         .workflow
@@ -417,7 +417,7 @@ async fn governance_travels_with_the_definition() {
 
     let registries = Arc::new(ResourceRegistries::new());
     crate::workflow::upsert_workflow_registry(&registries, &stored).unwrap();
-    let entry = registries.workflows.get("wf-governed").unwrap();
+    let entry = registries.workflows().get("wf-governed").unwrap();
     assert_eq!(entry.is_public, Some(false));
     assert_eq!(entry.is_system, Some(true));
     assert_eq!(entry.enabled, Some(false));

@@ -9,17 +9,17 @@ use crate::infra::error::{not_found, ApiError, ApiResult};
 
 pub fn get_workflow_template(ctx: &ApiContext, id: &str) -> ApiResult<WorkflowTemplate> {
     ctx.registries
-        .workflows
+        .workflows()
         .get(id)
         .map(|t| t.as_ref().clone())
         .ok_or_else(|| not_found("workflow_template", id))
 }
 
 pub fn list_workflow_templates(ctx: &ApiContext) -> ApiResult<Vec<WorkflowTemplate>> {
-    let keys = ctx.registries.workflows.list();
+    let keys = ctx.registries.workflows().list();
     let mut templates = Vec::new();
     for key in keys {
-        if let Some(template) = ctx.registries.workflows.get(&key) {
+        if let Some(template) = ctx.registries.workflows().get(&key) {
             templates.push(template.as_ref().clone());
         }
     }
@@ -81,7 +81,7 @@ pub async fn register_workflow_template(
     template: &WorkflowTemplate,
 ) -> ApiResult<()> {
     let registries = &ctx.registries;
-    if registries.workflows.has(&template.id) {
+    if registries.workflows().has(&template.id) {
         return Err(ApiError::already_exists(
             "workflow_template",
             &template.id.to_string(),
@@ -104,7 +104,7 @@ pub async fn register_workflow_template(
     ctx.storage.workflow.save(&definition).await?;
     let entry = template_entry(template, definition);
     registries
-        .workflows
+        .workflows()
         .register(entry.id.to_string(), Arc::new(entry))
         .map_err(|e| ApiError::Conflict(e.to_string()))?;
     ctx.clear_stale(&template.id.to_string());
@@ -120,7 +120,7 @@ pub async fn register_workflow_template(
 /// can be published again.
 pub async fn delete_workflow_template(ctx: &ApiContext, id: &str) -> ApiResult<()> {
     ctx.registries
-        .workflows
+        .workflows()
         .unregister(id)
         .map(|_| ())
         .ok_or_else(|| not_found("workflow_template", id))?;
@@ -138,7 +138,7 @@ pub async fn update_workflow_template(
     ctx: &ApiContext,
     template: &WorkflowTemplate,
 ) -> ApiResult<()> {
-    if !ctx.registries.workflows.has(&template.id) {
+    if !ctx.registries.workflows().has(&template.id) {
         return Err(not_found("workflow_template", &template.id.to_string()));
     }
     let mut definition = template_definition(template, true);
@@ -156,7 +156,7 @@ pub async fn update_workflow_template(
     ctx.storage.workflow.save(&definition).await?;
     let entry = template_entry(template, definition);
     ctx.registries
-        .workflows
+        .workflows()
         .register_or_replace(entry.id.to_string(), Arc::new(entry));
     ctx.clear_stale(&template.id.to_string());
     Ok(())

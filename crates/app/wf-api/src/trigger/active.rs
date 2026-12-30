@@ -15,16 +15,22 @@ pub fn is_active(template: &TriggerTemplate) -> bool {
 
 /// Resolve one trigger template by name, returning `None` for unknown names.
 pub fn resolve_trigger(regs: &ResourceRegistries, name: &str) -> Option<TriggerTemplate> {
-    regs.trigger_templates.get(name).map(|t| t.as_ref().clone())
+    regs.trigger_templates()
+        .get(name)
+        .map(|t| t.as_ref().clone())
 }
 
 /// Active trigger templates in deterministic contract order.
 pub fn active_trigger_templates(regs: &ResourceRegistries) -> Vec<TriggerTemplate> {
     let mut active: Vec<TriggerTemplate> = regs
-        .trigger_templates
+        .trigger_templates()
         .list()
         .iter()
-        .filter_map(|key| regs.trigger_templates.get(key).map(|t| t.as_ref().clone()))
+        .filter_map(|key| {
+            regs.trigger_templates()
+                .get(key)
+                .map(|t| t.as_ref().clone())
+        })
         .filter(is_active)
         .collect();
     wf_types::trigger::sort_winners_deterministically(&mut active);
@@ -67,10 +73,10 @@ mod tests {
     #[test]
     fn only_active_templates_resolve() {
         let regs = ResourceRegistries::new();
-        regs.trigger_templates
+        regs.trigger_templates()
             .register("on".into(), std::sync::Arc::new(template("on", None)))
             .expect("register");
-        regs.trigger_templates
+        regs.trigger_templates()
             .register(
                 "off".into(),
                 std::sync::Arc::new(template("off", Some(false))),

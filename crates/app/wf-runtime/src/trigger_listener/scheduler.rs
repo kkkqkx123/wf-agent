@@ -101,8 +101,8 @@ struct ScheduleEntry {
 /// Snapshot every enabled schedule template with a valid spec.
 fn snapshot_schedules(registries: &Arc<ResourceRegistries>) -> Vec<ScheduleEntry> {
     let mut entries = Vec::new();
-    for key in registries.trigger_templates.list() {
-        let Some(template) = registries.trigger_templates.get(&key) else {
+    for key in registries.trigger_templates().list() {
+        let Some(template) = registries.trigger_templates().get(&key) else {
             continue;
         };
         if !template.enabled.unwrap_or(true) {

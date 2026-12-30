@@ -115,7 +115,7 @@ fn stable_header_prefers_inline_over_template() {
 fn stable_header_renders_template_id() {
     use wf_core::registry::MutableRegistry;
     let regs = ResourceRegistries::new();
-    regs.templates
+    regs.templates()
         .register(
             "tpl-1".to_string(),
             std::sync::Arc::new(wf_types::Template {
@@ -594,7 +594,7 @@ fn adopt_without_candidate_never_removes_header() {
 fn render_failed_base_discards_dynamic_only_candidate() {
     use wf_core::registry::MutableRegistry;
     let regs = ResourceRegistries::new();
-    regs.templates
+    regs.templates()
         .register(
             "tpl-fail".to_string(),
             std::sync::Arc::new(wf_types::Template {

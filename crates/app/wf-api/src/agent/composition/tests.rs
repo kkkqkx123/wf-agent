@@ -20,7 +20,7 @@ fn main_template() -> AgentTemplate {
 fn registries() -> ResourceRegistries {
     let regs = ResourceRegistries::new();
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
         MAIN_AGENT_TEMPLATE_ID.into(),
         main_template(),
     );
@@ -106,7 +106,7 @@ fn disabled_template_is_rejected() {
     let mut template = main_template();
     template.enabled = Some(false);
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
         MAIN_AGENT_TEMPLATE_ID.into(),
         template,
     );
@@ -122,7 +122,7 @@ fn private_template_is_rejected() {
     let mut template = main_template();
     template.is_public = Some(false);
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
         MAIN_AGENT_TEMPLATE_ID.into(),
         template,
     );
@@ -138,7 +138,7 @@ fn system_template_is_rejected() {
     let mut template = main_template();
     template.is_system = Some(true);
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
         MAIN_AGENT_TEMPLATE_ID.into(),
         template,
     );
@@ -155,9 +155,13 @@ fn user_template_wins_over_builtin_for_override_id() {
     let regs = ResourceRegistries::new();
     let mut custom = main_template();
     custom.definition.name = "User Override".into();
-    register_item_skip(&regs.agent_templates, MAIN_AGENT_TEMPLATE_ID.into(), custom);
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
+        MAIN_AGENT_TEMPLATE_ID.into(),
+        custom,
+    );
+    register_item_skip(
+        regs.agent_templates(),
         MAIN_AGENT_TEMPLATE_ID.into(),
         main_template(),
     );
@@ -278,7 +282,7 @@ fn template_with_config(id: &str, config: serde_json::Value) -> AgentTemplate {
 fn template_context_schema_is_inherited_and_caller_wins() {
     let regs = ResourceRegistries::new();
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
         "agent-schema".into(),
         template_with_config(
             "agent-schema",
@@ -306,7 +310,7 @@ fn template_context_schema_is_inherited_and_caller_wins() {
 fn direct_path_renders_system_prompt_template_id() {
     use wf_core::registry::MutableRegistry;
     let regs = ResourceRegistries::new();
-    regs.templates
+    regs.templates()
         .register(
             "prompt-tpl".to_string(),
             std::sync::Arc::new(wf_types::Template {
@@ -321,7 +325,7 @@ fn direct_path_renders_system_prompt_template_id() {
         )
         .unwrap();
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
         "agent-tpl".into(),
         template_with_config(
             "agent-tpl",
@@ -350,7 +354,7 @@ fn direct_path_renders_system_prompt_template_id() {
 fn direct_path_tail_is_marked_user_message_and_task_stays_pure() {
     let regs = ResourceRegistries::new();
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
         "agent-tail".into(),
         template_with_config(
             "agent-tail",
@@ -392,7 +396,7 @@ fn direct_path_tail_is_marked_user_message_and_task_stays_pure() {
 fn direct_path_drops_stale_tail_on_import() {
     let regs = ResourceRegistries::new();
     register_item_skip(
-        &regs.agent_templates,
+        regs.agent_templates(),
         "agent-stale".into(),
         template_with_config(
             "agent-stale",
@@ -450,7 +454,7 @@ fn workflow_regs() -> ResourceRegistries {
     // registry entry under test is a user-visible copy without the flag.
     let mut template = wf_resource::predefined::workflow::create_prefetch_workflow();
     template.is_system = None;
-    register_item_skip(&regs.workflows, "wf-context-test".into(), template);
+    register_item_skip(regs.workflows(), "wf-context-test".into(), template);
     regs
 }
 
@@ -476,7 +480,7 @@ fn disabled_workflow_context_is_rejected() {
     let regs = ResourceRegistries::new();
     let mut template = wf_resource::predefined::workflow::create_prefetch_workflow();
     template.enabled = Some(false);
-    register_item_skip(&regs.workflows, "wf-context-test".into(), template);
+    register_item_skip(regs.workflows(), "wf-context-test".into(), template);
     let err = resolve_workflow_context(&regs, "wf-context-test")
         .expect_err("disabled workflow must not inject");
     assert!(matches!(err, ApiError::NotFound { .. }));

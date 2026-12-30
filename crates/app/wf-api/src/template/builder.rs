@@ -135,7 +135,7 @@ mod tests {
             .register(&ctx)
             .await
             .expect("register must succeed");
-        assert!(ctx.registries.node_templates.has("nt-reg"));
+        assert!(ctx.registries.node_templates().has("nt-reg"));
         let loaded = ctx.storage.node_template.load("nt-reg").await.unwrap();
         assert_eq!(loaded.unwrap().name, "Reg Template");
     }

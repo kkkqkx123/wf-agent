@@ -284,8 +284,8 @@ pub async fn find_dependents(
         }
     }
     if matches!(kind, DependencyKind::Profile | DependencyKind::Tool) {
-        for agent_id in ctx.registries.agent_templates.list() {
-            if let Some(template) = ctx.registries.agent_templates.get(&agent_id) {
+        for agent_id in ctx.registries.agent_templates().list() {
+            if let Some(template) = ctx.registries.agent_templates().get(&agent_id) {
                 for candidate in &candidates {
                     if agent_matches(&template.definition, kind, candidate) {
                         out.push(DependentEntry {
@@ -407,7 +407,7 @@ pub async fn check_update_impact(
     for entry in &dependents {
         if entry.node_id == "(agent-template)" {
             let agent_id = entry.workflow_id.trim_start_matches("agent:");
-            let level = if let Some(template) = ctx.registries.agent_templates.get(agent_id) {
+            let level = if let Some(template) = ctx.registries.agent_templates().get(agent_id) {
                 match crate::agent::validate_agent_definition(ctx, &template.definition) {
                     Ok(warnings) if warnings.is_empty() => ImpactLevel::Pass,
                     Ok(warnings) => {

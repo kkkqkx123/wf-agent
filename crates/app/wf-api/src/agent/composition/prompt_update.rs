@@ -776,7 +776,7 @@ mod tests {
     fn boundary_ctx(policy: PromptUpdatePolicy, extra: PromptUpdateConfig) -> Arc<ApiContext> {
         let regs = Arc::new(ResourceRegistries::new());
         wf_resource::registry::register_item_skip(
-            &regs.agent_templates,
+            regs.agent_templates(),
             "@standard/main".into(),
             wf_resource::predefined::agent_templates::main_agent_template(),
         );
@@ -939,7 +939,7 @@ mod tests {
         }
         let regs = Arc::new(ResourceRegistries::new());
         wf_resource::registry::register_item_skip(
-            &regs.agent_templates,
+            regs.agent_templates(),
             "test-agent".into(),
             template,
         );

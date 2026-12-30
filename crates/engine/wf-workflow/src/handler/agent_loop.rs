@@ -78,7 +78,7 @@ fn note_frozen_template_drift(
     let Some(current) = ctx
         .resource_registries
         .as_deref()
-        .and_then(|regs| regs.templates.get(template_id))
+        .and_then(|regs| regs.templates().get(template_id))
     else {
         return;
     };

@@ -22,11 +22,11 @@ pub fn resolve_template(regs: &ResourceRegistries, agent_id: &str) -> Option<Age
     use wf_core::registry::Registry;
     if !requests_builtin_main(agent_id) {
         return regs
-            .agent_templates
+            .agent_templates()
             .get(agent_id)
             .map(|t| t.as_ref().clone());
     }
-    regs.agent_templates
+    regs.agent_templates()
         .get(MAIN_AGENT_TEMPLATE_ID)
         .map(|t| t.as_ref().clone())
 }
@@ -204,7 +204,7 @@ pub fn resolve_workflow_context(
 ) -> Result<String, ApiError> {
     use wf_core::registry::Registry;
     let template = regs
-        .workflows
+        .workflows()
         .get(workflow_id)
         .ok_or_else(|| ApiError::not_found("workflow_template", workflow_id))?;
     let template = template.as_ref();

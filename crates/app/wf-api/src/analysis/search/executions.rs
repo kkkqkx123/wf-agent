@@ -15,7 +15,7 @@ pub(super) async fn search_executions(
     for entity in entities {
         let workflow_name = ctx
             .registries
-            .workflows
+            .workflows()
             .get(&entity.workflow_id)
             .map(|template| template.name.clone())
             .unwrap_or_default();

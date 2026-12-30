@@ -100,7 +100,7 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
         .unwrap_or_else(|| wf_execution_shared::BUILTIN_COMPRESSION_STRATEGY_NAME.to_string());
     let (candidate_summary, candidate_repress) =
         wf_execution_shared::compaction::strategy_workflow_ids(&strategy);
-    let summary_workflow_id = if registries.workflows.has(&candidate_summary) {
+    let summary_workflow_id = if registries.workflows().has(&candidate_summary) {
         candidate_summary
     } else {
         tracing::error!(
@@ -116,7 +116,7 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
     // supported shape, but silent absence would hide a typo'd strategy.
     let repress_workflow_id = candidate_repress.and_then(|id| {
         let resolved = registries
-            .workflows
+            .workflows()
             .get(&id)
             .map(|template| template.id.clone());
         if resolved.is_none() {
@@ -129,7 +129,7 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
         resolved
     });
     let compression_fallback = registries
-        .workflows
+        .workflows()
         .get(&summary_workflow_id)
         .and_then(|t| {
             t.definition
@@ -143,7 +143,7 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
     // policy to `fail`. Warn once here instead of failing every
     // compression at runtime.
     if registries
-        .workflows
+        .workflows()
         .get(&summary_workflow_id)
         .map(|t| t.definition.triggered_subworkflow_config.is_none())
         .unwrap_or(true)

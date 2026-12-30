@@ -172,7 +172,7 @@ mod tests {
 
         let imported = get_workflow(&ctx, "wf-import").await.unwrap();
         assert_eq!(imported.name, "Workflow wf-export");
-        assert!(ctx.registries.workflows.has("wf-import"));
+        assert!(ctx.registries.workflows().has("wf-import"));
     }
 
     #[tokio::test]

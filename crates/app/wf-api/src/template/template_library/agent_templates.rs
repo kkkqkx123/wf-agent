@@ -49,7 +49,7 @@ pub fn library_entry(
     registries: &Arc<ResourceRegistries>,
     definition: &AgentDefinition,
 ) -> AgentTemplate {
-    let existing = registries.agent_templates.get(&definition.id.to_string());
+    let existing = registries.agent_templates().get(&definition.id.to_string());
     let metadata = definition.metadata.as_ref();
     let facts = library_facts(metadata, existing.as_deref());
     AgentTemplate {
@@ -125,7 +125,7 @@ async fn persist_definition(ctx: &ApiContext, definition: &AgentDefinition) -> A
         .map_err(crate::ApiError::from)?;
     let entry = library_entry(&ctx.registries, &definition);
     ctx.registries
-        .agent_templates
+        .agent_templates()
         .register_or_replace(entry.id.to_string(), Arc::new(entry));
     Ok(())
 }
@@ -182,17 +182,17 @@ pub(crate) async fn load_definition(ctx: &ApiContext, id: &str) -> ApiResult<Age
 
 pub fn get_agent_template(ctx: &ApiContext, id: &str) -> ApiResult<AgentTemplate> {
     ctx.registries
-        .agent_templates
+        .agent_templates()
         .get(id)
         .map(|t| t.as_ref().clone())
         .ok_or_else(|| not_found("agent_template", id))
 }
 
 pub fn list_agent_templates(ctx: &ApiContext) -> ApiResult<Vec<AgentTemplate>> {
-    let keys = ctx.registries.agent_templates.list();
+    let keys = ctx.registries.agent_templates().list();
     let mut templates = Vec::new();
     for key in keys {
-        if let Some(template) = ctx.registries.agent_templates.get(&key) {
+        if let Some(template) = ctx.registries.agent_templates().get(&key) {
             templates.push(template.as_ref().clone());
         }
     }
@@ -225,7 +225,7 @@ pub async fn validate_agent_template_definition(
 
 pub async fn register_agent_template(ctx: &ApiContext, template: &AgentTemplate) -> ApiResult<()> {
     let registries = &ctx.registries;
-    if registries.agent_templates.has(&template.id) {
+    if registries.agent_templates().has(&template.id) {
         return Err(ApiError::already_exists(
             "agent_template",
             &template.id.to_string(),
@@ -256,7 +256,7 @@ pub async fn delete_agent_template(ctx: &ApiContext, id: &str) -> ApiResult<()> 
     .await?;
     // Registry is a composed view: a missing view must not fail a
     // storage-backed delete.
-    let _ = ctx.registries.agent_templates.unregister(id);
+    let _ = ctx.registries.remove_agent_template(id);
     let _ = ctx.storage.template_usage.delete(id).await;
     Ok(())
 }
@@ -266,7 +266,7 @@ pub async fn delete_agent_template(ctx: &ApiContext, id: &str) -> ApiResult<()> 
 /// stored row yet, while a missing registry view is rebuilt by the persist
 /// path, so each source alone allows the write.
 pub async fn update_agent_template(ctx: &ApiContext, template: &AgentTemplate) -> ApiResult<()> {
-    if !ctx.registries.agent_templates.has(&template.id) {
+    if !ctx.registries.agent_templates().has(&template.id) {
         load_definition(ctx, &template.id).await?;
     }
     validate_agent_template_definition(ctx, template)

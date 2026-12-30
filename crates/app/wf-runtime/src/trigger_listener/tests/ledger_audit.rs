@@ -37,7 +37,7 @@ async fn trigger_execution_recorded_and_trigger_states_snapshotted() {
 
     let ts = wf_common::now();
     let _ = wf_core::registry::MutableRegistry::register(
-        &registries.trigger_templates,
+        registries.trigger_templates(),
         "audit-trigger".to_string(),
         Arc::new(TriggerTemplate {
             producer: None,
@@ -224,7 +224,7 @@ async fn failing_ledger_is_counted_and_never_stops_the_listener() {
     child_mock.default(LlmResponseSpec::text("child done"));
     gateway.register_mock("mock", child_mock.clone());
     let _ = wf_core::registry::MutableRegistry::register(
-        &registries.trigger_templates,
+        registries.trigger_templates(),
         "ledger-fail-trigger".to_string(),
         Arc::new(hook_agent_trigger_template("ledger-fail-trigger", "mock")),
     );
@@ -296,7 +296,7 @@ async fn shutdown_abandoned_trigger_is_recorded_in_ledger() {
     slow_mock.default(LlmResponseSpec::text("never").with_delay(60_000));
     gateway.register_mock("slow", slow_mock);
     let _ = wf_core::registry::MutableRegistry::register(
-        &registries.trigger_templates,
+        registries.trigger_templates(),
         "abandon-trigger".to_string(),
         Arc::new(hook_agent_trigger_template("abandon-trigger", "slow")),
     );

@@ -238,7 +238,7 @@ pub fn resolve_system_prompt_with_source(
         Some(text) => (Some(text), PromptCandidateSource::Present),
         None => {
             use wf_core::registry::Registry as _;
-            if regs.templates.has(template_id) {
+            if regs.templates().has(template_id) {
                 (None, PromptCandidateSource::RenderFailed)
             } else {
                 (None, PromptCandidateSource::MissingTemplate)
@@ -321,9 +321,9 @@ fn build_provenance(
         };
     };
     use wf_core::registry::Registry as _;
-    let registered = regs.is_some_and(|regs| regs.templates.has(template_id));
+    let registered = regs.is_some_and(|regs| regs.templates().has(template_id));
     let template_hash = regs
-        .and_then(|regs| regs.templates.get(template_id))
+        .and_then(|regs| regs.templates().get(template_id))
         .map(|template| super::prompt_update::prompt_header_hash(&template.content));
     let variables_hash = config
         .system_prompt_template_variables
@@ -549,10 +549,10 @@ fn build_runtime_context(
     {
         if let Some(regs) = env.resource_registries {
             let mut workflows: Vec<String> = regs
-                .workflows
+                .workflows()
                 .list()
                 .iter()
-                .filter_map(|key| regs.workflows.get(key))
+                .filter_map(|key| regs.workflows().get(key))
                 .map(|template| {
                     if template.description.is_empty() {
                         template.name.clone()

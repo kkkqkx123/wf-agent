@@ -338,7 +338,7 @@ pub async fn set_published(ctx: &ApiContext, id: &str, published: bool) -> crate
         let mut entry = entry.clone();
         entry.is_published = Some(published);
         ctx.registries
-            .workflows
+            .workflows()
             .register_or_replace(entry.id.to_string(), Arc::new(entry));
         return Ok(());
     };
@@ -349,7 +349,7 @@ pub async fn set_published(ctx: &ApiContext, id: &str, published: bool) -> crate
     ctx.storage.workflow.save(&definition).await?;
     let entry = library_entry(&ctx.registries, &definition);
     ctx.registries
-        .workflows
+        .workflows()
         .register_or_replace(entry.id.to_string(), Arc::new(entry));
     Ok(())
 }
@@ -447,7 +447,7 @@ pub fn library_entry(
     registries: &Arc<ResourceRegistries>,
     workflow: &WorkflowDefinition,
 ) -> WorkflowTemplate {
-    let existing = registries.workflows.get(&workflow.id.to_string());
+    let existing = registries.workflows().get(&workflow.id.to_string());
     let metadata = workflow.metadata.as_ref();
     let facts = library_facts(metadata, existing.as_deref());
     WorkflowTemplate {
@@ -671,12 +671,12 @@ mod tests {
         save_workflow(&ctx, &make_workflow("wf-sync"))
             .await
             .unwrap();
-        assert!(ctx.registries.workflows.has("wf-sync"));
+        assert!(ctx.registries.workflows().has("wf-sync"));
 
         let mut updated = make_workflow("wf-sync");
         updated.name = "Workflow renamed".into();
         save_workflow(&ctx, &updated).await.unwrap();
-        let template = ctx.registries.workflows.get("wf-sync").unwrap();
+        let template = ctx.registries.workflows().get("wf-sync").unwrap();
         assert_eq!(template.name, "Workflow renamed");
     }
 
@@ -695,7 +695,7 @@ mod tests {
         let cloned = get_workflow(&ctx, "wf-copy").await.unwrap();
         assert_eq!(cloned.name, "Workflow wf-orig (copy)");
         assert!(cloned.id != "wf-orig");
-        assert!(ctx.registries.workflows.has("wf-copy"));
+        assert!(ctx.registries.workflows().has("wf-copy"));
 
         let auto_id = clone_workflow(&ctx, "wf-orig", None).await.unwrap();
         assert!(!auto_id.is_empty());
@@ -722,7 +722,7 @@ mod tests {
         assert_eq!(restored.revision, 3);
         assert_eq!(
             ctx.registries
-                .workflows
+                .workflows()
                 .get("wf-rb")
                 .unwrap()
                 .definition
@@ -735,10 +735,10 @@ mod tests {
     async fn test_delete_workflow_syncs_registry() {
         let ctx = make_ctx();
         save_workflow(&ctx, &make_workflow("wf-del")).await.unwrap();
-        assert!(ctx.registries.workflows.has("wf-del"));
+        assert!(ctx.registries.workflows().has("wf-del"));
 
         assert!(delete_workflow(&ctx, "wf-del").await.unwrap());
-        assert!(!ctx.registries.workflows.has("wf-del"));
+        assert!(!ctx.registries.workflows().has("wf-del"));
         assert!(!workflow_exists(&ctx, "wf-del").await.unwrap());
     }
 
@@ -770,7 +770,7 @@ mod tests {
         let metadata = stored.metadata.as_ref().unwrap();
         assert_eq!(metadata.published, Some(true));
         assert_eq!(metadata.author.as_deref(), Some("alice"));
-        let entry = ctx.registries.workflows.get("wf-published").unwrap();
+        let entry = ctx.registries.workflows().get("wf-published").unwrap();
         assert_eq!(entry.is_published, Some(true));
     }
 
@@ -804,7 +804,7 @@ mod tests {
             stored.metadata.as_ref().and_then(|m| m.published),
             Some(false)
         );
-        let entry = ctx.registries.workflows.get("wf-unpublished").unwrap();
+        let entry = ctx.registries.workflows().get("wf-unpublished").unwrap();
         assert_eq!(entry.is_published, Some(false));
     }
 
@@ -916,7 +916,7 @@ mod tests {
         assert_eq!(restored.name, "Workflow wf-rb2");
         assert_eq!(
             ctx.registries
-                .workflows
+                .workflows()
                 .get("wf-rb2")
                 .unwrap()
                 .definition
@@ -978,7 +978,7 @@ mod tests {
 
         let template = ctx
             .registries
-            .workflows
+            .workflows()
             .get("wf-meta-sync")
             .expect("registry entry");
         assert_eq!(template.description, "updated description");

@@ -337,7 +337,7 @@ impl Runtime {
                 config.tools.network.as_ref(),
                 Some(&auth_registry),
                 &domain_policy,
-                &registries.fetch,
+                registries.fetch(),
                 tool_metrics.clone(),
             )
             .await?,
@@ -586,13 +586,12 @@ impl Runtime {
                 let mut restored = 0usize;
                 for definition in definitions {
                     let key = definition.id.to_string();
-                    if !registries.agent_templates.has(&key) {
-                        if let Err(e) = registries.agent_templates.register(
-                            key,
-                            std::sync::Arc::new(wf_api::template::template_library::library_entry(
+                    if !registries.agent_templates().has(&key) {
+                        if let Err(e) = registries.register_agent_template(
+                            wf_api::template::template_library::library_entry(
                                 &registries,
                                 &definition,
-                            )),
+                            ),
                         ) {
                             warn!(error = %e, "hydrate persisted agent skipped");
                         } else {
@@ -612,7 +611,7 @@ impl Runtime {
                 let mut restored = 0usize;
                 for template in templates {
                     let key = template.id.to_string();
-                    if registries.node_templates.has(&key) {
+                    if registries.node_templates().has(&key) {
                         continue;
                     }
                     let restored_template = wf_types::workflow::node_template::NodeTemplate {
@@ -624,7 +623,7 @@ impl Runtime {
                         version: template.version,
                     };
                     if let Err(e) = registries
-                        .node_templates
+                        .node_templates()
                         .register(key, Arc::new(restored_template))
                     {
                         warn!(error = %e, "hydrate persisted node template skipped");
@@ -653,7 +652,7 @@ impl Runtime {
                 let mut restored = 0usize;
                 for workflow in workflows {
                     let key = workflow.id.to_string();
-                    if !registries.workflows.has(&key) {
+                    if !registries.workflows().has(&key) {
                         if let Err(e) =
                             wf_api::workflow::upsert_workflow_registry(&registries, &workflow)
                         {
@@ -759,8 +758,8 @@ impl Runtime {
         // AFTER_EXECUTE). The same executable graph also goes into the
         // process-wide graph registry, which is where SUBGRAPH nodes resolve
         // their child workflow by id at execution time.
-        for id in wf_core::registry::Registry::list(&registries.workflows) {
-            if let Some(template) = wf_core::registry::Registry::get(&registries.workflows, &id) {
+        for id in wf_core::registry::Registry::list(registries.workflows()) {
+            if let Some(template) = wf_core::registry::Registry::get(registries.workflows(), &id) {
                 let graph = crate::trigger_listener::template_to_graph(&template);
                 wf_workflow::register_graph(&id, graph.clone());
                 let hooks = template

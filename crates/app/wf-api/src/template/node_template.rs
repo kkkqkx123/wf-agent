@@ -229,11 +229,11 @@ pub async fn node_template_summaries_with_registry(
 ) -> crate::ApiResult<Vec<NodeTemplateSummary>> {
     let mut summaries = node_template_summaries(&ctx.storage, None).await?;
     let mut seen: HashSet<String> = summaries.iter().map(|summary| summary.id.clone()).collect();
-    for id in ctx.registries.node_templates.list() {
+    for id in ctx.registries.node_templates().list() {
         if !seen.insert(id.clone()) {
             continue;
         }
-        let Some(template) = ctx.registries.node_templates.get(&id) else {
+        let Some(template) = ctx.registries.node_templates().get(&id) else {
             continue;
         };
         summaries.push(NodeTemplateSummary {
@@ -323,7 +323,7 @@ mod tests {
     async fn summaries_include_registry_entries() {
         let ctx = make_ctx();
         ctx.registries
-            .node_templates
+            .node_templates()
             .register(
                 "nt-plugin".to_string(),
                 Arc::new(wf_types::workflow::node_template::NodeTemplate {
@@ -453,6 +453,6 @@ mod tests {
         let cloned = clone_template(&ctx, "nt-1", "Clone").await.unwrap();
         assert_ne!(cloned.id.to_string(), "nt-1");
         assert_eq!(cloned.name, "Clone");
-        assert!(ctx.registries.node_templates.has(&cloned.id));
+        assert!(ctx.registries.node_templates().has(&cloned.id));
     }
 }

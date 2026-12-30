@@ -167,12 +167,12 @@ impl TriggerTemplateBuilder {
         let template = self.build()?;
         let existing: Vec<TriggerTemplate> = ctx
             .registries
-            .trigger_templates
+            .trigger_templates()
             .list()
             .iter()
             .filter_map(|key| {
                 ctx.registries
-                    .trigger_templates
+                    .trigger_templates()
                     .get(key)
                     .map(|t| t.as_ref().clone())
             })
@@ -278,7 +278,7 @@ mod tests {
             .register(&ctx)
             .await
             .expect("register must succeed");
-        assert!(ctx.registries.trigger_templates.has("tt-reg"));
+        assert!(ctx.registries.trigger_templates().has("tt-reg"));
         let listed = ctx.storage.trigger_template.list(None).await.unwrap();
         assert_eq!(listed.len(), 1);
     }

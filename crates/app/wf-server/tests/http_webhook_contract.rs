@@ -47,7 +47,7 @@ fn register_hook(ctx: &ApiContext, name: &str, spec: Value) {
     }))
     .expect("webhook trigger template");
     register_item_skip(
-        &ctx.registries.trigger_templates,
+        ctx.registries.trigger_templates(),
         name.to_string(),
         template,
     );

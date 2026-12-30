@@ -400,7 +400,6 @@ pub(crate) async fn execute_subgraph(
                 if let Some(metrics) = &subgraph_metrics {
                     metrics.record_execution_complete(
                         &ctx.node_id,
-                        &ctx.execution_id,
                         true,
                         (wf_common::now() - start) as f64,
                         Some("subgraph_ignored"),
@@ -415,7 +414,6 @@ pub(crate) async fn execute_subgraph(
             if let Some(metrics) = &subgraph_metrics {
                 metrics.record_execution_complete(
                     &ctx.node_id,
-                    &ctx.execution_id,
                     false,
                     (wf_common::now() - start) as f64,
                     Some("subgraph_failed"),

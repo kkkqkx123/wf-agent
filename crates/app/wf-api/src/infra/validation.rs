@@ -73,7 +73,7 @@ pub async fn build_validation_context(ctx: &ApiContext) -> ValidationContext {
             workflow_ids.insert(wf.id.to_string());
         }
     }
-    for id in ctx.registries.workflows.list() {
+    for id in ctx.registries.workflows().list() {
         workflow_ids.insert(id);
     }
     for id in wf_workflow::registry::WorkflowRegistry::global()
@@ -84,7 +84,7 @@ pub async fn build_validation_context(ctx: &ApiContext) -> ValidationContext {
     }
 
     let mut trigger_ids = std::collections::HashSet::new();
-    for id in ctx.registries.trigger_templates.list() {
+    for id in ctx.registries.trigger_templates().list() {
         trigger_ids.insert(id);
     }
     if let Ok(stored) = ctx.storage.trigger_template.list(None).await {
@@ -97,7 +97,7 @@ pub async fn build_validation_context(ctx: &ApiContext) -> ValidationContext {
     }
 
     let mut agent_ids = std::collections::HashSet::new();
-    for id in ctx.registries.agent_templates.list() {
+    for id in ctx.registries.agent_templates().list() {
         agent_ids.insert(id.clone());
     }
     if let Ok(stored) = ctx.storage.agent.list(None).await {

@@ -178,7 +178,7 @@ pub async fn graph_reachability(
 
 /// Ids of the workflows currently registered in the execution index.
 pub async fn list_graph_workflows(ctx: &ApiContext) -> ApiResult<Vec<String>> {
-    Ok(ctx.registries.workflows.list())
+    Ok(ctx.registries.workflows().list())
 }
 
 // ── text export ─────────────────────────────────────────────────────────

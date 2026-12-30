@@ -10,8 +10,8 @@ pub(super) async fn search_workflows(
     limit: usize,
 ) -> ApiResult<Vec<SearchResultItem>> {
     let mut out = Vec::new();
-    for id in ctx.registries.workflows.list() {
-        let Some(template) = ctx.registries.workflows.get(&id) else {
+    for id in ctx.registries.workflows().list() {
+        let Some(template) = ctx.registries.workflows().get(&id) else {
             continue;
         };
 

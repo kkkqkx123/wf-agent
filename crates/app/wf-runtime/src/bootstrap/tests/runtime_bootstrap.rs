@@ -54,11 +54,11 @@ async fn test_runtime_registries_populated() {
     let runtime = Runtime::bootstrap(config).await.unwrap();
 
     // Verify registries are populated from register_all()
-    assert!(!runtime.registries().fragments.is_empty());
-    assert!(!runtime.registries().templates.is_empty());
-    assert!(!runtime.registries().tool_descriptions.is_empty());
-    assert!(!runtime.registries().agent_templates.is_empty());
-    assert!(!runtime.registries().workflows.is_empty());
+    assert!(!runtime.registries().fragments().is_empty());
+    assert!(!runtime.registries().templates().is_empty());
+    assert!(!runtime.registries().tool_descriptions().is_empty());
+    assert!(!runtime.registries().agent_templates().is_empty());
+    assert!(!runtime.registries().workflows().is_empty());
 
     runtime.shutdown().await.unwrap();
     clear_env_vars();
@@ -137,18 +137,18 @@ async fn test_runtime_goal_review_resource_assembler_activation() {
 
     assert!(runtime
         .registries()
-        .workflows
+        .workflows()
         .has("@standard/goal-review-agent-workflow"));
     assert!(runtime
         .registries()
-        .templates
+        .templates()
         .has("@standard/goal-review-planner"));
 
     // The assembled workflow is structurally valid (loop pairs, edges,
     // reachability) so it can be executed by the workflow engine.
     let wf = runtime
         .registries()
-        .workflows
+        .workflows()
         .get("@standard/goal-review-agent-workflow")
         .expect("goal review workflow registered");
     let graph = crate::trigger_listener::template_to_graph(&wf);
@@ -177,7 +177,7 @@ async fn test_runtime_goal_review_resource_assembler_activation() {
     );
     assert!(!runtime
         .registries()
-        .workflows
+        .workflows()
         .has("@standard/goal-review-agent-workflow"));
     // The built-in planner prompt is owned by the agent prompt registration
     // stage, not the assembler bundle, so deactivation leaves it in place.

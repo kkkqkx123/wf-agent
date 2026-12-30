@@ -18,10 +18,10 @@ pub(super) async fn usage_map(ctx: &ApiContext) -> ApiResult<HashMap<String, u64
 
 /// Resolve the stored kind of a template id for first-use record creation.
 pub(super) async fn resolve_usage_kind(ctx: &ApiContext, id: &str) -> String {
-    if ctx.registries.workflows.has(id) {
+    if ctx.registries.workflows().has(id) {
         return TemplateKind::Workflow.as_str().to_string();
     }
-    if ctx.registries.agent_templates.has(id) {
+    if ctx.registries.agent_templates().has(id) {
         return TemplateKind::Agent.as_str().to_string();
     }
     if ctx

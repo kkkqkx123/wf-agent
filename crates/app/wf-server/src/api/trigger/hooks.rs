@@ -66,7 +66,7 @@ pub(crate) async fn handle_webhook_fire(
     headers: HeaderMap,
     Json(body): Json<serde_json::Value>,
 ) -> Response {
-    let Some(template) = state.ctx.registries.trigger_templates.get(&name) else {
+    let Some(template) = state.ctx.registries.trigger_templates().get(&name) else {
         return err(InvalidParams::validation(format!(
             "unknown webhook '{}'",
             name

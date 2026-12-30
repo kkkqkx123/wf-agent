@@ -178,23 +178,23 @@ impl ResourceOwners {
 pub struct ResourceRegistries {
     /// Shared network search backends; plugins append backends here through
     /// the runtime bridge while the tool handler reads a live snapshot.
-    pub network: crate::network::NetworkRegistry,
+    pub(crate) network: crate::network::NetworkRegistry,
     /// Shared fetch backends with the same owner-based lifecycle.
-    pub fetch: crate::network::FetchBackendRegistry,
-    pub fragments: ConcurrentRegistry<SystemPromptFragment>,
+    pub(crate) fetch: crate::network::FetchBackendRegistry,
+    pub(crate) fragments: ConcurrentRegistry<SystemPromptFragment>,
     /// Unified templateable prompt texts: system-prompt templates
     /// (`system.default` et al.) plus tool-visibility texts (activation/block
     /// announcements, discoverable metadata block, general description).
-    pub templates: ConcurrentRegistry<Template>,
-    pub tool_descriptions: ConcurrentRegistry<ToolDescriptionData>,
-    pub trigger_templates: ConcurrentRegistry<TriggerTemplate>,
-    pub workflows: ConcurrentRegistry<WorkflowTemplate>,
-    pub node_templates: ConcurrentRegistry<NodeTemplate>,
-    pub agent_templates: ConcurrentRegistry<AgentTemplate>,
+    pub(crate) templates: ConcurrentRegistry<Template>,
+    pub(crate) tool_descriptions: ConcurrentRegistry<ToolDescriptionData>,
+    pub(crate) trigger_templates: ConcurrentRegistry<TriggerTemplate>,
+    pub(crate) workflows: ConcurrentRegistry<WorkflowTemplate>,
+    pub(crate) node_templates: ConcurrentRegistry<NodeTemplate>,
+    pub(crate) agent_templates: ConcurrentRegistry<AgentTemplate>,
     /// Install ownership records: which owner installed each `(kind, id)`.
     /// Read by the bundle teardown path so one bundle never removes a
     /// same-id resource installed by another bundle, plugin, or preset.
-    pub owners: ResourceOwners,
+    pub(crate) owners: ResourceOwners,
 }
 
 impl ResourceRegistries {
@@ -213,9 +213,51 @@ impl ResourceRegistries {
         }
     }
 
-    /// Controlled write entry points. External crates must use these instead
-    /// of touching the registry fields directly for writes. Reads through
-    /// the fields stay allowed.
+    /// Controlled read entry points over the live registries. External crates
+    /// reach the backing registries only through these accessors (the fields
+    /// are crate-private); writes go through the `upsert_*` / `remove_*`
+    /// entry points below.
+    pub fn fragments(&self) -> &ConcurrentRegistry<SystemPromptFragment> {
+        &self.fragments
+    }
+
+    pub fn templates(&self) -> &ConcurrentRegistry<Template> {
+        &self.templates
+    }
+
+    pub fn tool_descriptions(&self) -> &ConcurrentRegistry<ToolDescriptionData> {
+        &self.tool_descriptions
+    }
+
+    pub fn trigger_templates(&self) -> &ConcurrentRegistry<TriggerTemplate> {
+        &self.trigger_templates
+    }
+
+    pub fn workflows(&self) -> &ConcurrentRegistry<WorkflowTemplate> {
+        &self.workflows
+    }
+
+    pub fn node_templates(&self) -> &ConcurrentRegistry<NodeTemplate> {
+        &self.node_templates
+    }
+
+    pub fn agent_templates(&self) -> &ConcurrentRegistry<AgentTemplate> {
+        &self.agent_templates
+    }
+
+    /// Shared network search backends; backends register/unregister through
+    /// the network bridge, callers here only need the shared handle.
+    pub fn network(&self) -> &crate::network::NetworkRegistry {
+        &self.network
+    }
+
+    /// Shared fetch backends.
+    pub fn fetch(&self) -> &crate::network::FetchBackendRegistry {
+        &self.fetch
+    }
+
+    /// Controlled write entry points. External crates write only through these
+    /// methods; the backing fields above are crate-private.
     pub fn upsert_workflow_template(&self, template: WorkflowTemplate) -> Result<(), String> {
         let id = template.id.clone();
         if self.workflows.has(&id) {
@@ -228,6 +270,13 @@ impl ResourceRegistries {
 
     pub fn remove_workflow_template(&self, id: &str) -> bool {
         self.workflows.unregister(id).is_some()
+    }
+
+    pub fn register_agent_template(&self, template: AgentTemplate) -> Result<(), String> {
+        let id = template.id.to_string();
+        self.agent_templates
+            .register(id, Arc::new(template))
+            .map_err(|e| e.to_string())
     }
 
     pub fn upsert_agent_template(&self, template: AgentTemplate) -> Result<(), String> {
@@ -815,5 +864,18 @@ mod tests {
         );
         assert!(!summary.failed.is_empty());
         assert!(!regs.templates.has("system.missing"));
+    }
+
+    #[test]
+    fn accessors_expose_live_registry_state() {
+        let regs = ResourceRegistries::new();
+        regs.upsert_prompt_template(template("system.acc", "system", None))
+            .expect("upsert prompt");
+        assert!(regs.templates().has("system.acc"));
+        assert_eq!(regs.templates().list(), vec!["system.acc".to_string()]);
+        assert_eq!(regs.templates().len(), 1);
+
+        regs.remove_prompt_template("system.acc");
+        assert!(regs.templates().is_empty());
     }
 }

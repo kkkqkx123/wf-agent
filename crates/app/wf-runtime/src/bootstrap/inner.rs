@@ -48,6 +48,7 @@ use super::storage::{init_event_persistence, postgres_connection_string, storage
 use super::tool_registry::{
     hydrate_tool_registry_from_storage, init_tool_registry_with_mcp, WebToolSetup,
 };
+use super::phase::{AssemblyLedger, BootstrapPhase};
 use super::trigger::{assemble_trigger_subsystem, TriggerSubsystemDeps};
 
 impl Runtime {
@@ -70,6 +71,7 @@ impl Runtime {
         mut config: RuntimeConfig,
         source: Option<InfraSourceConfig>,
     ) -> RuntimeResult<Self> {
+        let mut assembly_ledger = AssemblyLedger::new();
         // Stage 1: mode detection and logging. The host dotfile layer is read
         // before installation so its level is part of the final filter; its
         // diagnostics are emitted once logging is live.
@@ -101,6 +103,7 @@ impl Runtime {
             config =
                 resolve_infra_config(config, &infra, file_layer, Some(&config_metrics)).await?;
         }
+        assembly_ledger.mark_complete(BootstrapPhase::Foundation);
 
         // Stage 2 (continued): durable event persistence and storage backends.
         // Durable event persistence backend: engine events published
@@ -198,6 +201,7 @@ impl Runtime {
         );
 
         let registries = Arc::new(ResourceRegistries::new());
+        assembly_ledger.mark_complete(BootstrapPhase::Storage);
 
         // Stage 3: foundation pieces. Skills, MCP, the shared event/signal
         // buses and the hook registry are created before the tool registry
@@ -252,6 +256,7 @@ impl Runtime {
         // handler is registered once the execution write-back registry and
         // the trigger shutdown token exist (below).
         let hook_handler_registry = Arc::new(HookHandlerRegistry::new());
+        assembly_ledger.mark_complete(BootstrapPhase::Services);
 
         // Stage 4: execution pieces. The sandbox runtime compiles first so
         // configuration errors surface at bootstrap, not at script
@@ -481,6 +486,7 @@ impl Runtime {
         if let Some(ref metrics) = metrics {
             tool_registry.set_tool_metrics(metrics.registry().tool());
         }
+        assembly_ledger.mark_complete(BootstrapPhase::Tooling);
 
         // Map local provider ids to LiteLLM provider namespaces so pricing
         // can resolve provider-specific catalog entries instead of only the
@@ -668,6 +674,8 @@ impl Runtime {
             }
         }
 
+        assembly_ledger.mark_complete(BootstrapPhase::ModelAndResources);
+
         let (shutdown_handle, _shutdown_waiter) = shutdown_channel();
 
         // Stage 5: execution dispatch. The composite agent/workflow callback
@@ -787,6 +795,7 @@ impl Runtime {
             ))
         })?;
         tool_registry.set_builtin_callback(composite);
+        assembly_ledger.mark_complete(BootstrapPhase::ExecutionDispatch);
 
         // Stage 6: event-driven trigger subsystem (context compression chain
         // plus user trigger templates) over the shared write-back registries.
@@ -814,6 +823,7 @@ impl Runtime {
         let execution_contexts = trigger_subsystem.execution_contexts;
         let trigger_state_registry = trigger_subsystem.trigger_state_registry;
         let listener = trigger_subsystem.listener;
+        assembly_ledger.mark_complete(BootstrapPhase::TriggerSubsystem);
 
         // Stage 7: file-checkpoint stack (manager + manual watcher + GC
         // timer). The manager is attached to the API context so workflow /
@@ -895,6 +905,8 @@ impl Runtime {
             #[cfg(not(feature = "file-checkpoint"))]
             let _ = coordinator;
         }
+        assembly_ledger.mark_complete(BootstrapPhase::FileCheckpoint);
+
         let mut runtime = Self {
             storage_manager,
             mode_info,
@@ -955,6 +967,7 @@ impl Runtime {
             limits: config.limits.clone(),
             retention: retention.clone(),
             user_git: config.user_git.clone(),
+            assembly_ledger,
         };
         runtime.attach_rag_capabilities(&config.rag)?;
         runtime.retention_timer_handle =

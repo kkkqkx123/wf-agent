@@ -24,6 +24,91 @@ pub trait ToolStorage: Send + Sync {
     async fn delete_tool(&self, tool_id: &str) -> ToolResult<()>;
 }
 
+/// Runtime wiring injected into a [`ToolRegistry`].
+///
+/// Skill loader, MCP/ACP connection managers, shell config, sandbox runtime,
+/// metrics collector and the builtin execution callback are runtime services
+/// rather than tool-definition state. Keeping them in one shared context lets
+/// [`ToolRegistry`] stay focused on storing tools and resolving executors,
+/// while every executor factory reads a single service handle instead of
+/// capturing each slot separately.
+#[derive(Default)]
+pub struct ToolServices {
+    builtin_callback: std::sync::Mutex<Option<Arc<dyn ExecutionCallback>>>,
+    skill_loader: std::sync::Mutex<Option<Arc<crate::skill::SkillLoader>>>,
+    mcp_manager: std::sync::Mutex<Option<Arc<McpConnectionManager>>>,
+    acp_manager: std::sync::Mutex<Option<Arc<wf_acp::AcpConnectionManager>>>,
+    shell_config: std::sync::Mutex<Option<Arc<wf_shell::config::ShellToolConfig>>>,
+    sandbox: std::sync::Mutex<Option<Arc<wf_sandbox::SandboxRuntime>>>,
+    tool_metrics: std::sync::Mutex<Option<Arc<wf_metrics::ToolMetricsCollector>>>,
+}
+
+impl ToolServices {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn set_builtin_callback(&self, callback: Arc<dyn ExecutionCallback>) {
+        *wf_common::lock::lock_ok(self.builtin_callback.lock()) = Some(callback);
+    }
+
+    pub fn builtin_callback(&self) -> Option<Arc<dyn ExecutionCallback>> {
+        wf_common::lock::lock_ok(self.builtin_callback.lock()).clone()
+    }
+
+    pub fn set_skill_loader(&self, loader: Arc<crate::skill::SkillLoader>) {
+        *wf_common::lock::lock_ok(self.skill_loader.lock()) = Some(loader);
+    }
+
+    pub fn skill_loader(&self) -> Option<Arc<crate::skill::SkillLoader>> {
+        wf_common::lock::lock_ok(self.skill_loader.lock()).clone()
+    }
+
+    pub fn set_mcp_manager(&self, manager: Arc<McpConnectionManager>) {
+        *wf_common::lock::lock_ok(self.mcp_manager.lock()) = Some(manager);
+    }
+
+    pub fn mcp_manager(&self) -> Option<Arc<McpConnectionManager>> {
+        wf_common::lock::lock_ok(self.mcp_manager.lock()).clone()
+    }
+
+    pub fn set_acp_manager(&self, manager: Arc<wf_acp::AcpConnectionManager>) {
+        *wf_common::lock::lock_ok(self.acp_manager.lock()) = Some(manager);
+    }
+
+    pub fn acp_manager(&self) -> Option<Arc<wf_acp::AcpConnectionManager>> {
+        wf_common::lock::lock_ok(self.acp_manager.lock()).clone()
+    }
+
+    pub fn set_shell_config(&self, config: Arc<wf_shell::config::ShellToolConfig>) {
+        *wf_common::lock::lock_ok(self.shell_config.lock()) = Some(config);
+    }
+
+    pub fn shell_config(&self) -> Option<Arc<wf_shell::config::ShellToolConfig>> {
+        wf_common::lock::lock_ok(self.shell_config.lock()).clone()
+    }
+
+    pub fn set_sandbox(&self, runtime: Arc<wf_sandbox::SandboxRuntime>) {
+        *wf_common::lock::lock_ok(self.sandbox.lock()) = Some(runtime);
+    }
+
+    pub fn sandbox(&self) -> Option<Arc<wf_sandbox::SandboxRuntime>> {
+        wf_common::lock::lock_ok(self.sandbox.lock()).clone()
+    }
+
+    pub fn set_tool_metrics(&self, metrics: Arc<wf_metrics::ToolMetricsCollector>) {
+        *wf_common::lock::lock_ok(self.tool_metrics.lock()) = Some(metrics);
+    }
+
+    pub fn tool_metrics(&self) -> Option<Arc<wf_metrics::ToolMetricsCollector>> {
+        wf_common::lock::lock_ok(self.tool_metrics.lock()).clone()
+    }
+}
+
+/// Stores tool definitions and resolves their executors.
+///
+/// Runtime service dependencies live in [`ToolServices`]; only the tool table,
+/// executor factories and handler maps stay on the registry itself.
 pub struct ToolRegistry {
     executors: DashMap<ToolType, ExecutorFactory>,
     tools: DashMap<Id, wf_types::tool::Tool>,
@@ -31,13 +116,7 @@ pub struct ToolRegistry {
     stateless_async_handlers: Arc<DashMap<String, StatelessAsyncHandler>>,
     stateful_factories: Arc<DashMap<String, InstanceFactory>>,
     builtin_handlers: Arc<DashMap<String, Arc<dyn BuiltinToolHandler>>>,
-    builtin_callback: Arc<std::sync::Mutex<Option<Arc<dyn ExecutionCallback>>>>,
-    skill_loader: Arc<std::sync::Mutex<Option<Arc<crate::skill::SkillLoader>>>>,
-    mcp_manager: Arc<std::sync::Mutex<Option<Arc<McpConnectionManager>>>>,
-    acp_manager: Arc<std::sync::Mutex<Option<Arc<wf_acp::AcpConnectionManager>>>>,
-    shell_config: Arc<std::sync::Mutex<Option<Arc<wf_shell::config::ShellToolConfig>>>>,
-    sandbox: Arc<std::sync::Mutex<Option<Arc<wf_sandbox::SandboxRuntime>>>>,
-    tool_metrics: Arc<std::sync::Mutex<Option<Arc<wf_metrics::ToolMetricsCollector>>>>,
+    services: Arc<ToolServices>,
 }
 
 impl ToolRegistry {
@@ -49,21 +128,10 @@ impl ToolRegistry {
         let sl_handlers = stateless_handlers.clone();
         let sl_async_handlers = stateless_async_handlers.clone();
         let sf_factories = stateful_factories.clone();
-        let builtin_callback: Arc<std::sync::Mutex<Option<Arc<dyn ExecutionCallback>>>> =
-            Arc::new(std::sync::Mutex::new(None));
-        let skill_loader: Arc<std::sync::Mutex<Option<Arc<crate::skill::SkillLoader>>>> =
-            Arc::new(std::sync::Mutex::new(None));
-        let mcp_manager: Arc<std::sync::Mutex<Option<Arc<McpConnectionManager>>>> =
-            Arc::new(std::sync::Mutex::new(None));
-        let acp_manager: Arc<std::sync::Mutex<Option<Arc<wf_acp::AcpConnectionManager>>>> =
-            Arc::new(std::sync::Mutex::new(None));
-        let shell_config: Arc<std::sync::Mutex<Option<Arc<wf_shell::config::ShellToolConfig>>>> =
-            Arc::new(std::sync::Mutex::new(None));
-        let sandbox: Arc<std::sync::Mutex<Option<Arc<wf_sandbox::SandboxRuntime>>>> =
-            Arc::new(std::sync::Mutex::new(None));
         let builtin_handlers: Arc<DashMap<String, Arc<dyn BuiltinToolHandler>>> =
             Arc::new(DashMap::new());
         register_default_builtin_handlers(&builtin_handlers);
+        let services = Arc::new(ToolServices::new());
         let registry = Self {
             executors: DashMap::new(),
             tools: DashMap::new(),
@@ -71,13 +139,7 @@ impl ToolRegistry {
             stateless_async_handlers,
             stateful_factories,
             builtin_handlers,
-            builtin_callback,
-            skill_loader,
-            mcp_manager,
-            acp_manager,
-            shell_config,
-            sandbox,
-            tool_metrics: Arc::new(std::sync::Mutex::new(None)),
+            services,
         };
         registry.register_defaults_shared(sl_handlers, sl_async_handlers, sf_factories);
         registry
@@ -136,66 +198,66 @@ impl ToolRegistry {
     }
 
     pub fn set_builtin_callback(&self, callback: Arc<dyn ExecutionCallback>) {
-        *wf_common::lock::lock_ok(self.builtin_callback.lock()) = Some(callback);
+        self.services.set_builtin_callback(callback);
     }
 
     pub fn set_skill_loader(&self, loader: Arc<crate::skill::SkillLoader>) {
-        *wf_common::lock::lock_ok(self.skill_loader.lock()) = Some(loader);
+        self.services.set_skill_loader(loader);
     }
 
     pub fn skill_loader(&self) -> Option<Arc<crate::skill::SkillLoader>> {
-        wf_common::lock::lock_ok(self.skill_loader.lock()).clone()
+        self.services.skill_loader()
     }
 
     /// Inject the shared MCP connection manager into the Mcp executor
     /// factory. All MCP tools executed through this registry then share the
     /// manager's server connections.
     pub fn set_mcp_manager(&self, manager: Arc<McpConnectionManager>) {
-        *wf_common::lock::lock_ok(self.mcp_manager.lock()) = Some(manager);
+        self.services.set_mcp_manager(manager);
     }
 
     pub fn mcp_manager(&self) -> Option<Arc<McpConnectionManager>> {
-        wf_common::lock::lock_ok(self.mcp_manager.lock()).clone()
+        self.services.mcp_manager()
     }
 
     /// Inject the shared ACP connection manager. All `call_external_agent`
     /// executions through this registry then share its agent connections.
     pub fn set_acp_manager(&self, manager: Arc<wf_acp::AcpConnectionManager>) {
-        *wf_common::lock::lock_ok(self.acp_manager.lock()) = Some(manager);
+        self.services.set_acp_manager(manager);
     }
 
     pub fn acp_manager(&self) -> Option<Arc<wf_acp::AcpConnectionManager>> {
-        wf_common::lock::lock_ok(self.acp_manager.lock()).clone()
+        self.services.acp_manager()
     }
 
     /// Inject the runtime-resolved shell configuration shared with ACP
     /// host constructions.
     pub fn set_shell_config(&self, config: Arc<wf_shell::config::ShellToolConfig>) {
-        *wf_common::lock::lock_ok(self.shell_config.lock()) = Some(config);
+        self.services.set_shell_config(config);
     }
 
     pub fn shell_config(&self) -> Option<Arc<wf_shell::config::ShellToolConfig>> {
-        wf_common::lock::lock_ok(self.shell_config.lock()).clone()
+        self.services.shell_config()
     }
 
     /// Inject the shared sandbox runtime used by ACP host terminals.
     pub fn set_sandbox(&self, runtime: Arc<wf_sandbox::SandboxRuntime>) {
-        *wf_common::lock::lock_ok(self.sandbox.lock()) = Some(runtime);
+        self.services.set_sandbox(runtime);
     }
 
     pub fn sandbox(&self) -> Option<Arc<wf_sandbox::SandboxRuntime>> {
-        wf_common::lock::lock_ok(self.sandbox.lock()).clone()
+        self.services.sandbox()
     }
 
     /// Attach the unified tool metrics collector. Executions record call
     /// start, completion and error into it; absent collectors add zero
     /// overhead and keep every non-metrics path unchanged.
     pub fn set_tool_metrics(&self, metrics: Arc<wf_metrics::ToolMetricsCollector>) {
-        *wf_common::lock::lock_ok(self.tool_metrics.lock()) = Some(metrics);
+        self.services.set_tool_metrics(metrics);
     }
 
     pub fn tool_metrics(&self) -> Option<Arc<wf_metrics::ToolMetricsCollector>> {
-        wf_common::lock::lock_ok(self.tool_metrics.lock()).clone()
+        self.services.tool_metrics()
     }
 
     fn register_defaults_shared(
@@ -226,22 +288,17 @@ impl ToolRegistry {
                 RestExecutor::new().map(|executor| Arc::new(executor) as Arc<dyn ToolExecutor>)
             }),
         );
-        let builtin_cb = self.builtin_callback.clone();
-        let skill_loader = self.skill_loader.clone();
+        let services = self.services.clone();
         let builtin_handlers = self.builtin_handlers.clone();
-        let acp_manager = self.acp_manager.clone();
-        let mcp_manager_slot = self.mcp_manager.clone();
-        let shell_config = self.shell_config.clone();
-        let sandbox = self.sandbox.clone();
         self.register_executor(
             ToolType::BuiltIn,
             Arc::new(move |_tool| {
-                let cb = wf_common::lock::lock_ok(builtin_cb.lock()).clone();
-                let loader = wf_common::lock::lock_ok(skill_loader.lock()).clone();
-                let acp = wf_common::lock::lock_ok(acp_manager.lock()).clone();
-                let mcp = wf_common::lock::lock_ok(mcp_manager_slot.lock()).clone();
-                let shell = wf_common::lock::lock_ok(shell_config.lock()).clone();
-                let sandbox = wf_common::lock::lock_ok(sandbox.lock()).clone();
+                let cb = services.builtin_callback();
+                let loader = services.skill_loader();
+                let acp = services.acp_manager();
+                let mcp = services.mcp_manager();
+                let shell = services.shell_config();
+                let sandbox = services.sandbox();
                 Ok(Arc::new(
                     BuiltinExecutor::new_shared(builtin_handlers.clone(), cb, loader)
                         .with_acp_manager(acp)
@@ -251,12 +308,12 @@ impl ToolRegistry {
                 ))
             }),
         );
-        let mcp_manager = self.mcp_manager.clone();
+        let mcp_services = self.services.clone();
         self.register_executor(
             ToolType::Mcp,
             Arc::new(move |tool| {
                 let mut executor = McpExecutor::from_tool_config(tool)?;
-                if let Some(manager) = wf_common::lock::lock_ok(mcp_manager.lock()).clone() {
+                if let Some(manager) = mcp_services.mcp_manager() {
                     executor = executor.with_connection_manager((*manager).clone());
                 }
                 Ok(Arc::new(executor))

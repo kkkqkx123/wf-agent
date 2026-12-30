@@ -95,10 +95,23 @@ pub fn register_custom_resources(
 
     for description in resources.tool_descriptions {
         let id = description.id.clone();
+        // When the matching tool definition exists, rebuild the description
+        // body from that tool so the description can never drift from the
+        // tool; only the description-only extras (tips/examples) are kept.
+        let effective = match tool_registry.get_tool(&id) {
+            Some(tool) => {
+                let mut derived =
+                    wf_types::tool_description::ToolDescriptionData::from_tool(&tool);
+                derived.tips = description.tips;
+                derived.examples = description.examples;
+                derived
+            }
+            None => description,
+        };
         total.merge(if skip_if_exists {
-            register_item_skip(&regs.tool_descriptions, id, description)
+            register_item_skip(&regs.tool_descriptions, id, effective)
         } else {
-            register_item_strict(&regs.tool_descriptions, id, description)
+            register_item_strict(&regs.tool_descriptions, id, effective)
         });
     }
 

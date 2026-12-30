@@ -14,6 +14,7 @@ mod lsp;
 mod mcp;
 mod metrics;
 mod network;
+pub(crate) mod phase;
 mod plugin;
 mod remote_tool;
 mod runtime;

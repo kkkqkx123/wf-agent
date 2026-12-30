@@ -11,7 +11,7 @@ use wf_types::tool::{
     Tool, ToolCheckpointTiming, ToolMetadata, ToolParameterSchema, ToolPropertySchema,
     ToolRiskLevel, ToolType,
 };
-use wf_types::tool_description::{ToolDescriptionData, ToolParameterDescription};
+use wf_types::tool_description::ToolDescriptionData;
 
 /// Extra schema constraints layered on top of a [`ToolParameter`].
 pub struct ToolParameterConstraint {
@@ -176,27 +176,15 @@ impl ToolDefinition {
 
     /// Build the LLM-facing description data (tips + examples).
     pub fn description_data(&self) -> ToolDescriptionData {
-        ToolDescriptionData {
-            id: self.id.into(),
-            r#type: self.type_str().into(),
-            category: Some(self.category.into()),
-            description: self.description.into(),
-            parameters: self
-                .parameters
-                .iter()
-                .map(|p| ToolParameterDescription {
-                    name: p.name.into(),
-                    r#type: p.r#type.into(),
-                    required: p.required,
-                    description: p.description.into(),
-                    default_value: p.default_value(),
-                })
-                .collect(),
-            tips: self.tips.map(|t| t.iter().map(|s| s.to_string()).collect()),
-            examples: self
-                .examples
-                .map(|e| e.iter().map(|s| s.to_string()).collect()),
-        }
+        // The description body is derived from the tool definition so the two
+        // representations cannot drift; tips/examples are the only
+        // description-only extras and are layered on top here.
+        let mut data = ToolDescriptionData::from_tool(&self.tool_def());
+        data.tips = self.tips.map(|t| t.iter().map(|s| s.to_string()).collect());
+        data.examples = self
+            .examples
+            .map(|e| e.iter().map(|s| s.to_string()).collect());
+        data
     }
 }
 

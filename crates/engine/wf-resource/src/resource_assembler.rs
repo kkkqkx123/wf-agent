@@ -1058,18 +1058,23 @@ pub fn install_bundle(
             total.merge(Summary::ok(&key));
             continue;
         }
+        // Rebuild the description body from the matching tool definition (the
+        // single source of truth) so the registry view cannot drift; only the
+        // description-only extras (tips/examples) survive from the bundle.
+        let effective = match tool_registry.get_tool(&key) {
+            Some(tool) => {
+                let mut derived =
+                    wf_types::tool_description::ToolDescriptionData::from_tool(&tool);
+                derived.tips = description.tips.clone();
+                derived.examples = description.examples.clone();
+                derived
+            }
+            None => description.clone(),
+        };
         let result = if skip_if_exists {
-            register_item_skip(
-                &registries.tool_descriptions,
-                key.clone(),
-                description.clone(),
-            )
+            register_item_skip(&registries.tool_descriptions, key.clone(), effective)
         } else {
-            register_item_strict(
-                &registries.tool_descriptions,
-                key.clone(),
-                description.clone(),
-            )
+            register_item_strict(&registries.tool_descriptions, key.clone(), effective)
         };
         if result.is_ok() {
             registries

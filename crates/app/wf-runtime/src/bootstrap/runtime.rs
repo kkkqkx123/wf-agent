@@ -19,6 +19,9 @@ pub struct Runtime {
     pub mode_info: ModeInfo,
     pub shutdown_handle: ShutdownHandle,
     pub _shutdown_waiter: ShutdownWaiter,
+    /// Ordered record of the bootstrap assembly phases that completed, used by
+    /// teardown to mirror assembly exactly in reverse order.
+    pub(super) assembly_ledger: super::phase::AssemblyLedger,
     pub registries: Arc<ResourceRegistries>,
     pub skill_loader: Arc<wf_tools::SkillLoader>,
     /// Shared tool registry (builtin handlers + skill loader + MCP tools);

@@ -98,6 +98,7 @@
 			| 'confirmPush'
 			| 'confirmCommitAll'
 			| 'inlineBlame'
+			| 'blameColumn'
 			| 'aiCommitMessage'
 			| 'autoFetch',
 		value: boolean,
@@ -181,6 +182,11 @@
 				checked={gitPrefs.inlineBlame}
 				label={t('page.settings.git.inlineBlame')}
 				onchange={(value) => toggle('inlineBlame', value)}
+			/>
+			<Switch
+				checked={gitPrefs.blameColumn}
+				label={t('page.settings.git.blameColumn')}
+				onchange={(value) => toggle('blameColumn', value)}
 			/>
 			<Switch
 				checked={gitPrefs.aiCommitMessage}

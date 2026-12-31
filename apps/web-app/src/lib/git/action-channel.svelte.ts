@@ -22,6 +22,15 @@ export interface GitActionOutcome {
 	message: string;
 	echo: string;
 	directory?: string;
+	output?: string;
+}
+
+export interface CommandOutputEntry {
+	action: string;
+	echo: string;
+	message: string;
+	output: string;
+	timestamp: number;
 }
 
 export interface RunGitActionOptions {
@@ -69,6 +78,8 @@ class GitActionChannel {
 	errorByDirectory = $state<SvelteMap<string, string>>(new SvelteMap());
 	/** Latest streamed progress lines per connection directory. */
 	progressByDirectory = $state<SvelteMap<string, string[]>>(new SvelteMap());
+	/** Recent write-action command transcripts per connection directory. */
+	outputHistoryByDirectory = $state<SvelteMap<string, CommandOutputEntry[]>>(new SvelteMap());
 
 	private registryPending = new Map<string, Promise<RegistryEntry[]>>();
 	private progressStops = new Map<string, () => void>();
@@ -144,6 +155,33 @@ class GitActionChannel {
 		return lines.length > 0 ? (lines[lines.length - 1] ?? null) : null;
 	}
 
+	/** Recent command transcripts, newest last, for one connection. */
+	outputHistoryFor(directory?: string): CommandOutputEntry[] {
+		return this.outputHistoryByDirectory.get(this.keyFor(directory)) ?? [];
+	}
+
+	/** Latest command transcript that produced output, if any. */
+	latestOutputFor(directory?: string): CommandOutputEntry | null {
+		const history = this.outputHistoryFor(directory);
+		for (let i = history.length - 1; i >= 0; i -= 1) {
+			const entry = history[i];
+			if (entry?.output) return entry;
+		}
+		return null;
+	}
+
+	private recordOutput(key: string, action: string, outcome: GitActionOutcome): void {
+		const entry: CommandOutputEntry = {
+			action,
+			echo: outcome.echo,
+			message: outcome.message,
+			output: outcome.output ?? '',
+			timestamp: Date.now(),
+		};
+		const history = this.outputHistoryByDirectory.get(key) ?? [];
+		this.outputHistoryByDirectory.set(key, [...history, entry].slice(-20));
+	}
+
 	/** Subscribe to GitProgress events for one network operation. */
 	private startProgress(action: string, key: string): string {
 		this.finishProgress(key);
@@ -197,6 +235,20 @@ class GitActionChannel {
 		if (spec && !spec.available) {
 			throw new Error(spec.reason ?? action);
 		}
+		if (
+			spec &&
+			spec.danger !== 'readonly' &&
+			!action.startsWith('trust.') &&
+			!action.startsWith('repo.') &&
+			action !== 'askpass.respond'
+		) {
+			const meta = ide.gitMetaFor(directory || undefined);
+			if (meta && meta.trust && meta.trust.state !== 'trusted') {
+				throw new Error(
+					`Repository requires trust approval (${meta.trust.state}); approve it before running ${action}`,
+				);
+			}
+		}
 		let confirm = options.confirm;
 		if (confirm === undefined && entryNeedsConfirm(spec)) {
 			confirm = confirmTarget(action, params) || undefined;
@@ -216,6 +268,7 @@ class GitActionChannel {
 			);
 			if (progressKey) this.finishProgress(key);
 			this.busyByDirectory.delete(key);
+			this.recordOutput(key, action, outcome);
 			if (main) gitStore.endAction();
 			if (invalidate) {
 				const conn = directory === undefined || directory === '' ? ide.mainDir() : directory;

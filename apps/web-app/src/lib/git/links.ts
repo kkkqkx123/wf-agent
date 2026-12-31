@@ -164,6 +164,38 @@ export function remoteWebUrl(
 	return baseUrl(location);
 }
 
+/** Web page for one file at a branch/commit, optionally anchored to a line. */
+export function fileWebUrl(
+	remoteUrl: string | null | undefined,
+	ref: string,
+	filePath: string,
+	line?: number | null,
+	mappings: readonly ForgeMapping[] = [],
+): string | null {
+	const location = locateRemote(remoteUrl, mappings);
+	const revision = ref.trim();
+	const cleanPath = filePath
+		.trim()
+		.replace(/^\/+/, '')
+		.split('/')
+		.filter(Boolean)
+		.map((part) => encodeURIComponent(part))
+		.join('/');
+	if (!location || !location.provider || !revision || !cleanPath) return null;
+	const base = baseUrl(location);
+	const lineNo = line && Number.isFinite(line) && line >= 1 ? Math.floor(line) : null;
+	const branch = encodeBranch(revision);
+	switch (location.provider) {
+		case 'gitlab':
+			return `${base}/-/blob/${branch}/${cleanPath}${lineNo ? `#L${lineNo}` : ''}`;
+		case 'bitbucket':
+			return `${base}/src/${branch}/${cleanPath}${lineNo ? `#lines-${lineNo}` : ''}`;
+		case 'github':
+		case 'gitea':
+			return `${base}/blob/${branch}/${cleanPath}${lineNo ? `#L${lineNo}` : ''}`;
+	}
+}
+
 export function openWebUrl(url: string): void {
 	if (typeof window === 'undefined') return;
 	window.open(url, '_blank', 'noopener,noreferrer');

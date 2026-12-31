@@ -18,6 +18,7 @@ export interface GitPreferencesState {
 	pullDefault: PullPreference;
 	scanDepth: number;
 	inlineBlame: boolean;
+	blameColumn: boolean;
 	aiCommitMessage: boolean;
 	autoFetch: boolean;
 	autoFetchIntervalMin: FetchInterval;
@@ -38,6 +39,7 @@ const DEFAULTS: GitPreferencesState = {
 	pullDefault: 'default',
 	scanDepth: 2,
 	inlineBlame: false,
+	blameColumn: false,
 	aiCommitMessage: false,
 	autoFetch: false,
 	autoFetchIntervalMin: 5,
@@ -101,6 +103,7 @@ function read(): Partial<GitPreferencesState> {
 					? Math.min(5, Math.max(0, Math.round(parsed.scanDepth)))
 					: undefined,
 			inlineBlame: typeof parsed.inlineBlame === 'boolean' ? parsed.inlineBlame : undefined,
+			blameColumn: typeof parsed.blameColumn === 'boolean' ? parsed.blameColumn : undefined,
 			aiCommitMessage:
 				typeof parsed.aiCommitMessage === 'boolean' ? parsed.aiCommitMessage : undefined,
 			autoFetch: typeof parsed.autoFetch === 'boolean' ? parsed.autoFetch : undefined,
@@ -132,6 +135,7 @@ class GitPreferencesStore {
 	pullDefault = $state<PullPreference>(DEFAULTS.pullDefault);
 	scanDepth = $state(DEFAULTS.scanDepth);
 	inlineBlame = $state(DEFAULTS.inlineBlame);
+	blameColumn = $state(DEFAULTS.blameColumn);
 	aiCommitMessage = $state(DEFAULTS.aiCommitMessage);
 	autoFetch = $state(DEFAULTS.autoFetch);
 	autoFetchIntervalMin = $state<FetchInterval>(DEFAULTS.autoFetchIntervalMin);
@@ -150,6 +154,7 @@ class GitPreferencesStore {
 		if (stored.pullDefault !== undefined) this.pullDefault = stored.pullDefault;
 		if (stored.scanDepth !== undefined) this.scanDepth = stored.scanDepth;
 		if (stored.inlineBlame !== undefined) this.inlineBlame = stored.inlineBlame;
+		if (stored.blameColumn !== undefined) this.blameColumn = stored.blameColumn;
 		if (stored.aiCommitMessage !== undefined) this.aiCommitMessage = stored.aiCommitMessage;
 		if (stored.autoFetch !== undefined) this.autoFetch = stored.autoFetch;
 		if (stored.autoFetchIntervalMin !== undefined) {
@@ -173,6 +178,7 @@ class GitPreferencesStore {
 				pullDefault: this.pullDefault,
 				scanDepth: this.scanDepth,
 				inlineBlame: this.inlineBlame,
+				blameColumn: this.blameColumn,
 				aiCommitMessage: this.aiCommitMessage,
 				autoFetch: this.autoFetch,
 				autoFetchIntervalMin: this.autoFetchIntervalMin,

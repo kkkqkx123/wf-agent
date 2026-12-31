@@ -122,7 +122,8 @@
 		if (base.kind === 'unstaged') return getDiff(path, conn);
 		if (base.kind === 'staged') return getStagedDiff(path, conn);
 		if (base.kind === 'commit') return getDiffRange(base.parent, base.commit, path, conn);
-		return getDiffRange(base.from, base.to, path, conn);
+		if (base.kind === 'range') return getDiffRange(base.from, base.to, path, conn);
+		return Promise.resolve([]);
 	}
 
 	async function load(silent = false): Promise<void> {

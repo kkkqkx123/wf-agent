@@ -232,6 +232,8 @@ pub fn meta(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<RepoMe
         .unwrap_or_else(|_| root.join(".git"))
         .to_string_lossy()
         .to_string();
+    let trust = super::trust::status(ctx, &root, timeout);
+    let upstream_rewritten = upstream_rewritten(ctx, &root, timeout, upstream.as_deref());
     Ok(RepoMeta {
         name,
         root: root.to_string_lossy().to_string(),
@@ -244,7 +246,56 @@ pub fn meta(ctx: &ApiContext, dir: Option<&std::path::Path>) -> GitResult<RepoMe
         bare,
         operation: operation_info(ctx, &root, timeout),
         user_email: user_email(ctx, &root, timeout),
+        upstream_rewritten,
+        trust,
     })
+}
+
+fn upstream_rewritten(
+    ctx: &ApiContext,
+    root: &std::path::Path,
+    timeout: u64,
+    upstream: Option<&str>,
+) -> bool {
+    if upstream.is_none() {
+        return false;
+    }
+    let full = match run_git(
+        ctx,
+        root,
+        &["rev-parse", "--symbolic-full-name", "@{upstream}"],
+        timeout,
+    ) {
+        Ok(out) => out.stdout.trim().to_string(),
+        Err(_) => return false,
+    };
+    if full.is_empty() {
+        return false;
+    }
+    let log = match run_git(
+        ctx,
+        root,
+        &["reflog", "show", "--format=%H", "-n", "2", &full],
+        timeout,
+    ) {
+        Ok(out) => out.stdout,
+        Err(_) => return false,
+    };
+    let lines: Vec<&str> = log
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+    if lines.len() < 2 || lines[0] == lines[1] {
+        return false;
+    }
+    run_git(
+        ctx,
+        root,
+        &["merge-base", "--is-ancestor", lines[1], lines[0]],
+        timeout,
+    )
+    .is_err()
 }
 
 fn is_conflicted_entry(entry: &FileEntry) -> bool {

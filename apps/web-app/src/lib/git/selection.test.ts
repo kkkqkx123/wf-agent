@@ -44,6 +44,14 @@ function meta(overrides: Partial<RepoMeta>): RepoMeta {
 		bare: false,
 		operation: { state: 'none', rebaseCurrent: null, rebaseTotal: null, messageDraft: null },
 		userEmail: null,
+		upstreamRewritten: false,
+		trust: {
+			state: 'trusted',
+			fingerprint: 'fp',
+			approvedFingerprint: null,
+			ignored: false,
+			items: [],
+		},
 		...overrides,
 	};
 }

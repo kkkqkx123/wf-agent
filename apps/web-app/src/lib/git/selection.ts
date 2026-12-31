@@ -128,7 +128,8 @@ export type CommitBlocker =
 	| 'amend-requires-index'
 	| 'no-selection'
 	| 'nothing-staged'
-	| 'empty-message';
+	| 'empty-message'
+	| 'unchanged-template';
 
 export function commitBlocker(input: {
 	mode: CommitViewMode;
@@ -140,6 +141,8 @@ export function commitBlocker(input: {
 	amend: boolean;
 	/** Paths carrying a partial (hunk/line) selection; treated as selected. */
 	partialPaths?: readonly string[];
+	/** True when the composer still holds the untouched commit template. */
+	templateUnchanged?: boolean;
 }): CommitBlocker | null {
 	if (input.busy) return 'busy';
 	if (input.unresolvedConflicts.length > 0) return 'unresolved-conflicts';
@@ -154,6 +157,7 @@ export function commitBlocker(input: {
 		if (staged.length === 0) return 'nothing-staged';
 	}
 	if (input.message.trim() === '') return 'empty-message';
+	if (input.templateUnchanged) return 'unchanged-template';
 	return null;
 }
 

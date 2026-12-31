@@ -1,7 +1,13 @@
 import { untrack } from 'svelte';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { releaseFileModel, retargetFileModel } from '#lib/ide/editor-models';
-import { diffKeyFor, type DiffBase, type DiffTarget } from '#lib/ide/diff-tabs';
+import {
+	COMBINED_DIFF_PATH,
+	diffKeyFor,
+	type CombinedDiffSource,
+	type DiffBase,
+	type DiffTarget,
+} from '#lib/ide/diff-tabs';
 import { listFs, readFsFile, writeFsFile, languageForPath } from '#lib/services/fs';
 import {
 	getCommitFiles,
@@ -513,6 +519,7 @@ export class IdeStore {
 	terminalMaximized = $state(false);
 	/** Bottom git log panel: mounted like the terminal, hidden instead of disposed. */
 	logOpen = $state(false);
+	repoManagerOpen = $state(false);
 	logHeight = $state(LOG_HEIGHT_DEFAULT);
 	logMaximized = $state(false);
 	logDocs = $state<IdeLogDoc[]>([{ id: 'main', kind: 'main', conn: '' }]);
@@ -858,6 +865,18 @@ export class IdeStore {
 			this.dropDiffsFromPanes(new SvelteSet([victim.key]));
 		}
 		this.setPaneActiveDiff(this.focusedPaneId, key);
+	}
+
+	/** Open one combined multi-file diff tab for a source (all uncommitted
+	 * changes, one commit, a range, or several commits). */
+	openCombinedDiff(
+		source: CombinedDiffSource,
+		options?: { conn?: IdeConn; preview?: boolean },
+	): void {
+		this.openDiff(
+			{ path: COMBINED_DIFF_PATH, base: { kind: 'combined', source }, conn: options?.conn },
+			{ preview: options?.preview },
+		);
 	}
 
 	/** Pin a preview diff tab so later preview opens leave it alone. */
@@ -1336,6 +1355,14 @@ export class IdeStore {
 		} catch {
 			// Ignore storage failures.
 		}
+	}
+
+	openRepoManager(): void {
+		this.repoManagerOpen = true;
+	}
+
+	closeRepoManager(): void {
+		this.repoManagerOpen = false;
 	}
 
 	openLog(): void {

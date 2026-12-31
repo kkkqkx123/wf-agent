@@ -213,6 +213,11 @@ pub enum EventType {
     /// never persisted, never replayed; completion is still announced by
     /// the action response and a GitChanged transition.
     GitProgress,
+    /// A git network operation asked for an interactive credential or host
+    /// key answer. Metadata carries `request_id`, `prompt`, `kind`
+    /// (username/password/passphrase/confirm/text), `directory` and `source`.
+    /// The client answers through the `askpass.respond` git action.
+    GitAskpass,
     /// A conversation-tree turn started generating: the user node is already
     /// in the tree, the reply is `Pending`. Metadata carries `turn_id`,
     /// `node_id` and the parent node.
@@ -425,6 +430,7 @@ impl EventType {
             EventType::DefinitionLockChanged => "DEFINITION_LOCK_CHANGED",
             EventType::GitChanged => "GIT_CHANGED",
             EventType::GitProgress => "GIT_PROGRESS",
+            EventType::GitAskpass => "GIT_ASKPASS",
             EventType::ConversationTurnStarted => "CONVERSATION_TURN_STARTED",
             EventType::ConversationTurnCompleted => "CONVERSATION_TURN_COMPLETED",
             EventType::ConversationTurnFailed => "CONVERSATION_TURN_FAILED",

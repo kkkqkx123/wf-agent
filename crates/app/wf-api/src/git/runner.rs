@@ -1,3 +1,5 @@
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::io::{BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
@@ -67,6 +69,74 @@ struct RawOutput {
     stderr: Vec<u8>,
 }
 
+thread_local! {
+    static OUTPUT_CAPTURE: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
+}
+
+const OUTPUT_CAPTURE_LIMIT: usize = 128 * 1024;
+
+/// Start collecting the full output of every git command executed on this
+/// thread until [`end_output_capture`] is called.
+pub fn begin_output_capture() {
+    OUTPUT_CAPTURE.with(|capture| *capture.borrow_mut() = Some(Vec::new()));
+}
+
+/// Stop collecting command output and return the combined transcript.
+pub fn end_output_capture() -> Option<String> {
+    let blocks = OUTPUT_CAPTURE.with(|capture| capture.borrow_mut().take())?;
+    let mut text = blocks.join("\n");
+    if text.chars().count() > OUTPUT_CAPTURE_LIMIT {
+        let tail: String = text
+            .chars()
+            .rev()
+            .take(OUTPUT_CAPTURE_LIMIT)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        text = format!("...(truncated)\n{tail}");
+    }
+    if text.trim().is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
+fn record_output(args: &[&str], stdout: &[u8], stderr: &[u8]) {
+    OUTPUT_CAPTURE.with(|capture| {
+        let mut guard = capture.borrow_mut();
+        let Some(blocks) = guard.as_mut() else {
+            return;
+        };
+        let mut block = format!("$ git {}", args.join(" "));
+        let stdout = String::from_utf8_lossy(stdout);
+        let stderr = String::from_utf8_lossy(stderr);
+        if !stdout.trim().is_empty() {
+            block.push('\n');
+            block.push_str(stdout.trim_end());
+        }
+        if !stderr.trim().is_empty() {
+            block.push('\n');
+            block.push_str(stderr.trim_end());
+        }
+        blocks.push(block);
+    });
+}
+
+fn needs_askpass(args: &[&str]) -> bool {
+    let Some(first) = args.first() else {
+        return false;
+    };
+    match *first {
+        "push" | "pull" | "fetch" | "clone" | "ls-remote" => true,
+        "submodule" => args
+            .iter()
+            .any(|arg| matches!(*arg, "update" | "add" | "sync")),
+        _ => false,
+    }
+}
+
 /// Single execution core for every runner shape. Stdout and stderr are
 /// drained on scoped reader threads while the caller polls for exit,
 /// so a child producing more than a pipe buffer of output cannot block
@@ -111,6 +181,14 @@ fn run_core(
     for (key, value) in envs {
         cmd.env(key, value);
     }
+    let askpass = if needs_askpass(args) {
+        let session = super::askpass::Session::new()?;
+        session.configure(&mut cmd);
+        Some(session)
+    } else {
+        None
+    };
+    let mut askpass_seen: HashSet<String> = HashSet::new();
     let mut child = cmd.spawn().map_err(|e| {
         GitError::Command(format!(
             "git executable '{program}' could not be started: {e}; configure user_git.git_program or install git on PATH"
@@ -175,12 +253,16 @@ fn run_core(
                     callback(&line);
                 }
             }
+            if let Some(session) = askpass.as_ref() {
+                session.poll(ctx, root, &mut askpass_seen);
+            }
             match child.try_wait() {
                 Ok(Some(status)) => break Ok(status),
                 Ok(None) => {
                     if Instant::now() >= deadline {
                         let _ = child.kill();
                         let _ = child.wait();
+                        record_output(args, &[], b"timed out");
                         break Err(GitError::Timeout(timeout_ms));
                     }
                     std::thread::sleep(Duration::from_millis(5));
@@ -203,6 +285,7 @@ fn run_core(
                 callback(&line);
             }
         }
+        record_output(args, &stdout, &stderr);
         if !status.success() {
             let stderr_text = String::from_utf8_lossy(&stderr).trim().to_string();
             let stdout_text = String::from_utf8_lossy(&stdout).trim().to_string();

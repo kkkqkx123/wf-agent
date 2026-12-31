@@ -1477,5 +1477,22 @@
 	"domain.git.view.worktreeRemoveTitle": "Remove worktree",
 	"domain.git.view.worktreeRemoveDesc": "Remove the worktree at {path}? Uncommitted changes stay on disk.",
 	"domain.git.view.commitHistoryHint": "Press ↑ to browse recent commit messages",
-	"domain.git.view.headRef": "HEAD"
+	"domain.git.view.headRef": "HEAD",
+	"domain.git.view.blockedTemplate": "Edit the commit template before committing",
+	"domain.git.view.todoWarning": "{count} TODO marker(s) in added lines",
+	"domain.git.view.worktreePruneTitle": "Prune stale worktrees",
+	"domain.git.view.worktreePruneDesc": "Remove stale worktree administrative entries? This does not delete directories.",
+	"domain.git.view.worktreePrune": "Prune worktrees",
+	"domain.git.view.upstreamRewrittenWarning": "The upstream branch history appears to have been rewritten. Review before pushing.",
+	"domain.git.view.upstreamRewrittenAck": "I understand the upstream history changed and still want to push",
+	"domain.git.log.columnAuthor": "Author",
+	"domain.git.log.columnTime": "Time",
+	"domain.git.log.columns": "Columns",
+	"domain.git.log.compareNeedsTwo": "Select exactly two commits to compare",
+	"domain.git.log.compareSelected": "Compare selected",
+	"domain.git.log.compareWithHead": "Compare with HEAD",
+	"domain.git.log.interactiveRebase": "Interactive rebase",
+	"domain.git.log.rebaseBase": "Base: {base}",
+	"domain.git.log.moveUp": "Move up",
+	"domain.git.log.moveDown": "Move down"
 }

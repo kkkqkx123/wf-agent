@@ -16,6 +16,7 @@
 	import AppShell from '#lib/components/layout/AppShell.svelte';
 	import PtyHost from '#lib/components/pty/PtyHost.svelte';
 	import Toaster from '#lib/components/layout/Toaster.svelte';
+	import AskpassDialog from '#lib/components/domain/ide/AskpassDialog.svelte';
 	import { ui } from '#lib/stores/ui.svelte';
 	import { preferences } from '#lib/stores/preferences.svelte';
 	import {
@@ -133,6 +134,7 @@
 	{/key}
 </AppShell>
 <PtyHost />
+<AskpassDialog />
 
 {#if ui.commandOpen}
 	{#await import('#lib/components/layout/CommandPalette.svelte') then module}

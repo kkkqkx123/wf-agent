@@ -20,6 +20,7 @@
 	import IdeGitPanel from '#lib/components/domain/ide/IdeGitPanel.svelte';
 	import IdeTerminalPanel from '#lib/components/domain/ide/IdeTerminalPanel.svelte';
 	import IdeLogPanel from '#lib/components/domain/ide/IdeLogPanel.svelte';
+	import IdeRepoManagerDialog from '#lib/components/domain/ide/IdeRepoManagerDialog.svelte';
 	import IdeOutlinePanel from '#lib/components/domain/ide/IdeOutlinePanel.svelte';
 	import IdeProblemsPanel from '#lib/components/domain/ide/IdeProblemsPanel.svelte';
 	import IdeStatusBar from '#lib/components/domain/ide/IdeStatusBar.svelte';
@@ -772,6 +773,11 @@
 			emptyDescription={t('page.ide.noRepoDesc')}
 			onretry={() => void reload()}
 		>
+			{#snippet emptyActions()}
+				<Button size="sm" variant="outline" onclick={() => ide.openRepoManager()}>
+					{t('page.ide.repoManager')}
+				</Button>
+			{/snippet}
 			<div class="relative flex h-full min-h-0 flex-col bg-background">
 				<div class="flex min-h-0 flex-1 p-2">
 					{#if ide.sidebarOpen}
@@ -875,6 +881,8 @@
 		</PageState>
 	</div>
 </PageShell>
+
+<IdeRepoManagerDialog />
 
 {#if ide.sidebarOpen}
 	<div class="md:hidden">

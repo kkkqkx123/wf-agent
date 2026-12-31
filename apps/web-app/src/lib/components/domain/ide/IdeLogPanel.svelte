@@ -47,6 +47,17 @@
 		type SelectionState,
 	} from '#lib/git/log-state';
 	import { CONFIRM_DANGERS, GUARDED_DANGERS, confirmTarget } from '#lib/git/parse';
+	import {
+		authorInitials,
+		buildRebasePlan,
+		compareRange,
+		moveRebaseRow,
+		REBASE_COMMANDS,
+		selectedCommitRanges,
+		serializeRebaseRows,
+		type RebaseCommand,
+		type RebasePlanRow,
+	} from '#lib/git/log-tools';
 	import { branchWebUrl, commitWebUrl, openWebUrl } from '#lib/git/links';
 	import { gitPrefs } from '#lib/stores/git-prefs.svelte';
 	import {
@@ -134,6 +145,51 @@
 	let collapsedDirs = $state<Record<string, boolean>>({});
 	let refSearch = $state('');
 	let leftWidth = $state(208);
+	const COLUMN_PREFS_KEY = 'wf.ide.git.log.columns';
+	function loadColumnPrefs(): { author: boolean; time: boolean } {
+		try {
+			const raw = localStorage.getItem(COLUMN_PREFS_KEY);
+			if (raw) {
+				const parsed = JSON.parse(raw) as { author?: unknown; time?: unknown };
+				return { author: parsed.author !== false, time: parsed.time !== false };
+			}
+		} catch {
+			// Fall back to showing every column.
+		}
+		return { author: true, time: true };
+	}
+	let visibleColumns = $state(loadColumnPrefs());
+	let rebaseDialog = $state<{
+		base: string;
+		rows: RebasePlanRow[];
+		message: string;
+	} | null>(null);
+
+	function toggleColumn(key: 'author' | 'time'): void {
+		visibleColumns = { ...visibleColumns, [key]: !visibleColumns[key] };
+		try {
+			localStorage.setItem(COLUMN_PREFS_KEY, JSON.stringify(visibleColumns));
+		} catch {
+			// Column visibility still applies for this session.
+		}
+	}
+
+	function columnMenuItems(): MenuItem[] {
+		return [
+			{
+				id: 'author',
+				label: t('domain.git.log.columnAuthor'),
+				selected: visibleColumns.author,
+				onselect: () => toggleColumn('author'),
+			},
+			{
+				id: 'time',
+				label: t('domain.git.log.columnTime'),
+				selected: visibleColumns.time,
+				onselect: () => toggleColumn('time'),
+			},
+		];
+	}
 	let maximizedHeight = $state(480);
 	let fileTreeView = $state<boolean | null>(null);
 	let listEl = $state<HTMLDivElement | undefined>();
@@ -1223,6 +1279,27 @@
 			label: t('domain.git.log.reword'),
 			onselect: () => openRewordDialog(commit),
 		});
+		items.push({
+			id: 'view-all',
+			label: t('page.ide.viewCommitChanges'),
+			onselect: () => openCommitCombined(commit),
+		});
+		items.push({
+			id: 'compare-head',
+			label: t('domain.git.log.compareWithHead'),
+			disabled: !activeMeta?.head || commit.id === activeMeta?.head,
+			onselect: () => {
+				const head = activeMeta?.head;
+				if (head) {
+					ide.openCombinedDiff({ kind: 'range', from: commit.id, to: head }, { conn: activeConn });
+				}
+			},
+		});
+		items.push({
+			id: 'interactive-rebase',
+			label: t('domain.git.log.interactiveRebase'),
+			onselect: () => openRebaseDialog(commit),
+		});
 		const headId = activeMeta?.head ?? '';
 		items.push({
 			id: 'squash',
@@ -1355,6 +1432,9 @@
 		if (!branch.remote) {
 			items.push({ id: 'worktree', label: t('domain.git.view.worktreeCheckout') });
 		}
+		if (activeMeta?.head && branch.commit !== activeMeta.head) {
+			items.push({ id: 'compare-head', label: t('domain.git.log.compareWithHead') });
+		}
 		items.push({ id: 'delete', label: t('domain.git.view.deleteBranch'), danger: true });
 		if (branchWebLink(branch)) {
 			items.push({ id: 'open-web', label: t('domain.git.view.openWeb') });
@@ -1371,7 +1451,15 @@
 		const web = branchWebLink(branch);
 		if (id === 'checkout') checkoutBranch(branch);
 		else if (id === 'create') openBranchDialog('branch', branch.name);
-		else if (id === 'merge') {
+		else if (id === 'compare-head') {
+			const head = activeMeta?.head;
+			if (head) {
+				ide.openCombinedDiff(
+					{ kind: 'range', from: branch.commit, to: head },
+					{ conn: activeConn },
+				);
+			}
+		} else if (id === 'merge') {
 			if (branch.remote) {
 				const parts = splitRemoteBranch(branch.name);
 				if (parts) {
@@ -1463,6 +1551,82 @@
 			);
 		} else if (id === 'open-web' && web) openWebUrl(web);
 		else if (id === 'copy-web' && web) void copyText(web);
+	}
+
+	function compareSelected(): void {
+		const doc = activeDoc;
+		if (!doc) return;
+		const data = dataFor(doc.id);
+		const range = compareRange(data.selected, data.commits);
+		if (!range) {
+			toasts.error(t('domain.git.log.compareNeedsTwo'));
+			return;
+		}
+		ide.openCombinedDiff({ kind: 'range', from: range.from, to: range.to }, { conn: activeConn });
+	}
+
+	function openSelectedDiff(): void {
+		const doc = activeDoc;
+		if (!doc) return;
+		const data = dataFor(doc.id);
+		const ranges = selectedCommitRanges(data.selected, data.commits);
+		if (ranges.length === 0) return;
+		ide.openCombinedDiff({ kind: 'commits', commits: ranges }, { conn: activeConn });
+	}
+
+	function openCommitCombined(commit: CommitEntry): void {
+		ide.openCombinedDiff(
+			{
+				kind: 'commit',
+				commit: commit.id,
+				parent: commit.parents[0] ?? EMPTY_TREE_SHA,
+			},
+			{ conn: activeConn },
+		);
+	}
+
+	function openRebaseDialog(commit?: CommitEntry): void {
+		const doc = activeDoc;
+		if (!doc) return;
+		const data = dataFor(doc.id);
+		const selected = commit?.id ?? selectedCommit?.id ?? null;
+		const plan = buildRebasePlan(data.commits, selected);
+		if (!plan) {
+			toasts.error(t('domain.git.emptySelection'));
+			return;
+		}
+		rebaseDialog = { base: plan.base, rows: plan.rows, message: '' };
+	}
+
+	function moveRebaseRowBy(commit: string, delta: number): void {
+		if (!rebaseDialog) return;
+		rebaseDialog = {
+			...rebaseDialog,
+			rows: moveRebaseRow(rebaseDialog.rows, commit, delta),
+		};
+	}
+
+	function setRebaseCommand(commit: string, command: RebaseCommand): void {
+		if (!rebaseDialog) return;
+		rebaseDialog = {
+			...rebaseDialog,
+			rows: rebaseDialog.rows.map((row) =>
+				row.commit === commit ? { ...row, command } : row,
+			),
+		};
+	}
+
+	function submitRebase(): void {
+		const dialog = rebaseDialog;
+		if (!dialog || dialog.rows.length === 0 || !dialog.base.trim()) return;
+		const rewords = dialog.rows.filter((row) => row.command === 'reword').length;
+		const message = rewords === 1 ? dialog.message.trim() : '';
+		rebaseDialog = null;
+		void requestAction('rebase.interactive', {
+			base: dialog.base.trim(),
+			todo: serializeRebaseRows(dialog.rows),
+			message,
+		});
 	}
 
 	function batchAction(kind: 'cherry-pick' | 'revert'): void {
@@ -1570,6 +1734,11 @@
 				</div>
 			{/each}
 		</div>
+		<DropdownMenu
+			items={columnMenuItems()}
+			label={t('domain.git.log.columns')}
+			width="10rem"
+		/>
 		<ResizeHandle
 			label={t('page.ide.resizeLogPanel')}
 			step={24}
@@ -1978,22 +2147,28 @@
 											<span class="min-w-0 flex-1 truncate text-caption">{commit.subject}</span>
 										</span>
 									</span>
-									<span
-										class="hidden w-28 shrink-0 items-center gap-1 truncate text-micro text-muted-foreground sm:flex"
-										title={commit.email}
-									>
+									{#if visibleColumns.author}
 										<span
-											class="inline-block h-2 w-2 shrink-0 rounded-full {authorDotClass(
-												commit.email,
-											)}"
-										></span>
-										<span class="min-w-0 truncate">{commit.author}</span>
-									</span>
-									<span
-										class="w-20 shrink-0 truncate text-right text-micro tabular-nums text-muted-foreground"
-										title={absoluteLabel(commit.authorTimestamp)}
-										>{relativeLabel(commit.authorTimestamp)}</span
-									>
+											class="hidden w-28 shrink-0 items-center gap-1 truncate text-micro text-muted-foreground sm:flex"
+											title={commit.email}
+										>
+											<span
+												class="inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full text-[9px] font-semibold text-background {authorDotClass(
+													commit.email,
+												)}"
+											>
+												{authorInitials(commit.author)}
+											</span>
+											<span class="min-w-0 truncate">{commit.author}</span>
+										</span>
+									{/if}
+									{#if visibleColumns.time}
+										<span
+											class="w-20 shrink-0 truncate text-right text-micro tabular-nums text-muted-foreground"
+											title={absoluteLabel(commit.authorTimestamp)}
+											>{relativeLabel(commit.authorTimestamp)}</span
+										>
+									{/if}
 								</span>
 								<!-- svelte-ignore a11y_no_static_element_interactions -->
 								<span
@@ -2017,11 +2192,24 @@
 						<span class="text-micro text-muted-foreground"
 							>{t('domain.git.log.selectedCount', { count: selectedCount })}</span
 						>
+						{#if selectedCount === 2}
+							<Button size="sm" variant="outline" onclick={compareSelected}>
+								{t('domain.git.log.compareSelected')}
+							</Button>
+						{/if}
+						<Button size="sm" variant="outline" onclick={openSelectedDiff}>
+							{t('page.ide.viewSelectedChanges')}
+						</Button>
 						<Button size="sm" variant="outline" onclick={() => batchAction('cherry-pick')}>
 							{t('domain.git.log.cherryPickSelected')}
 						</Button>
 						<Button size="sm" variant="outline" onclick={() => batchAction('revert')}>
 							{t('domain.git.log.revertSelected')}
+						</Button>
+					{/if}
+					{#if selectedCommit}
+						<Button size="sm" variant="outline" onclick={() => openRebaseDialog()}>
+							{t('domain.git.log.interactiveRebase')}
 						</Button>
 					{/if}
 					<span class="flex-1"></span>
@@ -2225,6 +2413,82 @@
 		</aside>
 	</div>
 </div>
+
+<Dialog
+	open={rebaseDialog !== null}
+	title={t('domain.git.log.interactiveRebase')}
+	description={rebaseDialog ? t('domain.git.log.rebaseBase', { base: rebaseDialog.base }) : ''}
+	onclose={() => (rebaseDialog = null)}
+>
+	{#if rebaseDialog}
+		<div class="space-y-2">
+			<div class="max-h-72 space-y-1 overflow-y-auto">
+				{#each rebaseDialog.rows as row, index (row.commit)}
+					<div class="flex items-center gap-1 rounded border border-border px-1.5 py-1">
+						<DropdownMenu
+							items={REBASE_COMMANDS.map((command) => ({
+								id: command,
+								label: command,
+								selected: row.command === command,
+								onselect: () => setRebaseCommand(row.commit, command),
+							}))}
+							label={row.command}
+							width="8rem"
+						/>
+						<span class="w-16 shrink-0 font-mono text-micro text-info"
+							>{row.commit.slice(0, 7)}</span
+						>
+						<span class="min-w-0 flex-1 truncate text-caption">{row.subject}</span>
+						<IconButton
+							icon="chevron-up"
+							label={t('domain.git.log.moveUp')}
+							compact
+							iconSize="sm"
+							disabled={index === 0}
+							onclick={() => moveRebaseRowBy(row.commit, -1)}
+						/>
+						<IconButton
+							icon="chevron-down"
+							label={t('domain.git.log.moveDown')}
+							compact
+							iconSize="sm"
+							disabled={index === rebaseDialog.rows.length - 1}
+							onclick={() => moveRebaseRowBy(row.commit, 1)}
+						/>
+					</div>
+				{/each}
+			</div>
+			{#if rebaseDialog.rows.filter((row) => row.command === 'reword').length === 1}
+				<Textarea
+					value={rebaseDialog.message}
+					oninput={(event) => {
+						if (rebaseDialog) {
+							rebaseDialog = {
+								...rebaseDialog,
+								message: (event.currentTarget as HTMLTextAreaElement).value,
+							};
+						}
+					}}
+					placeholder={t('domain.git.todoMessageHint')}
+					class="min-h-16"
+				/>
+			{/if}
+		</div>
+	{/if}
+	{#snippet footer()}
+		<Button size="sm" variant="ghost" onclick={() => (rebaseDialog = null)}>
+			{t('common.cancel')}
+		</Button>
+		<Button
+			size="sm"
+			variant="default"
+			disabled={!rebaseDialog || rebaseDialog.rows.length === 0 || !rebaseDialog.base.trim()}
+			onclick={submitRebase}
+		>
+			{t('common.confirm')}
+		</Button>
+	{/snippet}
+</Dialog>
 
 <FloatingPanel
 	anchor={badgePopover?.anchor ?? null}

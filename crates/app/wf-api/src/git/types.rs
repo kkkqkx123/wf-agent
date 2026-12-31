@@ -72,6 +72,12 @@ pub struct RepoMeta {
     /// Configured author email (`user.email`, falling back to the git
     /// author identity). `None` when git has no identity configured.
     pub user_email: Option<String>,
+    /// True when the upstream remote-tracking ref's reflog shows a history
+    /// rewrite (the previous tip is not an ancestor of the current tip).
+    pub upstream_rewritten: bool,
+    /// Repository trust state derived from the executable configuration and
+    /// hooks fingerprint.
+    pub trust: GitTrustView,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -371,6 +377,17 @@ pub struct CredentialHelperInfo {
     pub helper: String,
 }
 
+/// Repository trust state derived from executable configuration and hooks.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct GitTrustView {
+    /// `trusted`, `approval_required`, `fingerprint_changed` or `ignored`.
+    pub state: String,
+    pub fingerprint: String,
+    pub approved_fingerprint: Option<String>,
+    pub ignored: bool,
+    pub items: Vec<RiskItem>,
+}
+
 /// Server-side git execution diagnostics surfaced in settings.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct GitDiagnostics {
@@ -381,6 +398,8 @@ pub struct GitDiagnostics {
     pub program_error: Option<String>,
     pub credential_helpers: Vec<CredentialHelperInfo>,
     pub repository: Option<RepositoryRisk>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<GitTrustView>,
 }
 
 /// Result of clearing one host's stored credentials through git helpers.
@@ -441,6 +460,8 @@ pub enum GitError {
     UnknownAction(String),
     #[error("git action unavailable: {0}")]
     Unavailable(String),
+    #[error("repository is not trusted: {0}")]
+    Untrusted(String),
     #[error("git precondition failed: {0}")]
     Precondition(String),
     #[error(
@@ -470,9 +491,10 @@ impl From<GitError> for crate::ApiError {
                 entity_type: "user-git".to_string(),
                 id: err.to_string(),
             },
-            GitError::NotEnabled | GitError::Unavailable(_) | GitError::ConfirmRequired(_) => {
-                crate::ApiError::Conflict(err.to_string())
-            }
+            GitError::NotEnabled
+            | GitError::Unavailable(_)
+            | GitError::Untrusted(_)
+            | GitError::ConfirmRequired(_) => crate::ApiError::Conflict(err.to_string()),
             GitError::Timeout(_) => crate::ApiError::Timeout(err.to_string()),
             GitError::Network { .. } => crate::ApiError::execution_categorized(
                 err.to_string(),

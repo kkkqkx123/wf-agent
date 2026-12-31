@@ -38,6 +38,10 @@ pub struct ActionOutcome {
     /// Absent for every other action; old clients ignore the field.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub directory: Option<String>,
+    /// Combined command transcript captured while the action ran, including
+    /// hook output and network progress. Absent when nothing was printed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
 pub(crate) fn param(request: &ActionRequest, key: &str) -> GitResult<String> {
@@ -154,6 +158,7 @@ pub(crate) fn finish(action: &str, message: String, echo: String) -> ActionOutco
         message,
         echo,
         directory: None,
+        output: None,
     }
 }
 
@@ -171,6 +176,7 @@ pub(crate) fn finish_in(
         message,
         echo,
         directory: Some(directory),
+        output: None,
     }
 }
 
@@ -191,6 +197,15 @@ pub fn execute_action(
                 .to_string(),
         ));
     }
+    if action == "askpass.respond" {
+        return super::askpass::respond_action(action, request);
+    }
+    if action == "repo.init" || action == "repo.clone" {
+        let outcome = super::repo::handle(ctx, dir, action, request)
+            .transpose()?
+            .ok_or_else(|| GitError::UnknownAction(action.to_string()))?;
+        return Ok(outcome);
+    }
     if spec.danger == DangerLevel::Readonly && action == "refresh" {
         let fp = super::queries::fingerprint(ctx, dir).map_err(crate::ApiError::from);
         return match fp {
@@ -200,6 +215,7 @@ pub fn execute_action(
                 message: "refreshed".to_string(),
                 echo: "git status --porcelain=v2 --branch".to_string(),
                 directory: None,
+                output: None,
             }),
             Err(e) => Err(GitError::Command(e.to_string())),
         };
@@ -210,7 +226,13 @@ pub fn execute_action(
         )));
     }
     let _guard = acquire_write_lock();
-    let outcome = dispatch_write(ctx, dir, action, request)?;
+    super::runner::begin_output_capture();
+    let result = dispatch_write(ctx, dir, action, request);
+    let output = super::runner::end_output_capture();
+    let mut outcome = result?;
+    if output.is_some() {
+        outcome.output = output;
+    }
     if action != "undo" && action != "redo" {
         undo::clear_redo_after_write(ctx, dir);
     }
@@ -224,6 +246,10 @@ fn dispatch_write(
     request: &ActionRequest,
 ) -> GitResult<ActionOutcome> {
     let root = repo_root_for(ctx, dir)?;
+    if let Some(res) = super::trust::handle(ctx, action, request, &root) {
+        return res;
+    }
+    super::trust::ensure_write_allowed(ctx, &root)?;
     if let Some(res) = undo::handle(ctx, action, request, &root) {
         return res;
     }

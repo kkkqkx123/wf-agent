@@ -1,7 +1,6 @@
 use std::path::{Component, Path, PathBuf};
 
 use super::config::{command_timeout_ms, find_repo_root, git_config, repo_root_for};
-use super::queries::meta;
 use super::runner::{run_git, run_git_with_input};
 use super::types::{
     CredentialClearResult, CredentialHelperInfo, GitDiagnostics, GitError, GitResult,
@@ -228,11 +227,23 @@ fn hook_entries(hooks_dir: &Path) -> Vec<RiskItem> {
     items
 }
 
-fn repository_risk(ctx: &ApiContext, root: &Path, timeout: u64) -> RepositoryRisk {
-    let meta = meta(ctx, Some(root)).ok();
-    let git_common_dir = meta
-        .map(|meta| meta.git_common_dir)
-        .unwrap_or_else(|| root.join(".git").to_string_lossy().to_string());
+pub(crate) fn repository_risk(ctx: &ApiContext, root: &Path, timeout: u64) -> RepositoryRisk {
+    let git_common_dir = run_git(ctx, root, &["rev-parse", "--git-common-dir"], timeout)
+        .ok()
+        .map(|out| {
+            let raw = out.stdout.trim();
+            let path = Path::new(raw);
+            if raw.is_empty() {
+                root.join(".git")
+            } else if path.is_absolute() {
+                path.to_path_buf()
+            } else {
+                normalized_path(root, &root.join(path))
+            }
+        })
+        .unwrap_or_else(|| root.join(".git"))
+        .to_string_lossy()
+        .to_string();
     let mut items: Vec<RiskItem> = Vec::new();
     let mut hooks_dir =
         resolve_git_path(root, ".git/hooks").unwrap_or_else(|| root.join(".git/hooks"));
@@ -332,15 +343,20 @@ pub fn diagnostics(ctx: &ApiContext, dir: Option<&Path>) -> GitResult<GitDiagnos
         },
         Err(err) => (None, Some(err.to_string()), false),
     };
-    let (credential_helpers, repository) = if program_error.is_some() {
-        (Vec::new(), None)
+    let (credential_helpers, repository, trust) = if program_error.is_some() {
+        (Vec::new(), None, None)
     } else {
         let helpers = credential_helpers(ctx, &cwd, timeout);
-        let repository = repo_root_for(ctx, dir)
+        let root = repo_root_for(ctx, dir)
             .ok()
-            .or_else(|| find_repo_root(&cwd, None))
-            .map(|root| repository_risk(ctx, &root, timeout));
-        (helpers, repository)
+            .or_else(|| find_repo_root(&cwd, None));
+        let repository = root
+            .as_ref()
+            .map(|root| repository_risk(ctx, root, timeout));
+        let trust = root
+            .as_ref()
+            .map(|root| super::trust::status(ctx, root, timeout));
+        (helpers, repository, trust)
     };
     Ok(GitDiagnostics {
         program,
@@ -350,6 +366,7 @@ pub fn diagnostics(ctx: &ApiContext, dir: Option<&Path>) -> GitResult<GitDiagnos
         program_error,
         credential_helpers,
         repository,
+        trust,
     })
 }
 

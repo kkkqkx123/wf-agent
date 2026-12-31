@@ -20,8 +20,23 @@ pub fn handle(
         "worktree.remove" => Some(worktree_remove(ctx, action, request, root)),
         "worktree.switch" => Some(worktree_switch(ctx, action, request, root)),
         "worktree.open" => Some(worktree_open(action, request)),
+        "worktree.prune" => Some(worktree_prune(ctx, action, request, root)),
         _ => None,
     }
+}
+
+fn worktree_prune(
+    ctx: &ApiContext,
+    action: &str,
+    request: &ActionRequest,
+    root: &std::path::Path,
+) -> GitResult<ActionOutcome> {
+    require_confirm(request, "prune-worktrees", action)?;
+    let argv = vec!["worktree".to_string(), "prune".to_string()];
+    let echo = echo_of(action, &argv);
+    let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
+    run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
+    Ok(finish(action, "pruned stale worktree entries".to_string(), echo))
 }
 
 fn worktree_add(

@@ -6,6 +6,8 @@
 	import MonacoEditor from './MonacoEditor.svelte';
 	import { lspSavedForPath } from '#lib/ide/lsp-providers';
 	import FileDiffTab from './FileDiffTab.svelte';
+	import CombinedDiffTab from './CombinedDiffTab.svelte';
+	import { fileWebUrl } from '#lib/git/links';
 	import IdeImagePreview from './IdeImagePreview.svelte';
 	import IdeMarkdownPreview from './IdeMarkdownPreview.svelte';
 	import ResizeHandle from '#lib/components/layout/ResizeHandle.svelte';
@@ -62,6 +64,7 @@
 
 	function diffTitle(path: string, base: DiffBase): string {
 		const file = fileNameOf(path);
+		if (base.kind === 'combined') return t('page.ide.diffTabCombined');
 		if (base.kind === 'staged') return t('page.ide.diffTabStaged', { file });
 		if (base.kind === 'commit')
 			return t('page.ide.diffTabCommit', { file, sha: base.commit.slice(0, 7) });
@@ -98,6 +101,19 @@
 
 	const totalTabs = $derived(paneTabs.length + paneDiffs.length);
 
+	const webLink = $derived.by(() => {
+		const active = activeKey
+			? (paneTabs.find((tab) => connKeyOf(tab.conn, tab.path) === activeKey) ?? null)
+			: null;
+		if (!active) return null;
+		const meta = ide.gitMetaFor(active.conn);
+		const refs = ide.gitShard(active.conn).refs;
+		const remote = refs?.remotes.find((entry) => entry.name === 'origin') ?? refs?.remotes[0];
+		const rev = meta?.head || meta?.branch || '';
+		if (!remote?.url || !rev) return null;
+		return fileWebUrl(remote.url, rev, active.path, cursor?.line ?? null);
+	});
+
 	const overflowItems = $derived.by(() => [
 		...paneTabs.map((tab) => ({
 			id: `file:${connKeyOf(tab.conn, tab.path)}`,
@@ -112,7 +128,7 @@
 		...paneDiffs.map((diff) => ({
 			id: `diff:${diff.key}`,
 			label: diffTitle(diff.path, diff.base),
-			icon: iconForFile(diff.path),
+			icon: diff.base.kind === 'combined' ? 'git-commit' : iconForFile(diff.path),
 			selected: diff.key === activeDiffKey,
 			onselect: () => {
 				ide.setPaneActiveDiff(pane.id, diff.key);
@@ -419,7 +435,11 @@
 						? 'border-primary bg-primary/10'
 						: 'border-dashed border-border bg-muted/40'}"
 				>
-					<Icon name={iconForFile(diff.path)} size="sm" class="shrink-0 text-muted-foreground" />
+					<Icon
+						name={diff.base.kind === 'combined' ? 'git-commit' : iconForFile(diff.path)}
+						size="sm"
+						class="shrink-0 text-muted-foreground"
+					/>
 					<button
 						type="button"
 						class="max-w-44 cursor-pointer truncate hover:text-foreground {diff.preview
@@ -499,13 +519,24 @@
 		{@const diff = activeDiffKey ? (paneDiffs.find((d) => d.key === activeDiffKey) ?? null) : null}
 		{#if diff}
 			<div class="min-h-0 flex-1">
-				<FileDiffTab
-					diffKey={diff.key}
-					paneId={pane.id}
-					path={diff.path}
-					base={diff.base}
-					{onOpenInGit}
-				/>
+				{#if diff.base.kind === 'combined'}
+					<CombinedDiffTab
+						diffKey={diff.key}
+						paneId={pane.id}
+						base={diff.base}
+						conn={diff.conn}
+						{onOpenInGit}
+					/>
+				{:else}
+					<FileDiffTab
+						diffKey={diff.key}
+						paneId={pane.id}
+						path={diff.path}
+						base={diff.base}
+						conn={diff.conn}
+						{onOpenInGit}
+					/>
+				{/if}
 			</div>
 		{:else}
 			{@const active = activeKey
@@ -765,6 +796,18 @@
 							class="flex items-center justify-between gap-2 border-t border-border px-3 py-1 text-micro text-muted-foreground"
 						>
 							<span class="min-w-0 flex-1 truncate">{active.path} · {active.language}</span>
+							{#if webLink}
+								<a
+									class="inline-flex shrink-0 items-center gap-1 hover:text-foreground"
+									href={webLink}
+									target="_blank"
+									rel="noopener noreferrer"
+									title={t('page.ide.openOnWeb')}
+								>
+									<Icon name="external-link" size="xs" />
+									<span>{t('page.ide.openOnWeb')}</span>
+								</a>
+							{/if}
 							<span class="shrink-0 tabular-nums">
 								{cursor && activeKey === connKeyOf(active.conn, active.path)
 									? `${cursor.line}:${cursor.col} · `

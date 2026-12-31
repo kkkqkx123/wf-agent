@@ -32,6 +32,9 @@
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import { parseConflictBlocks, type ConflictBlock } from '#lib/git/conflicts';
+	import { blameColumnRows } from '#lib/ide/blame';
+	import { buildMergeSides } from '#lib/ide/merge';
+	import ConflictMergeView from './ConflictMergeView.svelte';
 	import { gitActions } from '#lib/git/action-channel.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
 
@@ -87,6 +90,7 @@
 	let cursorDisposable: { dispose(): void } | null = null;
 	let markersDisposable: { dispose(): void } | null = null;
 	let mouseDisposable: { dispose(): void } | null = null;
+	let scrollDisposable: { dispose(): void } | null = null;
 	let decorationIds: string[] = [];
 	let appliedReplaceNonce = 0;
 	let blameDecorations: string[] = [];
@@ -102,8 +106,15 @@
 	let resolvedPending = $state(false);
 	let stagingResolved = $state(false);
 	let activeConflictIndex = $state(0);
+	let mergeMode = $state(false);
+	let columnScrollTop = $state(0);
+	let editorLineHeight = $state(18);
 
 	const conflictBlocks = $derived(parseConflictBlocks(value.split('\n')));
+	const mergeSides = $derived(mergeMode ? buildMergeSides(value) : null);
+	const blameRows = $derived(
+		blameColumnRows(blameLines, Math.max(1, value.split('\n').length)),
+	);
 	let lastEmitted = $state('');
 	let disposed = false;
 	let lastRevealedKey = '';
@@ -192,6 +203,19 @@
 			});
 		} catch {
 			mouseDisposable = null;
+		}
+		try {
+			scrollDisposable = instance.onDidScrollChange((event) => {
+				columnScrollTop = event.scrollTop;
+			});
+		} catch {
+			scrollDisposable = null;
+		}
+		try {
+			const height = instance.getOption(monacoNs.editor.EditorOption.lineHeight);
+			if (typeof height === 'number' && height > 0) editorLineHeight = height;
+		} catch {
+			// Line height stays at the default fallback.
 		}
 		editorReady = true;
 	}
@@ -471,7 +495,7 @@
 	}
 
 	$effect(() => {
-		const enabled = gitPrefs.inlineBlame;
+		const enabled = gitPrefs.inlineBlame || gitPrefs.blameColumn;
 		const path = filePath;
 		const currentConn = conn;
 		const contents = value;
@@ -508,6 +532,10 @@
 		void blameLines;
 		void editorReady;
 		applyInlineBlame();
+	});
+
+	$effect(() => {
+		if (conflictBlocks.length === 0 && mergeMode) mergeMode = false;
 	});
 
 	type ConflictChoice = 'ours' | 'theirs' | 'both';
@@ -780,6 +808,8 @@
 		markersDisposable = null;
 		mouseDisposable?.dispose();
 		mouseDisposable = null;
+		scrollDisposable?.dispose();
+		scrollDisposable = null;
 		editor?.dispose();
 		editor = null;
 	});
@@ -820,6 +850,13 @@
 						onclick={() => stepConflict(1)}
 					/>
 					<span class="flex-1"></span>
+					<Button
+						size="sm"
+						variant="ghost"
+						onclick={() => (mergeMode = !mergeMode)}
+					>
+						{mergeMode ? t('page.ide.mergeExit') : t('page.ide.mergeView')}
+					</Button>
 					<Button size="sm" variant="ghost" onclick={() => resolveAllConflicts('ours')}>
 						{t('page.ide.conflictAllOurs')}
 					</Button>
@@ -856,6 +893,47 @@
 				</button>
 			</div>
 		{/if}
-		<div bind:this={container} class="h-full min-h-64 w-full flex-1 overflow-hidden"></div>
+		<div class="flex min-h-0 flex-1">
+			<div class="relative min-w-0 flex-1">
+				<div
+					bind:this={container}
+					class="h-full min-h-64 w-full overflow-hidden {mergeMode ? 'invisible' : ''}"
+				></div>
+				{#if mergeMode && mergeSides}
+					<div class="absolute inset-0 z-canvas-float bg-background">
+						<ConflictMergeView
+							value={value}
+							ours={mergeSides.ours}
+							theirs={mergeSides.theirs}
+							onInput={(next) => applyModelText(next)}
+							onTakeAll={(choice) => resolveAllConflicts(choice)}
+							onClose={() => (mergeMode = false)}
+						/>
+					</div>
+				{/if}
+			</div>
+			{#if gitPrefs.blameColumn && blameRows.length > 0}
+				<div
+					class="relative w-56 shrink-0 overflow-hidden border-l border-border bg-muted/20 font-mono text-micro"
+					aria-label={t('page.ide.blameColumn')}
+				>
+					<div style="transform: translateY(-{columnScrollTop}px)">
+						{#each blameRows as row, index (index)}
+							<div
+								class="flex items-center gap-1 whitespace-nowrap px-1 {index + 1 === currentLine
+									? 'bg-primary/10'
+									: ''}"
+								style="height: {editorLineHeight}px; line-height: {editorLineHeight}px"
+							>
+								<span class="w-8 shrink-0 text-right text-muted-foreground">{index + 1}</span>
+								<span class="min-w-0 flex-1 truncate text-muted-foreground"
+									>{row ? blameLabel(row) : ''}</span
+								>
+							</div>
+						{/each}
+					</div>
+				</div>
+			{/if}
+		</div>
 	</div>
 {/if}

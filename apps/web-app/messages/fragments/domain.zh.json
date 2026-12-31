@@ -1477,5 +1477,22 @@
 	"domain.git.view.worktreeRemoveTitle": "移除工作树",
 	"domain.git.view.worktreeRemoveDesc": "移除位于 {path} 的工作树？其中未提交的改动会保留在磁盘上。",
 	"domain.git.view.commitHistoryHint": "按 ↑ 翻阅最近提交信息",
-	"domain.git.view.headRef": "HEAD"
+	"domain.git.view.headRef": "HEAD",
+	"domain.git.view.blockedTemplate": "请先修改提交模板再提交",
+	"domain.git.view.todoWarning": "新增行中有 {count} 处 TODO 标记",
+	"domain.git.view.worktreePruneTitle": "清理失效工作树",
+	"domain.git.view.worktreePruneDesc": "清理失效的工作树元数据？不会删除目录。",
+	"domain.git.view.worktreePrune": "清理工作树",
+	"domain.git.view.upstreamRewrittenWarning": "上游分支历史可能已被改写，推送前请确认。",
+	"domain.git.view.upstreamRewrittenAck": "我了解上游历史已变更，仍要推送",
+	"domain.git.log.columnAuthor": "作者",
+	"domain.git.log.columnTime": "时间",
+	"domain.git.log.columns": "列",
+	"domain.git.log.compareNeedsTwo": "请选择两个提交进行比较",
+	"domain.git.log.compareSelected": "比较所选",
+	"domain.git.log.compareWithHead": "与 HEAD 比较",
+	"domain.git.log.interactiveRebase": "交互式变基",
+	"domain.git.log.rebaseBase": "基点：{base}",
+	"domain.git.log.moveUp": "上移",
+	"domain.git.log.moveDown": "下移"
 }

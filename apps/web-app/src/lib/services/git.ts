@@ -31,6 +31,40 @@ function toOperationInfo(raw: Record<string, unknown> | undefined): OperationInf
 	};
 }
 
+export interface RiskItem {
+	kind: string;
+	key: string;
+	value: string;
+}
+
+export interface GitTrustView {
+	state: string;
+	fingerprint: string;
+	approvedFingerprint: string | null;
+	ignored: boolean;
+	items: RiskItem[];
+}
+
+function toRiskItem(row: Record<string, unknown>): RiskItem {
+	return {
+		kind: String(row.kind ?? ''),
+		key: String(row.key ?? ''),
+		value: String(row.value ?? ''),
+	};
+}
+
+export function toTrustView(raw: unknown): GitTrustView {
+	const v = (raw ?? {}) as Record<string, unknown>;
+	const items = (v.items as Array<Record<string, unknown>> | undefined) ?? [];
+	return {
+		state: String(v.state ?? 'trusted'),
+		fingerprint: String(v.fingerprint ?? ''),
+		approvedFingerprint: (v.approved_fingerprint as string | null) ?? null,
+		ignored: Boolean(v.ignored ?? false),
+		items: Array.isArray(items) ? items.map(toRiskItem) : [],
+	};
+}
+
 export interface RepoMeta {
 	name: string;
 	root: string;
@@ -43,6 +77,8 @@ export interface RepoMeta {
 	bare: boolean;
 	operation: OperationInfo;
 	userEmail: string | null;
+	upstreamRewritten: boolean;
+	trust: GitTrustView;
 }
 
 export interface GitFile {
@@ -317,6 +353,8 @@ export async function getMeta(directory?: string): Promise<RepoMeta> {
 		bare: Boolean(v.bare ?? false),
 		operation: toOperationInfo(v.operation as Record<string, unknown> | undefined),
 		userEmail: (v.user_email as string | null) ?? null,
+		upstreamRewritten: Boolean(v.upstream_rewritten ?? false),
+		trust: toTrustView(v.trust),
 	};
 }
 
@@ -699,12 +737,6 @@ export async function getRefsSummary(directory?: string): Promise<RefsSummary> {
 	};
 }
 
-export interface RiskItem {
-	kind: string;
-	key: string;
-	value: string;
-}
-
 export interface RepositoryRisk {
 	root: string;
 	gitCommonDir: string;
@@ -725,6 +757,7 @@ export interface GitDiagnostics {
 	programError: string | null;
 	credentialHelpers: CredentialHelperInfo[];
 	repository: RepositoryRisk | null;
+	trust: GitTrustView | null;
 }
 
 export async function getGitDiagnostics(directory?: string): Promise<GitDiagnostics> {
@@ -751,13 +784,10 @@ export async function getGitDiagnostics(directory?: string): Promise<GitDiagnost
 					root: String(repoRaw.root ?? ''),
 					gitCommonDir: String(repoRaw.git_common_dir ?? ''),
 					fingerprint: String(repoRaw.fingerprint ?? ''),
-					items: repoItems.map((item) => ({
-						kind: String(item.kind ?? ''),
-						key: String(item.key ?? ''),
-						value: String(item.value ?? ''),
-					})),
+					items: repoItems.map(toRiskItem),
 				}
 			: null,
+		trust: v.trust ? toTrustView(v.trust) : null,
 	};
 }
 
@@ -860,18 +890,28 @@ export async function runAction(
 	confirm?: string,
 	directory?: string,
 	options?: { progressKey?: string },
-): Promise<{ message: string; echo: string; directory?: string }> {
+): Promise<{ message: string; echo: string; directory?: string; output?: string }> {
 	const bodyParams: Record<string, string> = { ...params };
 	if (options?.progressKey) {
 		bodyParams.progress_key = options.progressKey;
 	}
 	const body = { action, params: bodyParams, confirm };
-	const data = await call<{ message?: string; echo?: string; directory?: string }>(
+	const data = await call<{
+		message?: string;
+		echo?: string;
+		directory?: string;
+		output?: string;
+	}>(
 		client.POST('/api/v1/git/action', {
 			body,
 			...directoryHeaders(directory),
 		}),
 	);
 	const v = requireData(data, `Git action ${action}`);
-	return { message: v.message ?? '', echo: v.echo ?? '', directory: v.directory };
+	return {
+		message: v.message ?? '',
+		echo: v.echo ?? '',
+		directory: v.directory,
+		output: v.output,
+	};
 }

@@ -6,13 +6,16 @@
 //! array and parses only machine-stable formats.
 
 pub mod actions;
+mod askpass;
 pub mod config;
 pub mod diagnostics;
 pub mod llm;
 pub mod parse;
 pub mod queries;
 pub mod registry;
+mod repo;
 pub mod runner;
+mod trust;
 pub mod types;
 
 pub use actions::{execute_action, ActionRequest};

@@ -36,6 +36,12 @@
 		type PartialSelectionEntry,
 		type SyncAction,
 	} from '#lib/git/selection';
+	import {
+		isUnchangedTemplate,
+		scanTodoLines,
+		shouldAutoFillTemplate,
+		type TodoMatch,
+	} from '#lib/git/commit-checks';
 	import { commitRowClass, fileRowClass, markerClass } from '#lib/git/tone';
 	import { assignGraphLanes } from '#lib/git/graph';
 	import { idePanelKeyAction, isEditableKeyTarget, nextRowIndex } from '#lib/git/ide-keys';
@@ -57,7 +63,14 @@
 		RegistryEntry,
 		StashEntry,
 	} from '#lib/services/git';
-	import { discoverRepos, getCommitFiles, getPushPreview, getStatus } from '#lib/services/git';
+	import {
+		discoverRepos,
+		getCommitFiles,
+		getDiff,
+		getPushPreview,
+		getStagedDiff,
+		getStatus,
+	} from '#lib/services/git';
 	import type { DiffTarget } from '#lib/ide/diff-tabs';
 	import { isConflictedFile, isUntrackedFile } from '#lib/utils/git-badges';
 	import { addBackgroundConnection, setDirectory } from '#lib/api/workspace';
@@ -181,6 +194,9 @@
 	const errorView = $derived(displayError ? parseGitError(displayError) : null);
 	const progressLine = $derived(gitActions.progressLatestFor(panelConn));
 	const syncAction = $derived<SyncAction>(syncPrimaryAction(meta));
+	const trust = $derived(meta?.trust ?? null);
+	const trustBlocked = $derived(trust !== null && trust.state !== 'trusted');
+	const outputHistory = $derived(gitActions.outputHistoryFor(panelConn));
 	const locationName = $derived(
 		shortWorkspaceName(panelConn) || meta?.name || meta?.root || panelConn || t('page.ide.title'),
 	);
@@ -198,6 +214,11 @@
 
 	let message = $state('');
 	let draftConn = '';
+	let templateAutoApplied = $state(false);
+	let todoMatches = $state<TodoMatch[]>([]);
+	let todoSeq = 0;
+	let outputOpen = $state(false);
+	let pushAck = $state(false);
 	let amend = $state(false);
 	let amendBackup: string | null = null;
 	let lastOperationDraft = $state<string | null>(null);
@@ -211,6 +232,7 @@
 		if (draftConn) drafts[draftConn] = untrack(() => message);
 		draftConn = next;
 		message = drafts[next] ?? '';
+		templateAutoApplied = false;
 		amend = false;
 		amendBackup = null;
 		lastOperationDraft = null;
@@ -245,6 +267,49 @@
 			lastOperationDraft = draft;
 			if (untrack(() => message).trim() === '') message = draft;
 		}
+	});
+
+	$effect(() => {
+		const template = refs?.messageTemplate ?? null;
+		const conn = panelConn;
+		void conn;
+		if (templateAutoApplied) return;
+		if (untrack(() => amend)) return;
+		if (shouldAutoFillTemplate(untrack(() => message), template)) {
+			message = template ?? '';
+			templateAutoApplied = true;
+		}
+	});
+
+	$effect(() => {
+		const conn = panelConn;
+		const currentFiles = files;
+		const selected = selectedPaths;
+		const mode = viewMode;
+		const version = shard.version;
+		const partial = partialPaths;
+		void version;
+		const token = ++todoSeq;
+		if (!conn || currentFiles.length === 0 || busy) {
+			todoMatches = [];
+			return;
+		}
+		const selectedSet = mode === 'index' ? null : new Set([...selected, ...partial]);
+		void (async () => {
+			try {
+				const source =
+					mode === 'index'
+						? await getStagedDiff(undefined, conn || undefined)
+						: await getDiff(undefined, conn || undefined);
+				if (token !== todoSeq) return;
+				const relevant = selectedSet
+					? source.filter((file) => selectedSet.has(file.path))
+					: source;
+				todoMatches = scanTodoLines(relevant.map((file) => ({ path: file.path, file })));
+			} catch {
+				if (token === todoSeq) todoMatches = [];
+			}
+		})();
 	});
 
 	$effect(() => {
@@ -363,6 +428,8 @@
 			busy,
 			amend,
 			partialPaths,
+			templateUnchanged:
+				templateAutoApplied && isUnchangedTemplate(message, refs?.messageTemplate ?? null),
 		}),
 	);
 
@@ -648,6 +715,7 @@
 		preview: CommitEntry[];
 		loading: boolean;
 		previewError: string | null;
+		upstreamRewritten: boolean;
 	}
 	let pushDialog = $state<PushDialog | null>(null);
 	let pullDialog = $state(false);
@@ -685,6 +753,10 @@
 		params: Record<string, string>,
 	): Promise<GitActionOutcome | null> {
 		actionError = null;
+		if (trustBlocked && !action.startsWith('trust.')) {
+			actionError = t('page.ide.trustBlockedReason');
+			return null;
+		}
 		try {
 			const outcome = await gitActions.runGitAction({
 				action,
@@ -795,6 +867,8 @@
 				return t('domain.git.view.blockedStaged');
 			case 'empty-message':
 				return t('domain.git.view.blockedMessage');
+			case 'unchanged-template':
+				return t('domain.git.view.blockedTemplate');
 			default:
 				return '';
 		}
@@ -817,6 +891,7 @@
 		if (ok === null) return;
 		partialSelection.clearPaths(panelConn, [...new Set([...selectedPaths, ...partialPaths])]);
 		message = '';
+		templateAutoApplied = false;
 		amend = false;
 		amendBackup = null;
 		resetMessageHistory();
@@ -839,7 +914,10 @@
 
 	function applyTemplate(): void {
 		const template = refs?.messageTemplate ?? '';
-		if (template) message = template;
+		if (template) {
+			message = template;
+			templateAutoApplied = true;
+		}
 	}
 
 	function resetMessageHistory(): void {
@@ -956,6 +1034,7 @@
 			await act('push', { remote, branch });
 			return;
 		}
+		pushAck = false;
 		pushDialog = {
 			action: force ? 'push.force' : 'push',
 			remote,
@@ -963,6 +1042,7 @@
 			preview: [],
 			loading: true,
 			previewError: null,
+			upstreamRewritten: Boolean(meta?.upstreamRewritten),
 		};
 		try {
 			const rows = await getPushPreview(remote, branch, panelConn || undefined);
@@ -980,8 +1060,10 @@
 
 	async function confirmPush(): Promise<void> {
 		const dialog = pushDialog;
-		pushDialog = null;
 		if (!dialog || busy) return;
+		if (dialog.upstreamRewritten && !pushAck) return;
+		pushDialog = null;
+		pushAck = false;
 		await act(dialog.action, { remote: dialog.remote, branch: dialog.branch });
 	}
 
@@ -1174,6 +1256,29 @@
 		};
 	}
 
+	function requestWorktreePrune(): void {
+		confirmRequest = {
+			title: t('domain.git.view.worktreePruneTitle'),
+			description: t('domain.git.view.worktreePruneDesc'),
+			confirmLabel: t('domain.git.view.worktreePrune'),
+			action: 'worktree.prune',
+			params: {},
+			danger: true,
+		};
+	}
+
+	async function approveTrust(): Promise<void> {
+		if (!trust || busy) return;
+		await act('trust.approve', { fingerprint: trust.fingerprint });
+		void ide.refreshGit(panelConn);
+	}
+
+	async function ignoreTrust(): Promise<void> {
+		if (busy) return;
+		await act('trust.ignore', {});
+		void ide.refreshGit(panelConn);
+	}
+
 	function mergeBranch(branch: BranchEntry): void {
 		branchOpen = false;
 		if (branch.remote) {
@@ -1276,6 +1381,18 @@
 				id: 'open-log',
 				label: t('page.ide.openLog'),
 				onselect: () => ide.openLog(),
+			},
+			{
+				id: 'view-all-changes',
+				label: t('page.ide.viewAllChanges'),
+				disabled: !hasLocalChanges,
+				onselect: () =>
+					ide.openCombinedDiff({ kind: 'uncommitted' }, { conn: panelConn }),
+			},
+			{
+				id: 'repo-manager',
+				label: t('page.ide.repoManager'),
+				onselect: () => ide.openRepoManager(),
 			},
 		];
 	}
@@ -1611,6 +1728,14 @@
 		<span class="min-w-0 flex-1 truncate text-caption font-medium">
 			{t('domain.git.view.title')}
 		</span>
+		<IconButton
+			icon="terminal"
+			label={t('page.ide.commandOutput')}
+			compact
+			iconSize="sm"
+			disabled={outputHistory.length === 0}
+			onclick={() => (outputOpen = true)}
+		/>
 		<DropdownMenu items={titleMenuItems()} label={t('domain.git.view.menu')} width="14rem" />
 	</div>
 	<div class="flex items-center gap-1 border-b border-border px-2 py-1">
@@ -1699,6 +1824,33 @@
 
 	{#if progressLine}
 		<p class="border-b border-border px-2 py-1 text-micro text-muted-foreground">{progressLine}</p>
+	{/if}
+
+	{#if trustBlocked && trust}
+		<div class="mx-2 mt-2 rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-micro">
+			<div class="flex items-center gap-1 font-medium text-warning">
+				<Icon name="shield" size="xs" />
+				<span class="min-w-0 flex-1 truncate">{t('page.ide.trustRequiredTitle')}</span>
+			</div>
+			<p class="mt-1 text-muted-foreground">
+				{t('page.ide.trustRequiredDesc', { count: trust.items.length })}
+			</p>
+			{#if trust.items.length > 0}
+				<ul class="mt-1 max-h-24 overflow-y-auto font-mono text-micro text-muted-foreground">
+					{#each trust.items.slice(0, 6) as item (`${item.kind}:${item.key}`)}
+						<li class="truncate" title={item.value}>{item.kind}: {item.key}</li>
+					{/each}
+				</ul>
+			{/if}
+			<div class="mt-1 flex flex-wrap gap-1">
+				<Button size="sm" variant="outline" disabled={busy} onclick={() => void approveTrust()}>
+					{t('page.ide.trustApprove')}
+				</Button>
+				<Button size="sm" variant="ghost" disabled={busy} onclick={() => void ignoreTrust()}>
+					{t('page.ide.trustIgnore')}
+				</Button>
+			</div>
+		</div>
 	{/if}
 
 	{#if operation && operation.state !== 'none'}
@@ -2069,6 +2221,14 @@
 								>{t('domain.git.panelWorktrees')} · {worktrees.length}</span
 							>
 						</button>
+						<IconButton
+							icon="refresh"
+							label={t('domain.git.view.worktreePrune')}
+							compact
+							iconSize="sm"
+							disabled={busy}
+							onclick={requestWorktreePrune}
+						/>
 					</div>
 					{#if worktreeOpen}
 						{#each worktrees as worktree (worktree.path)}
@@ -2321,6 +2481,7 @@
 			value={message}
 			oninput={(event) => {
 				message = (event.currentTarget as HTMLTextAreaElement).value;
+				templateAutoApplied = false;
 				resetMessageHistory();
 			}}
 			onkeydown={onMessageKeydown}
@@ -2329,6 +2490,21 @@
 			aria-label={t('domain.git.view.commitTitle')}
 			title={t('domain.git.view.commitHistoryHint')}
 		/>
+		{#if todoMatches.length > 0}
+			<div class="rounded-md border border-warning/40 bg-warning/10 px-2 py-1 text-micro text-warning">
+				<div class="flex items-center gap-1">
+					<Icon name="alert-triangle" size="xs" />
+					<span>{t('domain.git.view.todoWarning', { count: todoMatches.length })}</span>
+				</div>
+				<ul class="mt-1 max-h-24 overflow-y-auto font-mono text-muted-foreground">
+					{#each todoMatches.slice(0, 20) as match (`${match.path}:${match.line}:${match.text}`)}
+						<li class="truncate" title={match.text}>
+							{match.path}:{match.line} {match.marker}
+						</li>
+					{/each}
+				</ul>
+			</div>
+		{/if}
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
 			<Checkbox
 				checked={amend}
@@ -2701,6 +2877,16 @@
 >
 	{#if pushDialog}
 		<div class="space-y-2">
+			{#if pushDialog.upstreamRewritten}
+				<div class="rounded-md border border-warning/40 bg-warning/10 px-2 py-1.5 text-micro text-warning">
+					{t('domain.git.view.upstreamRewrittenWarning')}
+				</div>
+				<Checkbox
+					checked={pushAck}
+					label={t('domain.git.view.upstreamRewrittenAck')}
+					onchange={(next) => (pushAck = next)}
+				/>
+			{/if}
 			{#if pushDialog.loading}
 				<p class="text-caption text-muted-foreground">{t('domain.git.view.pushPreviewLoading')}</p>
 			{:else if pushDialog.previewError}
@@ -2731,7 +2917,7 @@
 		<Button
 			size="sm"
 			variant={pushDialog?.action === 'push.force' ? 'destructive' : 'default'}
-			disabled={busy}
+			disabled={busy || (Boolean(pushDialog?.upstreamRewritten) && !pushAck)}
 			onclick={() => void confirmPush()}
 		>
 			{pushDialog?.action === 'push.force'
@@ -2848,6 +3034,34 @@
 		</Button>
 		<Button size="sm" variant="default" disabled={busy} onclick={() => void confirmStash()}>
 			{t('domain.git.view.stashAction')}
+		</Button>
+	{/snippet}
+</Dialog>
+
+<Dialog
+	open={outputOpen}
+	title={t('page.ide.commandOutput')}
+	onclose={() => (outputOpen = false)}
+>
+	<div class="max-h-80 space-y-2 overflow-y-auto">
+		{#if outputHistory.length === 0}
+			<p class="text-caption text-muted-foreground">{t('page.ide.commandOutputEmpty')}</p>
+		{:else}
+			{#each [...outputHistory].reverse() as entry (`${entry.timestamp}:${entry.action}`)}
+				<div class="rounded-md border border-border">
+					<div class="flex items-center gap-2 border-b border-border bg-muted/30 px-2 py-1 text-micro">
+						<span class="font-mono text-info">{entry.action}</span>
+						<span class="min-w-0 flex-1 truncate">{entry.message}</span>
+					</div>
+					<pre class="max-h-40 overflow-auto p-2 font-mono text-micro whitespace-pre-wrap">{entry.output ||
+							entry.echo}</pre>
+				</div>
+			{/each}
+		{/if}
+	</div>
+	{#snippet footer()}
+		<Button size="sm" variant="ghost" onclick={() => (outputOpen = false)}>
+			{t('common.close')}
 		</Button>
 	{/snippet}
 </Dialog>

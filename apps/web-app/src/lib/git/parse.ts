@@ -52,6 +52,8 @@ export function confirmTarget(action: string, params: Record<string, string>): s
 			return 'abort-revert';
 		case 'revert.skip':
 			return 'skip-revert';
+		case 'worktree.prune':
+			return 'prune-worktrees';
 		default:
 			return (
 				value('branch') ||
@@ -59,7 +61,9 @@ export function confirmTarget(action: string, params: Record<string, string>): s
 				value('path') ||
 				value('commit') ||
 				value('base') ||
-				value('onto')
+				value('onto') ||
+				value('name') ||
+				value('remote')
 			);
 	}
 }

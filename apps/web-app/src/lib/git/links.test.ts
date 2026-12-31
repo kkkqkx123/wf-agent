@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	branchWebUrl,
 	commitWebUrl,
+	fileWebUrl,
 	locateRemote,
 	parseRemoteUrl,
 	remoteWebUrl,
@@ -84,5 +85,19 @@ describe('remote links', () => {
 		expect(branchWebUrl('', 'main')).toBeNull();
 		expect(remoteWebUrl('/tmp/repo')).toBeNull();
 		expect(remoteWebUrl('git@github.com:acme/app.git')).toBe('https://github.com/acme/app');
+	});
+
+	it('builds file line urls per provider', () => {
+		expect(fileWebUrl('https://github.com/acme/app.git', 'main', 'src/a b.ts', 12)).toBe(
+			'https://github.com/acme/app/blob/main/src/a%20b.ts#L12',
+		);
+		expect(fileWebUrl('https://gitlab.com/acme/app.git', 'feature/x', 'src/a.ts')).toBe(
+			'https://gitlab.com/acme/app/-/blob/feature/x/src/a.ts',
+		);
+		expect(fileWebUrl('https://bitbucket.org/acme/app.git', 'main', 'a.ts', 3)).toBe(
+			'https://bitbucket.org/acme/app/src/main/a.ts#lines-3',
+		);
+		expect(fileWebUrl('https://github.com/acme/app.git', '', 'a.ts', 1)).toBeNull();
+		expect(fileWebUrl('https://unknown.example/a/b.git', 'main', 'a.ts')).toBeNull();
 	});
 });

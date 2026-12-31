@@ -276,13 +276,22 @@ export class LspClient {
 						didSave: true,
 						dynamicRegistration: false,
 					},
-					publishDiagnostics: { relatedInformation: true, versionSupport: true },
+					publishDiagnostics: {
+						relatedInformation: true,
+						versionSupport: true,
+						tagSupport: { valueSet: [1, 2] },
+					},
 					hover: { contentFormat: ['markdown', 'plaintext'] },
 					completion: {
 						completionItem: {
 							snippetSupport: true,
 							documentationFormat: ['markdown', 'plaintext'],
-							resolveSupport: { properties: ['documentation', 'detail'] },
+							insertReplaceSupport: true,
+							labelDetailsSupport: true,
+							tagSupport: { valueSet: [1] },
+							resolveSupport: {
+								properties: ['documentation', 'detail', 'additionalTextEdits'],
+							},
 						},
 					},
 					definition: { linkSupport: true },
@@ -295,7 +304,11 @@ export class LspClient {
 					linkedEditingRange: {},
 					rangeFormatting: {},
 					onTypeFormatting: {},
-					diagnostic: {},
+					documentHighlight: {},
+					documentLink: { tooltipSupport: false },
+					codeLens: {},
+					colorProvider: {},
+					diagnostic: { relatedDocumentSupport: false },
 					documentSymbol: { hierarchicalDocumentSymbolSupport: true },
 					formatting: {},
 					signatureHelp: {
@@ -327,12 +340,17 @@ export class LspClient {
 					},
 					semanticTokens: {
 						multilineTokenSupport: true,
-						requests: { range: true, full: true, fullDelta: false },
+						requests: { range: true, full: true, fullDelta: true },
 						tokenTypes: [...SEMANTIC_TOKEN_TYPES],
 						tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
 						formats: ['relative'],
 					},
-					inlayHint: { resolveSupport: { properties: ['label'] } },
+					inlayHint: { resolveSupport: { properties: ['label', 'tooltip', 'textEdits'] } },
+				},
+				window: {
+					showDocument: { support: true },
+					workDoneProgress: true,
+					showMessage: { messageActionItem: { additionalPropertiesSupport: false } },
 				},
 				workspace: {
 					symbol: { resolveSupport: { properties: ['location'] } },
@@ -472,6 +490,36 @@ export class LspClient {
 		return value === true || (typeof value === 'object' && value !== null);
 	}
 
+	/** Raw capability value from the initialize result, if any. */
+	capability(key: string): unknown {
+		return this.serverCaps?.[key];
+	}
+
+	/** Whether the server asks for document text in `textDocument/didSave`. */
+	saveIncludesText(): boolean {
+		const sync = this.serverCaps?.textDocumentSync;
+		if (sync === null || typeof sync !== 'object') return false;
+		const save = (sync as { save?: unknown }).save;
+		if (save === null || typeof save !== 'object') return false;
+		return (save as { includeText?: unknown }).includeText === true;
+	}
+
+	/** Whether the server's pull diagnostics depend on other files. */
+	diagnosticInterFileDependencies(): boolean {
+		const provider = this.serverCaps?.diagnosticProvider;
+		if (provider === null || typeof provider !== 'object') return false;
+		return (provider as { interFileDependencies?: unknown }).interFileDependencies === true;
+	}
+
+	/** Whether the server supports incremental semantic token reports. */
+	semanticTokensDeltaSupported(): boolean {
+		const provider = this.serverCaps?.semanticTokensProvider;
+		if (provider === null || typeof provider !== 'object') return false;
+		const full = (provider as { full?: unknown }).full;
+		if (full === null || typeof full !== 'object') return false;
+		return (full as { delta?: unknown }).delta === true;
+	}
+
 	/** Declared sync kind (0/1/2), or null when undeclared/unknown. */
 	syncKind(): number | null {
 		const sync = this.serverCaps?.textDocumentSync;
@@ -600,7 +648,11 @@ export class LspClient {
 
 	didSave(uri: string): void {
 		if (!this.initializedFlag || !this.openDocs.has(uri)) return;
-		this.notify('textDocument/didSave', { textDocument: { uri } });
+		const text = this.saveIncludesText() ? this.docTexts.get(uri) : undefined;
+		this.notify('textDocument/didSave', {
+			textDocument: { uri },
+			...(text !== undefined ? { text } : {}),
+		});
 	}
 
 	didClose(uri: string): void {

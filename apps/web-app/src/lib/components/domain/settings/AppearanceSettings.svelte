@@ -267,5 +267,26 @@
 			class="mt-3"
 			onchange={() => preferences.setEditorWordWrap(!preferences.editorWordWrap)}
 		/>
+		<div class="mt-3 border-t border-border/60 pt-3">
+			<Switch
+				checked={preferences.editorFormatOnSave}
+				label={t('page.settings.editorFormatOnSave')}
+				onchange={() => preferences.setEditorFormatOnSave(!preferences.editorFormatOnSave)}
+			/>
+			<p class="mt-2 text-caption text-muted-foreground">
+				{t('page.settings.editorFormatOnSaveDesc')}
+			</p>
+		</div>
+		<div class="mt-3 border-t border-border/60 pt-3">
+			<Switch
+				checked={preferences.editorCodeActionsOnSave}
+				label={t('page.settings.editorCodeActionsOnSave')}
+				onchange={() =>
+					preferences.setEditorCodeActionsOnSave(!preferences.editorCodeActionsOnSave)}
+			/>
+			<p class="mt-2 text-caption text-muted-foreground">
+				{t('page.settings.editorCodeActionsOnSaveDesc')}
+			</p>
+		</div>
 	</Card>
 </div>

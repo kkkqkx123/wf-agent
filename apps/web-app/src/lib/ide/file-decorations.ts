@@ -12,6 +12,10 @@ export interface ProblemEntry {
 	severity: number;
 	message: string;
 	source?: string;
+	/** Diagnostic code (e.g. a compiler error number) when provided. */
+	code?: string;
+	/** LSP diagnostic tags: 1 unnecessary, 2 deprecated. */
+	tags?: number[];
 	line: number;
 	col: number;
 	endLine: number;

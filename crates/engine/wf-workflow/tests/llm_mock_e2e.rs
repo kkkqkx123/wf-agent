@@ -111,10 +111,12 @@ async fn tool_calls_multi_round_loop_feeds_results_back() {
         .collect();
     assert_eq!(tool_msgs.len(), 1);
     assert_eq!(tool_msgs[0].tool_call_id.as_deref(), Some("call_1"));
-    assert_eq!(
-        tool_msgs[0].content,
-        MessageContentValue::Text(serde_json::json!({"echoed":"ping"}).to_string())
-    );
+    let MessageContentValue::Text(result_text) = &tool_msgs[0].content else {
+        panic!("tool result must be text: {:?}", tool_msgs[0].content);
+    };
+    let result_json: serde_json::Value =
+        serde_json::from_str(result_text).expect("tool result must be JSON");
+    assert_eq!(result_json, serde_json::json!({"echoed": "ping"}));
     // The assistant message with the tool call must be present too.
     assert!(second
         .messages

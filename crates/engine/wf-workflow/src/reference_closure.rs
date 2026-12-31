@@ -923,11 +923,8 @@ mod tests {
             max_triggers: None,
             priority: None,
             dispatch_mode: None,
-            metadata: None,
             created_at: 0,
             updated_at: 0,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         }
     }
 
@@ -1065,11 +1062,8 @@ mod tests {
             max_triggers: None,
             priority: None,
             dispatch_mode: None,
-            metadata: None,
             created_at: 0,
             updated_at: 0,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         });
         let graph = graph_with(vec![]);
         let report = validate_reference_closure(&graph, &ctx);

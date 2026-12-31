@@ -9,7 +9,7 @@ use wf_resource::registry::ResourceRegistries;
 
 use crate::trigger_listener::{
     register_compression_handler, start_trigger_listener_with_parts, ExecutionContextRegistry,
-    ListenerDeps, TriggerExecutionRecorder, TriggerLedger, WorkflowRunner,
+    ListenerDeps, ScheduleStateStore, TriggerExecutionRecorder, TriggerLedger, WorkflowRunner,
 };
 
 /// Assembled event-driven trigger subsystem produced by
@@ -38,6 +38,9 @@ pub(super) struct TriggerSubsystemDeps {
     pub(super) agent_registry: Arc<wf_agent::registry::AgentLoopRegistry>,
     pub(super) hook_handler_registry: Arc<HookHandlerRegistry>,
     pub(super) storage: Option<Arc<dyn TriggerExecutionRecorder>>,
+    /// Durable scheduler cursor store when storage is available; `None`
+    /// degrades to process-local cursors with a startup warning.
+    pub(super) schedule_state_store: Option<Arc<dyn ScheduleStateStore>>,
     pub(super) limits: wf_types::config::limits::LimitsConfig,
 }
 
@@ -62,6 +65,7 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
         agent_registry,
         hook_handler_registry,
         storage,
+        schedule_state_store,
         limits,
     } = deps;
     let execution_contexts = Arc::new(ExecutionContextRegistry::new());
@@ -201,6 +205,7 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
         storage,
         Some(trigger_state_registry.clone()),
     ));
+    let trigger_runtime_limits = limits.trigger;
     let subworkflow_runner: std::sync::Arc<dyn wf_workflow::trigger::SubworkflowRunner> =
         std::sync::Arc::new(
             WorkflowRunner::with_tool_registry(
@@ -226,9 +231,10 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
         agent_executor: Some(agent_executor.clone()),
         agent_loop_registry: Some(agent_registry),
         ledger: Some(ledger.clone()),
+        runtime_limits: trigger_runtime_limits,
         hook_handler_registry: Some(hook_handler_registry.clone()),
         signal_bus: Some(signal_bus.clone()),
-        schedule_state_store: None,
+        schedule_state_store,
         shutdown: trigger_shutdown.clone(),
         // The builtin compression route runs through the listener: the
         // builtin template is chained into the listener registry and the
@@ -241,17 +247,21 @@ pub(super) fn assemble_trigger_subsystem(deps: TriggerSubsystemDeps) -> TriggerS
         }),
     });
     // The builtin compression adapter shares the listener's
-    // shutdown token and sub-workflow runner: engine signals fire to it, it
-    // publishes the snapshot-carrying handoff synchronously, and the
-    // listener-side route pipeline runs the chain and stops it at runtime
-    // shutdown together with the listener.
+    // shutdown token and sub-workflow runner. Path qualification: the
+    // direct attach below is the only functional execution path in this
+    // assembly (adapter spawns the route pipeline, claim-deduped); the
+    // adapter-published routed copy is the audit trail, and the
+    // listener-side bus route that also serves it is a fallback for
+    // assemblies without a direct pipeline attach — it never executes
+    // twice thanks to the same pipeline claim.
     // Cross-attempt policy comes from the resolved limits config (service
     // builtin default when the section is absent). File folding runs inside
     // the chain template (context transform node), so no fold attachment is
     // wired here.
-    // Direct execution path: the adapter spawns the route pipeline without a
-    // bus round-trip; the routed copy stays as the audit trail. The claim on
-    // the pipeline is the sole correctness barrier.
+    // Direct execution path (see the qualification above): the adapter
+    // spawns the route pipeline without a bus round-trip. The claim on
+    // the pipeline is the sole correctness barrier between the direct
+    // path and the routed fallback.
     let _compression = register_compression_handler(
         &hook_handler_registry,
         crate::trigger_listener::CompressionHandlerDeps {

@@ -15,6 +15,5 @@ pub use policy::{
     WORKER_AGENT_TEMPLATE_ID,
 };
 pub use trigger::{
-    dry_run, is_before_hook_target, is_compression_target, summarize_seen, TriggerDrop,
-    TriggerDryRun, TriggerPermitView,
+    dry_run, is_compression_target, summarize_seen, TriggerDrop, TriggerDryRun, TriggerWinnerView,
 };

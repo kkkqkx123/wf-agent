@@ -23,7 +23,7 @@ fn warn_missing_handler(field_prefix: &str, hook_type: &str) {
 
 fn warn_dead_before_hook(field_prefix: &str, hook_type: &str) {
     tracing::warn!(
-        "{}.hook_type '{}' is a BEFORE_* point closed to triggers: without a sync handler the definition only writes a write-only audit event nobody may consume; set handler or remove the definition",
+        "{}.hook_type '{}' is a trigger-closed point: without a sync handler its fire publishes no audit event and the definition has no consumer; set handler or remove the definition",
         field_prefix,
         hook_type,
     );
@@ -72,17 +72,19 @@ pub fn validate_canonical_hook(spec: &CanonicalHookSpec, field_prefix: &str) -> 
             field_prefix,
             handler
         );
-    } else if !matches!(
-        hook_effect(&spec.hook_type),
-        wf_types::events::EventCategory::Observable
-    ) {
-        warn_missing_handler(field_prefix, &spec.hook_type);
-    } else if !wf_types::hook::hook_allows_trigger(&spec.hook_type) {
-        // BEFORE_* without a handler: the audit event it publishes is
-        // trigger-closed, so the definition has no consumer. Warn instead
-        // of rejecting: the fire itself is harmless and the handler can be
+    } else {
+        // Handler-less definition: classify the gap with the shared pure
+        // function. Warn instead of rejecting: the handler can still be
         // registered later (e.g. by a plugin).
-        warn_dead_before_hook(field_prefix, &spec.hook_type);
+        match wf_types::hook::hook_handler_gap(&spec.hook_type, false) {
+            Some(wf_types::hook::HookHandlerGap::NeedsSyncHandler) => {
+                warn_missing_handler(field_prefix, &spec.hook_type)
+            }
+            Some(wf_types::hook::HookHandlerGap::TriggerClosedNoConsumer) => {
+                warn_dead_before_hook(field_prefix, &spec.hook_type)
+            }
+            None => {}
+        }
     }
     Ok(())
 }
@@ -92,13 +94,9 @@ pub fn validate_canonical_hook(spec: &CanonicalHookSpec, field_prefix: &str) -> 
 /// Thin adapter: converts to the authoritative spec and delegates to
 /// [`validate_canonical_hook`], which holds the only copy of the rules.
 pub fn validate_base_hook_config(hook: &HookPointConfig, field_prefix: &str) -> ConfigResult<()> {
-    if let Some(condition) = hook.condition.as_ref() {
-        if !condition.is_null() && !condition.is_string() {
-            return Err(crate::error::ConfigError::Validation(format!(
-                "{field_prefix}.condition must be a string expression or absent"
-            )));
-        }
-    }
+    // The workflow form's condition is an expression string by type, so
+    // a non-string value never reaches validation: it is rejected when
+    // the workflow definition is parsed.
     validate_canonical_hook(&CanonicalHookSpec::from_workflow(hook), field_prefix)
 }
 
@@ -259,10 +257,10 @@ mod tests {
     }
 
     #[test]
-    fn base_hook_non_string_condition_rejected() {
-        let mut hook = make_base_hook();
-        hook.condition = Some(serde_json::json!({"expr": "flag"}));
-        assert!(validate_base_hook_config(&hook, "hooks[0]").is_err());
+    fn base_hook_non_string_condition_rejected_at_parse() {
+        let parsed: Result<HookPointConfig, _> =
+            serde_json::from_str(r#"{"hook_type":"BEFORE_EXECUTE","condition":{"expr":"flag"}}"#);
+        assert!(parsed.is_err(), "non-string condition must not parse");
     }
 
     #[test]

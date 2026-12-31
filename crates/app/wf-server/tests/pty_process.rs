@@ -5,7 +5,6 @@
 
 #![cfg(all(unix, feature = "backends", feature = "pty"))]
 
-use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
@@ -78,9 +77,16 @@ async fn read_until_text(socket: &mut Socket, marker: &str) -> String {
 #[tokio::test]
 async fn pty_child_streams_input_and_is_reaped_on_shutdown() {
     let workspace = tempfile::tempdir().expect("temp workspace");
-    let worker = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../../e2e/fixtures/process-lifecycle/pty-worker.sh");
-    assert!(worker.is_file(), "PTY worker fixture must be present");
+    // The worker is generated inline so the test does not depend on a
+    // repo-relative fixture path surviving packaging or sync exclusions.
+    let worker = workspace.path().join("pty-worker.sh");
+    std::fs::write(
+        &worker,
+        "#!/usr/bin/env bash\nset -u\nprintf 'PTY_READY\\n'\nIFS= read -r line\nprintf 'PTY_ECHO:%s\\n' \"$line\"\nexec sleep 3600\n",
+    )
+    .expect("write PTY worker");
+    std::fs::set_permissions(&worker, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+        .expect("chmod PTY worker");
 
     let ctx = Arc::new(ApiContext::new(
         StorageContext::new_memory(),

@@ -66,10 +66,12 @@ pub enum HookOutcome {
     Continue,
     /// Deny the guarded step. `reason` is surfaced on the audit event and,
     /// at gate points, becomes the failure reason (node error / tool
-    /// rejection / cancelled compression). An unresolvable named handler
-    /// at a gate point also resolves here (fail-closed): a configured
-    /// guard that cannot run must not silently allow the guarded step. At
-    /// observation points an unresolvable handler stays `Continue`.
+    /// rejection / cancelled compression). A configured guard that cannot
+    /// produce a decision also resolves here at gate points
+    /// (fail-closed): an unresolvable handler name, a handler panic or
+    /// timeout, or a plugin execution failure must not silently allow
+    /// the guarded step. At observation points those failures stay
+    /// `Continue` and are recorded on the audit event.
     Veto {
         reason: String,
     },
@@ -344,42 +346,51 @@ impl From<&wf_types::agent::AgentHookConfig> for HookDefinition {
 }
 
 impl From<&wf_tools::callback::HookConfig> for HookDefinition {
-    /// Tool-callback form: thin adapter via the authoritative spec. The input
-    /// source is model output, so the authoritative load-time rules are
-    /// re-applied here as structured warnings (priority floor, unknown-type
-    /// audit vacuum, empty handler name): invalid values are clamped to the
-    /// validated shape instead of entering the fire pipeline unchecked.
+    /// Tool-callback form: pure field mapping via the authoritative spec.
+    /// This conversion decides nothing; model-supplied values are made
+    /// safe by [`sanitize_tool_callback_hook`] at the input boundary
+    /// before they reach the fire pipeline.
     fn from(config: &wf_tools::callback::HookConfig) -> Self {
-        let spec = config.to_canonical();
-        if !is_known_hook_point(&spec.hook_type) {
-            tracing::warn!(
-                hook_type = %spec.hook_type,
-                source = "tool-callback",
-                "tool-callback hook references unknown hook type; allowing registration but it will never fire"
-            );
-        }
-        if wf_types::hook::validate_hook_priority(spec.priority).is_err() {
-            tracing::warn!(
-                hook_type = %spec.hook_type,
-                priority = spec.priority,
-                source = "tool-callback",
-                "tool-callback hook priority below 0 clamped to 0"
-            );
-        }
-        if wf_types::hook::validate_hook_handler_name(spec.handler.as_deref()).is_err() {
-            tracing::warn!(
-                hook_type = %spec.hook_type,
-                source = "tool-callback",
-                "tool-callback hook handler is empty and will be ignored"
-            );
-        }
-        let mut def = HookDefinition::from(&spec);
-        if def.priority < 0 {
-            def.priority = 0;
-        }
-        if def.handler.as_deref().is_some_and(|h| h.trim().is_empty()) {
-            def.handler = None;
-        }
-        def
+        Self::from(&config.to_canonical())
     }
+}
+
+/// Sanitize one model-supplied tool-callback hook definition at the
+/// input boundary: the load-time rules for operator-authored definitions
+/// are re-applied here as structured warnings, and invalid values are
+/// clamped to the validated shape (priority floor, empty handler name
+/// dropped). Unknown hook types are warned about and kept: they simply
+/// never fire, so the definition stays visible in the persisted config.
+pub fn sanitize_tool_callback_hook(config: &wf_tools::callback::HookConfig) -> HookDefinition {
+    let spec = config.to_canonical();
+    if !is_known_hook_point(&spec.hook_type) {
+        tracing::warn!(
+            hook_type = %spec.hook_type,
+            source = "tool-callback",
+            "tool-callback hook references unknown hook type; allowing registration but it will never fire"
+        );
+    }
+    if wf_types::hook::validate_hook_priority(spec.priority).is_err() {
+        tracing::warn!(
+            hook_type = %spec.hook_type,
+            priority = spec.priority,
+            source = "tool-callback",
+            "tool-callback hook priority below 0 clamped to 0"
+        );
+    }
+    if wf_types::hook::validate_hook_handler_name(spec.handler.as_deref()).is_err() {
+        tracing::warn!(
+            hook_type = %spec.hook_type,
+            source = "tool-callback",
+            "tool-callback hook handler is empty and will be ignored"
+        );
+    }
+    let mut def = HookDefinition::from(&spec);
+    if def.priority < 0 {
+        def.priority = 0;
+    }
+    if def.handler.as_deref().is_some_and(|h| h.trim().is_empty()) {
+        def.handler = None;
+    }
+    def
 }

@@ -171,11 +171,12 @@ impl AgentLoopCoordinator {
             .hooks
             .iter()
             .map(|h| {
-                // Single runtime normalization point (`HookDefinition::from`
+                // Single runtime normalization point for loop-entered
+                // (possibly model-supplied) hook definitions: sanitizing
                 // clamps negative priorities and drops empty handler names
-                // with a warning); only the id is assigned here so every
+                // with a warning; only the id is assigned here so every
                 // definition carries a fresh identity.
-                let mut def = HookDefinition::from(h);
+                let mut def = wf_execution_shared::hooks::sanitize_tool_callback_hook(h);
                 def.id = wf_common::generate_id();
                 def
             })

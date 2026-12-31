@@ -92,7 +92,7 @@ fn unrecovered_interruption_fails_check() {
     let interruption = step.interruption.as_mut().expect("interruption");
     interruption.recovered = false;
     let outcome = wf_debugger::run_check(&trace, None);
-    assert_eq!(outcome.exit_code, 1);
+    assert_eq!(outcome.exit_code, 65);
     assert!(outcome.report.failed());
 }
 
@@ -107,7 +107,7 @@ fn tight_budget_fails_check() {
         context_limit: None,
     });
     let outcome = wf_debugger::run_check(&trace, None);
-    assert_eq!(outcome.exit_code, 1);
+    assert_eq!(outcome.exit_code, 65);
 }
 
 #[test]
@@ -121,5 +121,5 @@ fn residual_pending_interaction_fails_check() {
     let interaction = step.interaction.as_mut().expect("interaction");
     interaction.pending = true;
     let outcome = wf_debugger::run_check(&trace, None);
-    assert_eq!(outcome.exit_code, 1);
+    assert_eq!(outcome.exit_code, 65);
 }

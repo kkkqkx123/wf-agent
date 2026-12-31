@@ -164,7 +164,7 @@ pub fn api_router_with_dirs_and_backends(
         .merge(api::acp::routes())
         // trigger domain (ledger + template activation gateway)
         .merge(api::trigger::executions::routes())
-        .merge(api::trigger::hooks::routes())
+        .merge(api::trigger::webhooks::routes())
         // web support domain (preferences + favorites + batch)
         .merge(api::web::preferences::routes())
         .merge(api::web::favorites::routes())

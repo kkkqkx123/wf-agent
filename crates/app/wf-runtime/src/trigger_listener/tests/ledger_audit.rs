@@ -68,11 +68,8 @@ async fn trigger_execution_recorded_and_trigger_states_snapshotted() {
             max_triggers: None,
             priority: Some(10),
             dispatch_mode: None,
-            metadata: None,
             created_at: ts,
             updated_at: ts,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         }),
     );
 
@@ -180,11 +177,8 @@ fn hook_agent_trigger_template(name: &str, model: &str) -> TriggerTemplate {
         max_triggers: None,
         priority: Some(10),
         dispatch_mode: None,
-        metadata: None,
         created_at: ts,
         updated_at: ts,
-        create_checkpoint: None,
-        checkpoint_description_template: None,
     }
 }
 

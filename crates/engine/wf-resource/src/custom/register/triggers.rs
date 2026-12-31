@@ -101,21 +101,20 @@ pub fn register_custom_triggers(
             }
         };
 
-        let metadata_map: HashMap<String, serde_json::Value> = t
-            .metadata
-            .and_then(|m| match m {
-                serde_json::Value::Object(obj) => {
-                    let map: HashMap<String, serde_json::Value> = obj.into_iter().collect();
-                    Some(map)
-                }
-                _ => None,
-            })
-            .unwrap_or_default();
-        let metadata = if metadata_map.is_empty() {
-            None
-        } else {
-            Some(metadata_map)
-        };
+        // Template-level metadata has no consumer: matching reads the
+        // condition's metadata, not the template's. Accepting it silently
+        // would drop configuration, so a non-empty value is a definition
+        // error here.
+        let metadata_nonempty = t.metadata.as_ref().is_some_and(|m| {
+            !m.is_null() && !matches!(m, serde_json::Value::Object(obj) if obj.is_empty())
+        });
+        if metadata_nonempty {
+            total.merge(Summary::err(
+                &t.name,
+                "custom trigger metadata is not supported on templates; move matching values into condition.metadata".to_string(),
+            ));
+            continue;
+        }
 
         let template = TriggerTemplate {
             producer,
@@ -129,11 +128,8 @@ pub fn register_custom_triggers(
             max_triggers: None,
             priority: t.priority,
             dispatch_mode: t.dispatch_mode,
-            metadata,
             created_at: ts,
             updated_at: ts,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         };
 
         if let Err(e) = wf_config::processor::trigger::validate_trigger_template(&template) {
@@ -347,7 +343,6 @@ mod tests {
             ),
             "webhook producer stored on template"
         );
-        assert!(hook_template.metadata.is_none());
     }
 
     #[test]

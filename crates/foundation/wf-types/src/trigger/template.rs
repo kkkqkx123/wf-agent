@@ -186,12 +186,6 @@ pub struct TriggerTemplate {
     /// while mixing explicit Unique with BestWin is a load-time error.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dispatch_mode: Option<TriggerDispatchMode>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub metadata: Option<crate::Metadata>,
     pub created_at: super::super::Timestamp,
     pub updated_at: super::super::Timestamp,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub create_checkpoint: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub checkpoint_description_template: Option<String>,
 }

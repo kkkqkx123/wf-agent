@@ -143,6 +143,7 @@ async fn context_compression_chain_end_to_end() {
         agent_executor: None,
         agent_loop_registry: None,
         ledger: None,
+        runtime_limits: None,
         hook_handler_registry: None,
         signal_bus: None,
         schedule_state_store: None,

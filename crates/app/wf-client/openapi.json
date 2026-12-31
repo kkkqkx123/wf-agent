@@ -60768,7 +60768,8 @@
                 "type": "string"
               },
               "fired": {
-                "type": "boolean"
+                "type": "boolean",
+                "description": "True when the webhook event was accepted and published to the\nevent bus. It does not mean a template matched or an action ran:\nmatching and execution are asynchronous listener work."
               }
             }
           },
@@ -70551,7 +70552,8 @@
             "type": "string"
           },
           "fired": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "True when the webhook event was accepted and published to the\nevent bus. It does not mean a template matched or an action ran:\nmatching and execution are asynchronous listener work."
           }
         }
       },

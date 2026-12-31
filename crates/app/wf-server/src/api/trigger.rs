@@ -1,2 +1,2 @@
 pub mod executions;
-pub mod hooks;
+pub mod webhooks;

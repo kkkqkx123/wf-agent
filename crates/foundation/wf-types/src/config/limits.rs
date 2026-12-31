@@ -14,6 +14,26 @@ pub struct LimitsConfig {
     pub compaction: Option<CompactionLimits>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chat_context: Option<ChatContextPolicy>,
+    /// Trigger listener runtime governance (concurrency gate, dispatch
+    /// burst cap, multi-scope policy). Absent means the listener's
+    /// production defaults apply; the section is passed through merging
+    /// untouched because its defaults belong to the listener assembly.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trigger: Option<crate::trigger::TriggerRuntimeLimits>,
+    /// Hook handler pipeline limits. The default timeout bounds handlers
+    /// that declare no budget of their own, so every notification is
+    /// time-bounded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hooks: Option<HookLimits>,
+}
+
+/// Hook handler pipeline limits.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct HookLimits {
+    /// Default per-notification handler timeout in milliseconds, applied
+    /// when a handler declares no budget. Zero is rejected at load time.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_timeout_ms: Option<u64>,
 }
 
 /// Bounded-context policy for linear chat sessions. Disabled by default so

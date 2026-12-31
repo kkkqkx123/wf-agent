@@ -362,7 +362,7 @@ impl AgentLoopValidator {
 /// shared truth in `wf_types::hook`; condition syntax uses the shared
 /// evaluator in `wf_core`. Config sources reject unknown hook types.
 /// Tool-callback hooks arriving via model output keep runtime clamping at
-/// the conversion site (`HookDefinition::from`).
+/// the loop-entry sanitization site.
 /// Completeness warnings (missing sync handler on request/mutated points,
 /// handler-less `BEFORE_*` definitions) mirror the config loader's
 /// `validate_canonical_hook` semantics via the same `wf_types::hook`
@@ -403,8 +403,12 @@ fn validate_hook(hook: &HookConfig, issues: &mut Vec<ValidationIssue>) {
             ));
         }
     }
-    if hook.handler.as_deref().is_none_or(|h| h.trim().is_empty()) {
-        if wf_types::hook::hook_requires_handler(&hook.hook_type) {
+    let has_handler = hook
+        .handler
+        .as_deref()
+        .is_some_and(|h| !h.trim().is_empty());
+    match wf_types::hook::hook_handler_gap(&hook.hook_type, has_handler) {
+        Some(wf_types::hook::HookHandlerGap::NeedsSyncHandler) => {
             issues.push(ValidationIssue::warning(
                 "hooks.handler",
                 format!(
@@ -412,15 +416,17 @@ fn validate_hook(hook: &HookConfig, issues: &mut Vec<ValidationIssue>) {
                     hook.hook_type
                 ),
             ));
-        } else if !wf_types::hook::hook_allows_trigger(&hook.hook_type) {
+        }
+        Some(wf_types::hook::HookHandlerGap::TriggerClosedNoConsumer) => {
             issues.push(ValidationIssue::warning(
                 "hooks.handler",
                 format!(
-                    "hook '{}' is a BEFORE_* point closed to triggers: without a sync handler the definition only writes a write-only audit event nobody may consume",
+                    "hook '{}' is a trigger-closed point: without a sync handler its fire publishes no audit event and the definition has no consumer",
                     hook.hook_type
                 ),
             ));
         }
+        None => {}
     }
 }
 

@@ -89,6 +89,7 @@ pub use storage::ExecutionRevision;
 pub use storage::MessageStorageMetadata;
 pub use storage::NodeTemplateStorageMetadata;
 pub use storage::RevisionComponent;
+pub use storage::ScheduleCursorStorageMetadata;
 pub use storage::ScriptStorageMetadata;
 pub use storage::TaskStorageMetadata;
 pub use storage::TemplateUsageMetadata;

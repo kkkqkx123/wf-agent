@@ -44,8 +44,10 @@ pub enum ScheduleMisfirePolicy {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum TriggerTarget {
-    /// The tick names a live execution resolved at fire time through the
-    /// runtime timer-binding table (`schedule_name -> execution_id`).
+    /// The tick names a live execution. Schedule producers cannot use
+    /// this target today (registration rejects it: a cron tick alone does
+    /// not name the execution it should feed); webhook ingress resolves
+    /// the execution from the request body's execution id.
     #[default]
     ExecutionScoped,
     /// The tick cold-starts a fresh run; exactly one of `workflow_id` /

@@ -36,11 +36,8 @@ pub(crate) fn event_template(name: &str, event_type: &str, max_triggers: u32) ->
         },
         priority: None,
         dispatch_mode: None,
-        metadata: None,
         created_at: 0,
         updated_at: 0,
-        create_checkpoint: None,
-        checkpoint_description_template: None,
     }
 }
 

@@ -20,6 +20,12 @@
 //! the trigger fire identifier, so retries resending the same body share the
 //! per-fire budget key and ledger trace. Without one the gateway stamps the
 //! arrival time, and every retry counts as a new fire.
+//!
+//! A successful response means the event was published to the bus
+//! (at-most-once delivery). Template matching and action execution happen
+//! asynchronously in the listener afterwards and are not guaranteed by
+//! this response: the event may match no template, lose its competition
+//! scope, or be dropped under load.
 
 use std::collections::HashMap;
 
@@ -46,6 +52,9 @@ pub(crate) fn routes() -> axum::Router<ApiState> {
 
 #[derive(serde::Serialize, utoipa::ToSchema)]
 pub(crate) struct FireResponse {
+    /// True when the webhook event was accepted and published to the
+    /// event bus. It does not mean a template matched or an action ran:
+    /// matching and execution are asynchronous listener work.
     fired: bool,
     execution_id: Option<String>,
     fire_id: String,
@@ -57,7 +66,7 @@ pub(crate) struct FireResponse {
     tag = "trigger",
     params(("name" = String, Path, description = "name")),
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::trigger::hooks::FireResponse>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::trigger::webhooks::FireResponse>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_webhook_fire(

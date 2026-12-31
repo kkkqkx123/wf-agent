@@ -11,7 +11,11 @@ pub const BUILTIN_COMPRESSION_TEMPLATE_NAME: &str = "builtin-context-compression
 
 /// The builtin compression template: matches only the adapter-published
 /// routed copy (`CONTEXT_COMPRESSION_REQUESTED` with the routed marker) and
-/// runs it through the reserved compression action.
+/// runs it through the reserved compression action. This bus route is the
+/// fallback for assemblies where the adapter has no directly attached
+/// pipeline; production bootstrap attaches the pipeline directly and the
+/// routed copy then serves as the audit trail. Either way the pipeline
+/// claim admits each (target, version) once.
 ///
 /// Unlimited budget by construction: per-version idempotency is owned by the
 /// pipeline claim (one (target, version) runs once), and the listener keys
@@ -44,11 +48,8 @@ pub(crate) fn builtin_compression_template() -> TriggerTemplate {
         max_triggers: None,
         priority: None,
         dispatch_mode: None,
-        metadata: None,
         created_at: wf_common::now(),
         updated_at: wf_common::now(),
-        create_checkpoint: None,
-        checkpoint_description_template: None,
     }
 }
 

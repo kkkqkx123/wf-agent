@@ -168,6 +168,26 @@ pub struct TriggerTemplateView {
     /// template the compression-signal guard lets through.
     #[serde(default)]
     pub builtin: bool,
+    /// Metadata pins of the condition (`metadata` map), when the snapshot
+    /// carries them; the dry run evaluates them with the engine matcher.
+    #[serde(default)]
+    pub metadata: Option<std::collections::HashMap<String, serde_json::Value>>,
+    /// Required metadata keys of the condition, when carried.
+    #[serde(default)]
+    pub metadata_exists: Option<Vec<String>>,
+    /// Execution-id prefix filter of the condition, when carried. The dry
+    /// run stamps a synthetic execution id, so prefix filters evaluate
+    /// against it exactly like the listener evaluates real ones.
+    #[serde(default)]
+    pub execution_prefix: Option<String>,
+    /// Dispatch mode declaration (`unique` / `best_win`), when carried;
+    /// absent means the default unique mode.
+    #[serde(default)]
+    pub dispatch_mode: Option<String>,
+    /// Whether the template's action creates a fresh execution (cold-start
+    /// capable). Snapshots that do not say default to in-execution actions.
+    #[serde(default)]
+    pub creating: bool,
 }
 
 #[cfg(test)]

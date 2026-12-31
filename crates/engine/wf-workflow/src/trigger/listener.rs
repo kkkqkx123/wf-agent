@@ -18,6 +18,12 @@
 //! decoupled from wf-resource and from concrete trigger business.
 
 use std::sync::Arc;
+use std::time::Duration;
+
+/// How often the running listener re-reads the registry's declared event
+/// types and grows its subscriptions. Templates registered after this
+/// listener started become reachable within one interval.
+const SUBSCRIPTION_RESYNC_INTERVAL: Duration = Duration::from_secs(5);
 
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
@@ -43,6 +49,24 @@ fn template_identity(template: &TriggerTemplate) -> String {
         (None, Some(version)) => format!("v{version}"),
         (None, None) => "builtin".to_string(),
     }
+}
+
+/// Event types the live registry declares right now. Discovery is
+/// execution-less by construction: it only needs the template set's
+/// event types, and a pinned template subscribes to the same types as
+/// its live source.
+fn discover_interested_types(registry: &Arc<dyn TriggerTemplateRegistry>) -> Vec<EventType> {
+    let cold_event = BaseEvent {
+        id: wf_types::Id::new(),
+        r#type: EventType::NodeCustomEvent,
+        timestamp: 0,
+        workflow_id: None,
+        execution_id: None,
+        agent_loop_id: None,
+        event_name: None,
+        metadata: None,
+    };
+    subscribed_types(&registry.templates(&cold_event))
 }
 
 /// A matched trigger template and its source event, ready for dispatch.
@@ -75,9 +99,10 @@ pub struct TriggerEventListener {
     /// Re-entrancy guard and firing budget; shared by every clone so a claim
     /// taken during dispatch is released by the action that consumed it.
     governor: Arc<TriggerGovernor>,
-    /// Event types with at least one registered template; the listener
-    /// subscribes a typed channel per type. Empty when no template declares
-    /// a parseable type (general-channel fallback).
+    /// Event types with at least one registered template at construction;
+    /// the fan-in subscribes a typed channel per type and grows the set
+    /// on resync as later registrations declare new types. Empty when no
+    /// template declares a parseable type (general-channel fallback).
     interested_types: Vec<EventType>,
     /// Optional concurrency gate bounding concurrent trigger-action
     /// execution. `None` keeps the unbounded behavior.
@@ -96,20 +121,7 @@ impl TriggerEventListener {
         runner: Arc<dyn TriggerActionRunner>,
         shutdown: CancellationToken,
     ) -> Self {
-        // Subscription discovery is execution-less by construction: it
-        // only needs the live template set's event types, and a pinned
-        // template subscribes to the same types as its live source.
-        let cold_event = BaseEvent {
-            id: wf_types::Id::new(),
-            r#type: EventType::NodeCustomEvent,
-            timestamp: 0,
-            workflow_id: None,
-            execution_id: None,
-            agent_loop_id: None,
-            event_name: None,
-            metadata: None,
-        };
-        let interested_types = subscribed_types(&registry.templates(&cold_event));
+        let interested_types = discover_interested_types(&registry);
         Self {
             bus,
             registry,
@@ -126,6 +138,17 @@ impl TriggerEventListener {
     /// `None` (default), actions spawn unbounded.
     pub fn with_concurrency_gate(mut self, gate: Arc<ConcurrencyGate>) -> Self {
         self.concurrency_gate = Some(gate);
+        self
+    }
+
+    /// Install `gate` only when no gate exists yet. Production assembly
+    /// uses this to supply its default bound after applying explicitly
+    /// configured runtime limits, so an operator-configured concurrency
+    /// cap always wins over the assembly default.
+    pub fn with_default_concurrency_gate_if_absent(mut self, gate: Arc<ConcurrencyGate>) -> Self {
+        if self.concurrency_gate.is_none() {
+            self.concurrency_gate = Some(gate);
+        }
         self
     }
 
@@ -199,11 +222,27 @@ impl TriggerEventListener {
         // events that at least one template can match.
 
         // Main event loop: receive events, spawn matching in background tasks.
+        // A periodic resync grows the fan-in subscription set with event
+        // types that templates registered after construction declare, so
+        // late registrations become reachable within one interval.
+        let mut resync = tokio::time::interval(SUBSCRIPTION_RESYNC_INTERVAL);
+        resync.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        let _ = resync.tick().await; // consume the immediate first tick
         loop {
             tokio::select! {
                 _ = self.shutdown.cancelled() => {
                     debug!("TriggerEventListener shutdown requested");
                     break;
+                }
+                _ = resync.tick() => {
+                    let declared = discover_interested_types(&self.registry);
+                    let added = fan_in.add_types(&declared);
+                    if added > 0 {
+                        debug!(
+                            added_types = added,
+                            "trigger listener subscribed to event types registered after startup"
+                        );
+                    }
                 }
                 event = fan_in.recv() => match event {
                     Some(event) => {

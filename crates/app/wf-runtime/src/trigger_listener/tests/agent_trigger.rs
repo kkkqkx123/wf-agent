@@ -58,11 +58,8 @@ async fn agent_hook_trigger_runs_nested_agent_and_writes_back() {
             max_triggers: None,
             priority: Some(10),
             dispatch_mode: None,
-            metadata: None,
             created_at: ts,
             updated_at: ts,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         }),
     );
 
@@ -169,11 +166,8 @@ async fn nested_agent_uses_anchor_snapshot_and_publishes_conversation_writeback(
             max_triggers: None,
             priority: Some(10),
             dispatch_mode: None,
-            metadata: None,
             created_at: ts,
             updated_at: ts,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         }),
     );
 

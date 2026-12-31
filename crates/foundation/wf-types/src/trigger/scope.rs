@@ -2,16 +2,21 @@
 //!
 //! Templates that can match the same event instance compete for one winner.
 //! A scope groups templates by event type plus the secondary name
-//! discriminator, further split by execution-prefix overlap and — for the
-//! `HOOK_TRIGGERED` audit event only — by the exact `metadata.hook_type`
-//! string. The hook-type dimension is safe because the audit event carries
-//! exactly one hook type per fire and a plain-string condition on it is an
-//! equality check: two templates naming different hook types can never match
-//! the same audit event and never compete. All other metadata and expression
-//! conditions stay excluded from the key: proving two such conditions
-//! disjoint is undecidable in general, so grouping stays conservative there
-//! and orthogonal subscriptions resolve through an explicit BestWin
-//! declaration with distinct priorities instead of relying on inferred
+//! discriminator, further split by execution-prefix overlap, by the exact
+//! `metadata.hook_type` string on the `HOOK_TRIGGERED` audit event, and by
+//! provably disjoint plain-literal metadata values. The hook-type dimension
+//! is safe because the audit event carries exactly one hook type per fire
+//! and a plain-string condition on it is an equality check: two templates
+//! naming different hook types can never match the same audit event and
+//! never compete. The literal-disjointness proof covers the decidable
+//! subset only — both conditions pin the same metadata key to plain
+//! literal values (no numeric-comparison or prefix conventions, no
+//! expression-only pins) with empty intersection — and assumes publishers
+//! stamp scalar metadata values (the audit hook-type list is
+//! single-element by construction). Every other metadata or expression
+//! combination stays conservative: grouping merges it, and orthogonal
+//! subscriptions resolve through an explicit BestWin declaration with
+//! distinct priorities or one aggregating action instead of inferred
 //! disjointness.
 
 use std::collections::HashMap;
@@ -50,6 +55,66 @@ pub fn prefixes_overlap(a: Option<&str>, b: Option<&str>) -> bool {
         (None, _) | (_, None) => true,
         (Some(x), Some(y)) => x == y || x.starts_with(y) || y.starts_with(x),
     }
+}
+
+/// Literal values pinned by one metadata condition value, when every
+/// element is a plain literal: strings without the numeric-comparison or
+/// prefix conventions (and without a leading comparison marker at all),
+/// numbers and booleans. Arrays read as the set of their literal
+/// elements. Convention strings and nested shapes return `None` so the
+/// pair stays conservative.
+fn metadata_literal_set(
+    value: &serde_json::Value,
+) -> Option<std::collections::HashSet<serde_json::Value>> {
+    fn plain_literal(value: &serde_json::Value) -> Option<serde_json::Value> {
+        match value {
+            serde_json::Value::String(s) => {
+                let conventional = s.starts_with(">=")
+                    || s.starts_with("<=")
+                    || s.starts_with('>')
+                    || s.starts_with('<')
+                    || s.starts_with('^');
+                if conventional {
+                    None
+                } else {
+                    Some(value.clone())
+                }
+            }
+            serde_json::Value::Number(_) | serde_json::Value::Bool(_) => Some(value.clone()),
+            _ => None,
+        }
+    }
+    match value {
+        serde_json::Value::Array(items) if !items.is_empty() => {
+            items
+                .iter()
+                .map(plain_literal)
+                .collect::<Option<std::collections::HashSet<_>>>()
+        }
+        _ => plain_literal(value).map(|v| std::collections::HashSet::from([v])),
+    }
+}
+
+/// Whether two conditions can never match the same event because they pin
+/// one shared metadata key to disjoint plain-literal sets. Matching
+/// requires every pinned key to equal its expected literal, so an event
+/// satisfying both would need one scalar value in two disjoint sets.
+/// The proof assumes scalar publisher values for the key (the audit
+/// event's single-element hook-type list included); expression
+/// conditions do not weaken it, since the metadata pins alone already
+/// cannot both hold.
+fn metadata_provably_disjoint(a: &super::TriggerCondition, b: &super::TriggerCondition) -> bool {
+    let (Some(ma), Some(mb)) = (a.metadata.as_ref(), b.metadata.as_ref()) else {
+        return false;
+    };
+    ma.iter().any(|(key, va)| {
+        mb.get(key).is_some_and(
+            |vb| match (metadata_literal_set(va), metadata_literal_set(vb)) {
+                (Some(set_a), Some(set_b)) => set_a.is_disjoint(&set_b),
+                _ => false,
+            },
+        )
+    })
 }
 
 /// Whether a template takes part in competition: enabled templates carrying
@@ -96,6 +161,27 @@ pub fn scope_groups(templates: &[TriggerTemplate]) -> Vec<Vec<usize>> {
             _ => true,
         }
     }
+
+    /// Whether the two templates can match one event instance at all:
+    /// hook dimensions and metadata literal pins may rule the pair out,
+    /// execution prefixes may let it through.
+    fn may_co_match(a: &TriggerTemplate, b: &TriggerTemplate) -> bool {
+        let ca = a.condition.as_ref().expect("competing template");
+        let cb = b.condition.as_ref().expect("competing template");
+        if !hook_dimensions_overlap(
+            hook_type_dimension(ca).as_deref(),
+            hook_type_dimension(cb).as_deref(),
+        ) {
+            return false;
+        }
+        if metadata_provably_disjoint(ca, cb) {
+            return false;
+        }
+        prefixes_overlap(
+            ca.execution_prefix.as_deref(),
+            cb.execution_prefix.as_deref(),
+        )
+    }
     let key_of = |t: &TriggerTemplate| {
         let condition = t
             .condition
@@ -114,18 +200,7 @@ pub fn scope_groups(templates: &[TriggerTemplate]) -> Vec<Vec<usize>> {
             if ka.event_type != kb.event_type || ka.event_name != kb.event_name {
                 continue;
             }
-            if !hook_dimensions_overlap(ka.hook_type.as_deref(), kb.hook_type.as_deref()) {
-                continue;
-            }
-            let pa = templates[a]
-                .condition
-                .as_ref()
-                .and_then(|c| c.execution_prefix.as_deref());
-            let pb = templates[b]
-                .condition
-                .as_ref()
-                .and_then(|c| c.execution_prefix.as_deref());
-            if prefixes_overlap(pa, pb) {
+            if may_co_match(&templates[a], &templates[b]) {
                 let ra = find(&mut parent, a);
                 let rb = find(&mut parent, b);
                 if ra != rb {
@@ -306,7 +381,7 @@ pub fn violation_message(key: &TriggerScopeKey, violation: &ScopeViolation) -> S
     }
     match violation {
         ScopeViolation::UniqueMultiSubscriber { names } => format!(
-            "multiple trigger templates [{}] subscribe to {} which defaults to unique dispatch; merge them into one template or declare best_win dispatch with distinct priorities",
+            "multiple trigger templates [{}] subscribe to {} which defaults to unique dispatch; merge them into one template, declare best_win dispatch with distinct priorities, fold the fan-out into a single aggregating action that distributes internally, or split the subscriptions onto provably disjoint metadata values",
             names.join(", "),
             scope,
         ),
@@ -364,11 +439,8 @@ mod tests {
             max_triggers: None,
             priority,
             dispatch_mode: mode,
-            metadata: None,
             created_at: 0,
             updated_at: 0,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         }
     }
 
@@ -440,6 +512,47 @@ mod tests {
             scope_groups(&[hooked("a", "AFTER_TOOL_CALL"), array]).len(),
             1
         );
+    }
+
+    #[test]
+    fn disjoint_metadata_literals_split_scopes() {
+        use std::collections::HashMap;
+        fn statused(name: &str, status: serde_json::Value) -> TriggerTemplate {
+            let mut t = template(name, "NODE_COMPLETED", None, None, None, None);
+            t.condition.as_mut().expect("condition").metadata =
+                Some(HashMap::from([("status".to_string(), status)]));
+            t
+        }
+        // Disjoint plain literals on one shared key can never co-match.
+        let completed = statused("a", serde_json::json!("completed"));
+        let failed = statused("b", serde_json::json!("failed"));
+        assert_eq!(scope_groups(&[completed.clone(), failed]).len(), 2);
+        // The same literal still competes.
+        assert_eq!(scope_groups(&[completed.clone(), completed]).len(), 1);
+        // Convention strings are not literals: the proof stays out.
+        let threshold = statused("c", serde_json::json!(">=1"));
+        assert_eq!(
+            scope_groups(&[statused("d", serde_json::json!("completed")), threshold]).len(),
+            1
+        );
+        // Array pins read as literal sets: disjoint splits, intersecting merges.
+        let mut hooked_array = template("e", "HOOK_TRIGGERED", None, None, None, None);
+        hooked_array.condition.as_mut().expect("condition").metadata = Some(HashMap::from([(
+            "hook_type".to_string(),
+            serde_json::json!(["AFTER_AGENT", "AFTER_EXECUTE"]),
+        )]));
+        let mut hooked_plain = template("f", "HOOK_TRIGGERED", None, None, None, None);
+        hooked_plain.condition.as_mut().expect("condition").metadata = Some(HashMap::from([(
+            "hook_type".to_string(),
+            serde_json::json!("AFTER_TOOL_CALL"),
+        )]));
+        assert_eq!(scope_groups(&[hooked_array.clone(), hooked_plain]).len(), 2);
+        let mut hooked_hit = template("g", "HOOK_TRIGGERED", None, None, None, None);
+        hooked_hit.condition.as_mut().expect("condition").metadata = Some(HashMap::from([(
+            "hook_type".to_string(),
+            serde_json::json!("AFTER_AGENT"),
+        )]));
+        assert_eq!(scope_groups(&[hooked_array, hooked_hit]).len(), 1);
     }
 
     #[test]
@@ -607,11 +720,8 @@ mod tests {
             max_triggers: None,
             priority: None,
             dispatch_mode: None,
-            metadata: None,
             created_at: 0,
             updated_at: 0,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         });
         let entries = summarize_subscriptions(&templates);
         assert_eq!(entries.len(), 1);

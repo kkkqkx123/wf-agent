@@ -18,6 +18,7 @@ use crate::adapter::message::{MessageListOptions, MessageStorageAdapter};
 use crate::adapter::metrics::{MetricRecord, MetricsDataPoint, MetricsStorageAdapter};
 use crate::adapter::node_draft::NodeDraftStorageAdapter;
 use crate::adapter::node_template::NodeTemplateStorageAdapter;
+use crate::adapter::schedule_cursor::ScheduleCursorStorageAdapter;
 use crate::adapter::script::ScriptStorageAdapter;
 use crate::adapter::task::TaskStorageAdapter;
 use crate::adapter::template_usage::TemplateUsageStorageAdapter;
@@ -754,6 +755,10 @@ impl<S: Store + StoreExt> TriggerExecutionStorageAdapter for TriggerExecutionSto
         Ok(deleted)
     }
 }
+
+// ─── ScheduleCursorStorageAdapter ───
+
+impl<S: Store + StoreExt> ScheduleCursorStorageAdapter for ScheduleCursorStorage<S> {}
 
 // ─── ConversationTreeStorageAdapter ───
 

@@ -41,10 +41,14 @@ const TEMPLATE_REFRESH_INTERVAL: Duration = Duration::from_secs(60);
 /// Upper bound on catch-up fires for one template under `FireAll`.
 const MAX_CATCH_UP_FIRES: u32 = 10;
 
-/// Durable per-schedule fire cursor (`last_fire` unix seconds). The default
-/// is process-local memory; a shared-storage implementation keeps multi-copy
-/// runtimes from double-firing and survives restarts without replaying old
-/// ticks.
+/// Per-schedule fire cursor (`last_fire` unix seconds). Production
+/// assembly injects the durable storage-backed implementation so cursors
+/// survive restarts and the misfire policy applies to ticks missed while
+/// the process was down. The memory implementation serves the no-storage
+/// fallback (with a startup warning) and tests. Cross-instance double
+/// firing stays possible because read-fire-write is not atomic; a
+/// repeated tick still shares one `fire_id` (`<name>:<tick>`), so the
+/// governor budget and ledger idempotency keys dedupe it downstream.
 #[async_trait]
 pub trait ScheduleStateStore: Send + Sync {
     async fn last_fire(&self, schedule_name: &str) -> Option<i64>;
@@ -76,6 +80,76 @@ impl ScheduleStateStore for MemoryScheduleStateStore {
             .lock()
             .await
             .insert(schedule_name.to_string(), timestamp);
+    }
+}
+
+/// Key-value cursor persistence behind [`StorageScheduleStateStore`],
+/// implemented for every schedule-cursor storage adapter (the same
+/// blanket-adapter pattern the trigger ledger recorder uses).
+#[async_trait]
+pub trait ScheduleCursorStore: Send + Sync {
+    async fn load_cursor(&self, schedule_name: &str) -> Option<i64>;
+    async fn save_cursor(&self, schedule_name: &str, timestamp: i64);
+}
+
+#[async_trait]
+impl<S> ScheduleCursorStore for S
+where
+    S: wf_storage::adapter::schedule_cursor::ScheduleCursorStorageAdapter,
+{
+    async fn load_cursor(&self, schedule_name: &str) -> Option<i64> {
+        match self.load(schedule_name).await {
+            Ok(Some(cursor)) => Some(cursor.last_fire),
+            Ok(None) => None,
+            Err(error) => {
+                warn!(
+                    schedule = schedule_name,
+                    error = %error,
+                    "schedule cursor load failed; treating the schedule as unseen"
+                );
+                None
+            }
+        }
+    }
+
+    async fn save_cursor(&self, schedule_name: &str, timestamp: i64) {
+        let cursor = wf_types::ScheduleCursorStorageMetadata {
+            id: wf_types::Id::from(schedule_name.to_string()),
+            schedule_name: schedule_name.to_string(),
+            last_fire: timestamp,
+            updated_at: wf_common::now(),
+        };
+        if let Err(error) = self.save(&cursor).await {
+            warn!(
+                schedule = schedule_name,
+                error = %error,
+                "schedule cursor save failed; ticks may re-fire after restart"
+            );
+        }
+    }
+}
+
+/// Durable [`ScheduleStateStore`] backed by the schedule-cursor storage
+/// adapter. Cursor storage failures degrade to first-sighting behavior
+/// with a warning instead of blocking the scheduler loop.
+pub struct StorageScheduleStateStore {
+    store: Arc<dyn ScheduleCursorStore>,
+}
+
+impl StorageScheduleStateStore {
+    pub fn new(store: Arc<dyn ScheduleCursorStore>) -> Self {
+        Self { store }
+    }
+}
+
+#[async_trait]
+impl ScheduleStateStore for StorageScheduleStateStore {
+    async fn last_fire(&self, schedule_name: &str) -> Option<i64> {
+        self.store.load_cursor(schedule_name).await
+    }
+
+    async fn set_last_fire(&self, schedule_name: &str, timestamp: i64) {
+        self.store.save_cursor(schedule_name, timestamp).await;
     }
 }
 

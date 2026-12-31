@@ -8,7 +8,6 @@
 use wf_core::registry::Registry;
 use wf_storage::adapter::base::BaseStorageAdapter;
 use wf_types::trigger::{TriggerAction, TriggerCondition, TriggerProducer, TriggerTemplate};
-use wf_types::Metadata;
 
 use crate::infra::context::ApiContext;
 
@@ -24,9 +23,6 @@ pub struct TriggerTemplateBuilder {
     max_triggers: Option<u32>,
     priority: Option<i32>,
     dispatch_mode: Option<wf_types::trigger::TriggerDispatchMode>,
-    metadata: Option<Metadata>,
-    create_checkpoint: Option<bool>,
-    checkpoint_description_template: Option<String>,
 }
 
 impl TriggerTemplateBuilder {
@@ -43,9 +39,6 @@ impl TriggerTemplateBuilder {
             max_triggers: None,
             priority: None,
             dispatch_mode: None,
-            metadata: None,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         }
     }
 
@@ -104,12 +97,6 @@ impl TriggerTemplateBuilder {
         self
     }
 
-    /// Create a checkpoint when the trigger fires.
-    pub fn create_checkpoint(mut self) -> Self {
-        self.create_checkpoint = Some(true);
-        self
-    }
-
     /// Validate the template (name required, condition/action closure) and
     /// build it.
     pub fn build(self) -> crate::ApiResult<TriggerTemplate> {
@@ -130,11 +117,8 @@ impl TriggerTemplateBuilder {
             max_triggers: self.max_triggers,
             priority: self.priority,
             dispatch_mode: self.dispatch_mode,
-            metadata: self.metadata,
             created_at: now,
             updated_at: now,
-            create_checkpoint: self.create_checkpoint,
-            checkpoint_description_template: self.checkpoint_description_template,
         };
         wf_config::processor::trigger::validate_trigger_template(&template)
             .map_err(crate::ApiError::from)?;

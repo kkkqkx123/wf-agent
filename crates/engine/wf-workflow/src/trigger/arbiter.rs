@@ -15,6 +15,9 @@ use wf_types::trigger::{self, ResolvedScopeMode, TriggerRuntimeLimits, TriggerTe
 
 /// Resolve candidate templates into winners, one per competition scope.
 ///
+/// Pure: the same entry point serves the listener loop and offline
+/// dry-run explainers (the debugger probe), so both arbitrate identically.
+///
 /// A unique scope contributes its single subscriber, a best-win scope
 /// contributes its highest explicit priority. Scopes that fail validation
 /// (several unique subscribers, missing or duplicate best-win priorities,
@@ -25,7 +28,7 @@ use wf_types::trigger::{self, ResolvedScopeMode, TriggerRuntimeLimits, TriggerTe
 /// deterministically-first winner and drops the rest loudly). The dispatch
 /// burst cap, when set, applies after deterministic sorting and reports the
 /// rest.
-pub(crate) fn arbitrate(
+pub fn arbitrate(
     candidates: &[TriggerTemplate],
     event: &BaseEvent,
     limits: &TriggerRuntimeLimits,

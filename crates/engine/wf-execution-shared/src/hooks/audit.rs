@@ -109,13 +109,19 @@ pub fn hook_checkpoint_description_fired(
 ///   counts differ whenever definitions lack handlers or dynamic handlers
 ///   join the fire.
 ///
+/// The aggregate outcome is `vetoed` when any notified handler vetoed,
+/// `vetoed_observed` when a veto was recorded at a non-gate point, and
+/// `continue` otherwise. A handler's `replace` decision is not an
+/// aggregate outcome: it appears only in that handler's entry in the
+/// summary, never in the top-level outcome.
+///
 /// Returns the number of events published (0 when nothing was fired or
 /// no bus is attached). Empty fires of observable hooks are silently
 /// skipped; empty fires of request / mutated hooks emit a warning so a
 /// missing handler does not go unnoticed. Trigger-closed points (see
 /// `wf_types::hook::hook_allows_trigger`) with no notified handler are also
-/// skipped: without a sync handler their fire is a write-only audit nobody
-/// may consume.
+/// skipped: without a sync handler their fire publishes no audit event
+/// because no consumer may subscribe to it.
 pub fn publish_hook_audit_event(
     event_bus: Option<&EventBus>,
     ctx: &HookContext,

@@ -39,11 +39,8 @@ async fn context_trigger_sets_variable_on_live_execution() {
             max_triggers: None,
             priority: Some(10),
             dispatch_mode: None,
-            metadata: None,
             created_at: ts,
             updated_at: ts,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         }),
     );
 
@@ -112,11 +109,8 @@ async fn context_trigger_skips_events_without_live_context() {
             max_triggers: None,
             priority: Some(10),
             dispatch_mode: None,
-            metadata: None,
             created_at: ts,
             updated_at: ts,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         }),
     );
 

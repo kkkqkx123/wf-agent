@@ -20,7 +20,7 @@ use wf_types::trigger::{TriggerCondition, TriggerTemplate};
 /// without an `execution_id` — scheduler creation ticks, webhook creation
 /// ingress — only matches execution-creating templates; every other action
 /// needs the emitting execution).
-pub(crate) fn candidates(templates: &[TriggerTemplate], event: &BaseEvent) -> Vec<TriggerTemplate> {
+pub fn candidates(templates: &[TriggerTemplate], event: &BaseEvent) -> Vec<TriggerTemplate> {
     let has_execution = event.execution_id.is_some();
     let mut matched = Vec::new();
     for template in templates {
@@ -219,7 +219,7 @@ fn evaluate_condition(expression: &str, event: &BaseEvent) -> bool {
 /// not stamp one). The same key drives the in-flight guard and the
 /// `max_triggers` budget, so concurrent executions never consume each
 /// other's budget and repeated fires of one creation tick share theirs.
-pub(crate) fn match_key(event: &BaseEvent, template_name: &str) -> String {
+pub fn match_key(event: &BaseEvent, template_name: &str) -> String {
     if let Some(execution_id) = event.execution_id.as_ref() {
         return format!("{}:{}", execution_id, template_name);
     }

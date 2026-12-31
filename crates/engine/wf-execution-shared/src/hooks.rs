@@ -12,9 +12,9 @@ pub use audit::{
 };
 pub use fire::{fire, FireSummary, HandlerResult};
 pub use handler::HookHandler;
-pub use registry::{HookHandlerRegistry, RegisteredHandler};
+pub use registry::{HookHandlerRegistry, RegisteredHandler, DEFAULT_HOOK_HANDLER_TIMEOUT_MS};
 pub use types::{
-    HookContext, HookDefinition, HookOutcome, KEY_CURRENT_ITERATION, KEY_DURATION_MS, KEY_ERROR,
-    KEY_EXECUTION_ID, KEY_HOOK_TYPE, KEY_NODE_ID, KEY_NODE_NAME, KEY_NODE_TYPE,
-    KEY_REJECTION_SOURCE, KEY_STATUS, KEY_WORKFLOW_ID,
+    sanitize_tool_callback_hook, HookContext, HookDefinition, HookOutcome, KEY_CURRENT_ITERATION,
+    KEY_DURATION_MS, KEY_ERROR, KEY_EXECUTION_ID, KEY_HOOK_TYPE, KEY_NODE_ID, KEY_NODE_NAME,
+    KEY_NODE_TYPE, KEY_REJECTION_SOURCE, KEY_STATUS, KEY_WORKFLOW_ID,
 };

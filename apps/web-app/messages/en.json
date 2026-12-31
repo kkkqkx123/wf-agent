@@ -3111,7 +3111,7 @@
 	"page.templateDetail.unpublished": "Removed from the template library",
 	"page.templateDetail.unsavedDesc": "This template has unsaved edits. Leaving discards the JSON, form and canvas changes.",
 	"page.templateDetail.webhookFireFailed": "Webhook delivery failed",
-	"page.templateDetail.webhookFired": "Webhook fired ({fireId})",
+	"page.templateDetail.webhookFired": "Webhook published ({fireId})",
 	"page.templates.cannotConnect": "Cannot connect",
 	"page.templates.clone": "Clone",
 	"page.templates.cloneFailed": "Clone failed",

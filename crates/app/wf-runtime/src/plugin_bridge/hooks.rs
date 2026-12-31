@@ -18,30 +18,50 @@ fn stable_name(plugin_id: &str, plugin_hook: &str) -> String {
     format!("plugin-hook:{plugin_id}:{plugin_hook}")
 }
 
-/// Capability table for hook points: gate points require a permission,
-/// pure observation points need only the manifest mapping. New rows extend
-/// the table; the mechanism never changes.
+/// Required manifest permission for a hook point, read from the point's
+/// descriptor in `wf_types::hook`: gate points name a permission domain
+/// there, observation points need only the manifest mapping.
 pub(crate) fn required_permission_for_hook(hook_type: &str) -> Option<PluginPermission> {
-    if hook_type == wf_types::hook::CONTEXT_COMPRESSION_SIGNAL {
-        Some(PluginPermission::Compaction)
-    } else if hook_type == "BEFORE_TOOL_CALL" || hook_type == "BEFORE_EXECUTE" {
-        Some(PluginPermission::Tool)
+    use wf_types::hook::HookGatePermission;
+    match wf_types::hook::hook_gate_permission(hook_type) {
+        HookGatePermission::Tool => Some(PluginPermission::Tool),
+        HookGatePermission::Compression => Some(PluginPermission::Compaction),
+        HookGatePermission::Chat => Some(PluginPermission::ChatGate),
+        HookGatePermission::None => None,
+    }
+}
+
+/// Resolve a plugin execution failure at one hook point. At a gate point
+/// the configured guard produced no decision, so the failure vetoes
+/// exactly like a handler panic in the registry; at observation points
+/// the engine proceeds. Malformed replacements are not execution
+/// failures and never come through here.
+fn execution_failure(name: &str, hook_type: &str, detail: &str) -> HookOutcome {
+    if wf_types::hook::is_gate_hook(hook_type) {
+        HookOutcome::Veto {
+            reason: format!("plugin hook '{name}' failed at gate point '{hook_type}': {detail}"),
+        }
     } else {
-        None
+        HookOutcome::Continue
     }
 }
 
 /// Parse one plugin hook response into an engine outcome: veto and valid
-/// replacements pass through, everything else (backend failures, unknown
-/// shapes, empty or malformed summaries) resolves to continue with a
-/// warning, so a misbehaving plugin never blocks the engine. A veto from
-/// any handler wins upstream; denial stays the safer direction.
-fn parse_bridge_outcome(name: &str, response: PluginResult<serde_json::Value>) -> HookOutcome {
+/// replacements pass through. Backend failures resolve through
+/// [`execution_failure`] (veto at gate points, continue elsewhere);
+/// unknown shapes and empty or malformed replacements resolve to
+/// continue with a warning. A veto from any handler wins upstream;
+/// denial stays the safer direction.
+fn parse_bridge_outcome(
+    name: &str,
+    hook_type: &str,
+    response: PluginResult<serde_json::Value>,
+) -> HookOutcome {
     let value = match response {
         Ok(value) => value,
         Err(error) => {
-            tracing::warn!(handler = %name, error = %error, "plugin hook call failed; treated as continue");
-            return HookOutcome::Continue;
+            tracing::warn!(handler = %name, error = %error, "plugin hook call failed");
+            return execution_failure(name, hook_type, &error.to_string());
         }
     };
     match wf_plugin::parse_hook_outcome(&value) {
@@ -95,11 +115,11 @@ impl HookHandler for NativeHookBridge {
         let response = match response {
             Ok(response) => response,
             Err(error) => {
-                tracing::warn!(handler = %self.name, error = %error, "plugin hook task panicked; treated as continue");
-                return HookOutcome::Continue;
+                tracing::warn!(handler = %self.name, error = %error, "plugin hook task panicked");
+                return execution_failure(&self.name, &ctx.hook_type, &error.to_string());
             }
         };
-        parse_bridge_outcome(&self.name, response)
+        parse_bridge_outcome(&self.name, &ctx.hook_type, response)
     }
 }
 
@@ -119,7 +139,7 @@ impl HookHandler for LuaHookBridge {
 
     async fn on_point(&self, ctx: &HookContext) -> HookOutcome {
         let response = self.inner.handle(data_json(ctx), snapshot_json(ctx));
-        parse_bridge_outcome(&self.name, response)
+        parse_bridge_outcome(&self.name, &ctx.hook_type, response)
     }
 }
 
@@ -394,8 +414,43 @@ mod tests {
             required_permission_for_hook("BEFORE_EXECUTE"),
             Some(PluginPermission::Tool)
         );
+        assert_eq!(
+            required_permission_for_hook(wf_types::hook::BEFORE_CHAT_TURN),
+            Some(PluginPermission::ChatGate)
+        );
+        assert_eq!(
+            required_permission_for_hook(wf_types::hook::BEFORE_TITLE_GENERATION),
+            Some(PluginPermission::ChatGate)
+        );
+        assert_eq!(
+            required_permission_for_hook(wf_types::hook::BEFORE_RECAP_GENERATION),
+            Some(PluginPermission::ChatGate)
+        );
         assert_eq!(required_permission_for_hook("AFTER_TOOL_CALL"), None);
         assert_eq!(required_permission_for_hook("SOME_FUTURE_POINT"), None);
+    }
+
+    #[tokio::test]
+    async fn plugin_execution_failure_vetoes_at_gate_points_only() {
+        fn ctx_for(hook_type: &str) -> HookContext {
+            HookContext::new(
+                wf_types::Id::from("exec-1".to_string()),
+                hook_type.to_string(),
+                HashMap::new(),
+                tokio_util::sync::CancellationToken::new(),
+            )
+        }
+        let failed = LuaHookBridge {
+            name: "failed".to_string(),
+            inner: failing("backend down"),
+        };
+        let outcome = failed.on_point(&ctx_for("BEFORE_TOOL_CALL")).await;
+        assert!(
+            matches!(outcome, HookOutcome::Veto { .. }),
+            "gate execution failure must veto, got {outcome:?}"
+        );
+        let outcome = failed.on_point(&ctx_for("AFTER_TOOL_CALL")).await;
+        assert_eq!(outcome, HookOutcome::Continue);
     }
 
     #[test]

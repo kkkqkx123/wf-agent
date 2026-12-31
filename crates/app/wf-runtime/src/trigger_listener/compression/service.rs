@@ -20,8 +20,8 @@ pub const COMPRESSION_SERVICE_HANDLER_NAME: &str =
 /// is published only when no pipeline handled the signal (fallback for
 /// external handoffs served by the listener route). The pipeline claim is
 /// the sole correctness barrier, so the normal path never executes twice.
-/// lives here: retry budget, degraded fallback, write-back orchestration
-/// and audit all belong to `CompressionPipeline`. The direct spawn is the
+/// Execution policy lives in `CompressionPipeline`: retry budget,
+/// degraded fallback, write-back orchestration and audit. The direct spawn is the
 /// execution path; the routed copy is audit only and no longer drives
 /// execution (the router keeps serving it for external handoffs, deduped by
 /// the same claim). The fire therefore always returns at takeover, never

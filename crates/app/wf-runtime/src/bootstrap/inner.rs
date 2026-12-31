@@ -19,7 +19,9 @@ use crate::lifecycle::shutdown_channel;
 use crate::logger::init_tracing;
 use crate::mode::detect_all;
 use crate::storage_manager::StorageManager;
-use crate::trigger_listener::TriggerExecutionRecorder;
+use crate::trigger_listener::{
+    ScheduleCursorStore, ScheduleStateStore, StorageScheduleStateStore, TriggerExecutionRecorder,
+};
 
 use super::acp::init_acp;
 use super::code_context::resolve_code_context_service;
@@ -40,6 +42,7 @@ use super::metrics::init_metrics_context;
 use super::network::{
     build_network_domain_policy, build_web_fetch_backend, build_web_search_backend,
 };
+use super::phase::{AssemblyLedger, BootstrapPhase};
 #[cfg(feature = "plugins")]
 use super::plugin::init_plugins;
 use super::plugin::init_plugins_and_resources;
@@ -256,6 +259,17 @@ impl Runtime {
         // handler is registered once the execution write-back registry and
         // the trigger shutdown token exist (below).
         let hook_handler_registry = Arc::new(HookHandlerRegistry::new());
+        // Bound every handler notification: handlers that declare no
+        // budget run under the configured default (merged limits always
+        // carry one), so no handler can pin an engine step indefinitely.
+        if let Some(timeout_ms) = config
+            .limits
+            .hooks
+            .as_ref()
+            .and_then(|hooks| hooks.default_timeout_ms)
+        {
+            hook_handler_registry.set_default_timeout_ms(timeout_ms);
+        }
         assembly_ledger.mark_complete(BootstrapPhase::Services);
 
         // Stage 4: execution pieces. The sandbox runtime compiles first so
@@ -817,6 +831,11 @@ impl Runtime {
             hook_handler_registry: hook_handler_registry.clone(),
             storage: storage_manager.shared_context().map(|ctx| {
                 Arc::new(ctx.trigger_execution.clone()) as Arc<dyn TriggerExecutionRecorder>
+            }),
+            schedule_state_store: storage_manager.shared_context().map(|ctx| {
+                Arc::new(StorageScheduleStateStore::new(
+                    Arc::new(ctx.schedule_cursor.clone()) as Arc<dyn ScheduleCursorStore>,
+                )) as Arc<dyn ScheduleStateStore>
             }),
             limits: config.limits.clone(),
         });

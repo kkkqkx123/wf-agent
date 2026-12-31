@@ -735,6 +735,24 @@ fn test_edited_parameters_are_rechecked() {
 }
 
 #[test]
+fn test_edited_parameters_at_ask_level_are_accepted_after_ask() {
+    // With automatic approval off, both the original and the edited
+    // parameters require asking; the responder was consulted for this
+    // call and authored the edit, so the edit must reach the tool.
+    let coordinator = ToolApprovalCoordinator::new(ToolApprovalOptions::handler_fallback());
+    let mut request = make_request("edit-ask", "read_file", Some("read_only"));
+    request.parameters = json!({ "path": "/repo/README.md" });
+    assert_eq!(
+        coordinator.check_approval(&request, None, None),
+        ApprovalDecision::Ask
+    );
+    let edited = json!({ "path": "/repo/NOTES.md" });
+    assert!(coordinator
+        .recheck_edited_parameters(&request, None, None, Some(&edited))
+        .is_ok());
+}
+
+#[test]
 fn test_tool_name_whitelist_does_not_bypass_file_permissions() {
     let options = ToolApprovalOptions {
         auto_approve_patterns: Some(vec!["write_*".to_string()]),

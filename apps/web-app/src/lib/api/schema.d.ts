@@ -12324,6 +12324,11 @@ export interface components {
             data?: {
                 execution_id?: string | null;
                 fire_id: string;
+                /**
+                 * @description True when the webhook event was accepted and published to the
+                 *     event bus. It does not mean a template matched or an action ran:
+                 *     matching and execution are asynchronous listener work.
+                 */
                 fired: boolean;
             };
             error?: null | components["schemas"]["ApiErrorBody"];
@@ -15294,6 +15299,11 @@ export interface components {
         FireResponse: {
             execution_id?: string | null;
             fire_id: string;
+            /**
+             * @description True when the webhook event was accepted and published to the
+             *     event bus. It does not mean a template matched or an action ran:
+             *     matching and execution are asynchronous listener work.
+             */
             fired: boolean;
         };
         ForkLoopBody: components["schemas"]["RunAgentLoopBody"] & {

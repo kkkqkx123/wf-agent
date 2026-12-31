@@ -75,10 +75,10 @@ pub struct AgentHookConfig {
     /// synchronously at this hook point before the `HOOK_TRIGGERED` audit
     /// event is published. A trigger template matching that event always
     /// starts after the handler while its completion is not awaited, so
-    /// prefer one path unless both effects commute. `BEFORE_*` points are
-    /// handler-only (trigger-closed): the handler observes and, at the gate
-    /// points, may return `Veto` to deny the guarded step; without a handler
-    /// the definition only writes a write-only audit event.
+    /// prefer one path unless both effects commute. Trigger-closed points
+    /// are handler-only: the handler observes and, at the gate points, may
+    /// return `Veto` to deny the guarded step; without a handler the fire
+    /// publishes no audit event and the definition has no consumer.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub handler: Option<String>,
 }

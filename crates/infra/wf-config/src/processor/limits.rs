@@ -16,8 +16,13 @@ use crate::validator::validate_min;
 
 use wf_types::config::limits::{
     AgentLimits, ChatContextPolicy, CompactionLimits, CompressionLimits, ExecutionDefaults,
-    LimitsConfig, WorkflowLimits,
+    HookLimits, LimitsConfig, WorkflowLimits,
 };
+
+/// Mirrors the hook pipeline's framework default handler timeout
+/// (`wf-execution-shared` registry default): handlers that declare no
+/// budget run under this bound unless configuration overrides it.
+pub const HOOK_DEFAULT_TIMEOUT_MS_DEFAULT: u64 = 30_000;
 
 pub const AGENT_MAX_ITERATIONS_CAP_DEFAULT: u32 = 1000;
 pub const AGENT_DEFAULT_MAX_ITERATIONS_DEFAULT: u32 = 10;
@@ -165,6 +170,19 @@ pub fn merge_limits_with_defaults(user: &LimitsConfig) -> LimitsConfig {
         budget_tokens: policy.budget_tokens,
     });
 
+    // The trigger section passes through untouched: its defaults belong
+    // to the listener assembly (production concurrency gate), and
+    // filling absent fields here would invent explicit values the
+    // operator never wrote.
+    let trigger = user.trigger;
+
+    let user_hooks = user.hooks.as_ref();
+    let hooks = HookLimits {
+        default_timeout_ms: user_hooks
+            .and_then(|h| h.default_timeout_ms)
+            .or(Some(HOOK_DEFAULT_TIMEOUT_MS_DEFAULT)),
+    };
+
     LimitsConfig {
         agent: Some(agent),
         workflow: Some(workflow),
@@ -172,6 +190,8 @@ pub fn merge_limits_with_defaults(user: &LimitsConfig) -> LimitsConfig {
         compression: Some(compression),
         compaction: Some(compaction),
         chat_context,
+        trigger,
+        hooks: Some(hooks),
     }
 }
 
@@ -330,6 +350,21 @@ pub fn validate_limits_config(config: &LimitsConfig) -> ConfigResult<()> {
     if let Some(ref chat) = config.chat_context {
         if let Some(budget) = chat.budget_tokens {
             validate_min(budget, 1, "limits.chat_context.budget_tokens")?;
+        }
+    }
+    if let Some(ref trigger) = config.trigger {
+        crate::processor::trigger::validate_trigger_runtime_limits(trigger).map_err(
+            |e| match e {
+                ConfigError::Validation(message) => {
+                    ConfigError::Validation(format!("limits.trigger.{message}"))
+                }
+                other => other,
+            },
+        )?;
+    }
+    if let Some(ref hooks) = config.hooks {
+        if let Some(timeout) = hooks.default_timeout_ms {
+            validate_min(timeout, 1, "limits.hooks.default_timeout_ms")?;
         }
     }
     Ok(())

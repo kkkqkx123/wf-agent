@@ -63,6 +63,12 @@ pub enum PluginPermission {
     /// allowed to see, so operators can refuse it through the permission
     /// blocklist without touching other capabilities.
     Compaction,
+    /// Register a handler at a chat session gate hook (turn, title or
+    /// recap generation). This subdivides gate admission the same way
+    /// `compaction` does: those handlers can deny user-visible session
+    /// steps, so operators can refuse them through the permission
+    /// blocklist without touching other capabilities.
+    ChatGate,
     /// Contribute text analysis and vector encodings (`text-analyzer` and
     /// `vector-encoding` contributions: tokenizers, sparse and
     /// multi-vector encoders). Pure computation only, no network access.
@@ -101,6 +107,7 @@ impl PluginPermission {
             PluginPermission::Tool => "tool",
             PluginPermission::ToolDescription => "tool_description",
             PluginPermission::Compaction => "compaction",
+            PluginPermission::ChatGate => "chat_gate",
             PluginPermission::VectorEncoding => "vector_encoding",
             PluginPermission::CliUi => "cli_ui",
             PluginPermission::CliDialog => "cli_dialog",

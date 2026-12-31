@@ -5,10 +5,21 @@
 //! static `HookDefinition.handler` names through this registry and
 //! notifies type-bound handlers; each notification is panic-guarded so a
 //! panicking handler never takes down the engine. The registry enforces
-//! the handler-declared timeout and the owning-execution cancellation so a
-//! misbehaving handler cannot pin the engine.
+//! an effective timeout (the handler-declared budget, or the registry
+//! default when the handler declares none) and the owning-execution
+//! cancellation so a misbehaving handler cannot pin the engine. At a
+//! gate point a panic or timeout means the configured guard produced no
+//! decision, so it resolves to a veto exactly like an unresolvable
+//! handler name; at observation points it stays `Continue`.
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+
+/// Framework default per-notification hook handler timeout, applied when
+/// a handler declares no budget of its own. The bootstrap may replace it
+/// from configuration; the shared fallback registry always uses it, so
+/// every notification path is time-bounded.
+pub const DEFAULT_HOOK_HANDLER_TIMEOUT_MS: u64 = 30_000;
 
 use dashmap::DashMap;
 use tracing::warn;
@@ -35,6 +46,10 @@ pub struct HookHandlerRegistry {
     named: Arc<DashMap<String, Arc<dyn HookHandler>>>,
     /// hook_type -> handlers sorted by priority descending.
     per_type: Arc<DashMap<String, Vec<RegisteredHandler>>>,
+    /// Timeout applied when a handler declares no budget. Shared through
+    /// `Arc` so clones of this registry (same process-wide instance in
+    /// every execution context) observe one value.
+    default_timeout_ms: Arc<AtomicU64>,
 }
 
 impl Default for HookHandlerRegistry {
@@ -48,7 +63,20 @@ impl HookHandlerRegistry {
         Self {
             named: Arc::new(DashMap::new()),
             per_type: Arc::new(DashMap::new()),
+            default_timeout_ms: Arc::new(AtomicU64::new(DEFAULT_HOOK_HANDLER_TIMEOUT_MS)),
         }
+    }
+
+    /// Set the timeout applied to handlers that declare no budget of
+    /// their own. Called once at bootstrap from configuration; the
+    /// shared fallback registry keeps the framework default.
+    pub fn set_default_timeout_ms(&self, timeout_ms: u64) {
+        self.default_timeout_ms.store(timeout_ms, Ordering::Relaxed);
+    }
+
+    /// The timeout applied to handlers that declare no budget.
+    pub fn default_timeout_ms(&self) -> u64 {
+        self.default_timeout_ms.load(Ordering::Relaxed)
     }
 
     /// Shared no-handler fallback: without an injected registry the fire
@@ -173,14 +201,15 @@ impl HookHandlerRegistry {
     }
 
     /// Notify one handler. The call is panic-guarded: a panicking handler
-    /// is reported as an error result and treated as `Continue`, never
-    /// taking down the engine task. The handler-declared timeout and the
-    /// owning-execution cancellation are enforced here: expiry or a
-    /// cancellation-ignoring handler resolves to `Continue` with an error
-    /// note: a resolved handler that misbehaves at runtime fails open,
-    /// while an unresolvable handler name at a gate point vetoes (see the
-    /// fire path). A cooperating handler still wins the race and its
-    /// `Veto` is preserved.
+    /// is reported as an error result, never taking down the engine task.
+    /// The effective timeout (handler-declared budget, else this
+    /// registry's default) and the owning-execution cancellation are
+    /// enforced here. A panic or timeout at a gate point vetoes — the
+    /// configured guard produced no decision, the same fail-closed rule
+    /// as an unresolvable handler name — while at observation points it
+    /// resolves to `Continue`. Cancellation always resolves to
+    /// `Continue`: the execution is gone, so the decision is moot. A
+    /// cooperating handler still wins the race and its `Veto` is preserved.
     pub async fn notify(
         &self,
         ctx: &HookContext,
@@ -188,15 +217,27 @@ impl HookHandlerRegistry {
     ) -> crate::hooks::fire::HandlerResult {
         use futures::FutureExt;
         let started = wf_common::now();
-        let timeout_ms = handler.handler.timeout_ms();
-        let handler_future =
-            std::panic::AssertUnwindSafe(handler.handler.on_point(ctx)).catch_unwind();
-        let timeout_future = async move {
-            match timeout_ms {
-                Some(ms) => tokio::time::sleep(std::time::Duration::from_millis(ms)).await,
-                None => std::future::pending::<()>().await,
+        let timeout_ms = handler
+            .handler
+            .timeout_ms()
+            .unwrap_or_else(|| self.default_timeout_ms());
+        let gate = wf_types::hook::is_gate_hook(&ctx.hook_type);
+        let failure_outcome = |kind: &str| {
+            if gate {
+                HookOutcome::Veto {
+                    reason: format!(
+                        "hook handler '{}' {} at gate point '{}'",
+                        handler.name, kind, ctx.hook_type
+                    ),
+                }
+            } else {
+                HookOutcome::Continue
             }
         };
+        let handler_future =
+            std::panic::AssertUnwindSafe(handler.handler.on_point(ctx)).catch_unwind();
+        let timeout_future =
+            async move { tokio::time::sleep(std::time::Duration::from_millis(timeout_ms)).await };
         tokio::select! {
             biased;
             outcome = handler_future => {
@@ -218,12 +259,13 @@ impl HookHandlerRegistry {
                         warn!(
                             handler = %handler.name,
                             panic = %detail,
-                            "hook handler panicked, treated as continue"
+                            gate = gate,
+                            "hook handler panicked"
                         );
                         crate::hooks::fire::HandlerResult {
                             name: handler.name.clone(),
                             hook_id: None,
-                            outcome: HookOutcome::Continue,
+                            outcome: failure_outcome("panicked"),
                             duration_ms,
                             error: Some(format!("handler panicked: {detail}")),
                         }
@@ -234,18 +276,16 @@ impl HookHandlerRegistry {
                 let duration_ms = wf_common::now() - started;
                 warn!(
                     handler = %handler.name,
-                    timeout_ms = ?timeout_ms,
-                    "hook handler timed out, treated as continue"
+                    timeout_ms = timeout_ms,
+                    gate = gate,
+                    "hook handler timed out"
                 );
                 crate::hooks::fire::HandlerResult {
                     name: handler.name.clone(),
                     hook_id: None,
-                    outcome: HookOutcome::Continue,
+                    outcome: failure_outcome("timed out"),
                     duration_ms,
-                    error: Some(format!(
-                        "handler timed out after {}ms",
-                        timeout_ms.unwrap_or(0)
-                    )),
+                    error: Some(format!("handler timed out after {timeout_ms}ms")),
                 }
             }
             _ = ctx.cancellation.cancelled() => {
@@ -386,6 +426,81 @@ mod tests {
         let registered = registry.for_type("A").remove(0);
         let result = registry.notify(&ctx(), &registered).await;
         assert_eq!(result.name, "boom");
+        assert_eq!(result.outcome, HookOutcome::Continue);
+        assert!(result.error.is_some());
+    }
+
+    fn ctx_for(hook_type: &str) -> HookContext {
+        HookContext {
+            execution_id: Id::from("exec-1".to_string()),
+            hook_type: hook_type.to_string(),
+            data: HashMap::new(),
+            cancellation: tokio_util::sync::CancellationToken::new(),
+            attachment: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn panicking_handler_at_gate_point_vetoes() {
+        let registry = HookHandlerRegistry::new();
+
+        struct PanickingHandler;
+        #[async_trait::async_trait]
+        impl HookHandler for PanickingHandler {
+            fn name(&self) -> &str {
+                "boom"
+            }
+            async fn on_point(&self, _ctx: &HookContext) -> HookOutcome {
+                panic!("handler blew up");
+            }
+        }
+
+        registry.register("BEFORE_TOOL_CALL", Arc::new(PanickingHandler), 1);
+        let registered = registry.for_type("BEFORE_TOOL_CALL").remove(0);
+        let result = registry
+            .notify(&ctx_for("BEFORE_TOOL_CALL"), &registered)
+            .await;
+        assert!(
+            matches!(result.outcome, HookOutcome::Veto { .. }),
+            "gate panic must veto, got {:?}",
+            result.outcome
+        );
+        assert!(result.error.is_some());
+    }
+
+    #[tokio::test]
+    async fn slow_handler_times_out_veto_at_gate_and_continues_at_observation() {
+        struct SlowHandler;
+        #[async_trait::async_trait]
+        impl HookHandler for SlowHandler {
+            fn name(&self) -> &str {
+                "slow"
+            }
+            fn timeout_ms(&self) -> Option<u64> {
+                Some(10)
+            }
+            async fn on_point(&self, _ctx: &HookContext) -> HookOutcome {
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                HookOutcome::Continue
+            }
+        }
+
+        let registry = HookHandlerRegistry::new();
+        registry.register("BEFORE_EXECUTE", Arc::new(SlowHandler), 1);
+        let registered = registry.for_type("BEFORE_EXECUTE").remove(0);
+        let result = registry
+            .notify(&ctx_for("BEFORE_EXECUTE"), &registered)
+            .await;
+        assert!(
+            matches!(result.outcome, HookOutcome::Veto { .. }),
+            "gate timeout must veto, got {:?}",
+            result.outcome
+        );
+        assert!(result.error.is_some());
+
+        let result = registry
+            .notify(&ctx_for("AFTER_EXECUTE"), &registered)
+            .await;
         assert_eq!(result.outcome, HookOutcome::Continue);
         assert!(result.error.is_some());
     }

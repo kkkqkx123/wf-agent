@@ -1116,5 +1116,5 @@
 	"page.events.typeFilter": "Event type",
 	"page.templateDetail.sendWebhook": "Send test webhook",
 	"page.templateDetail.webhookFireFailed": "Webhook delivery failed",
-	"page.templateDetail.webhookFired": "Webhook fired ({fireId})"
+	"page.templateDetail.webhookFired": "Webhook published ({fireId})"
 }

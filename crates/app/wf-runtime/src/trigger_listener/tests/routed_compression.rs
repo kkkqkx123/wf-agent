@@ -180,6 +180,7 @@ async fn routed_compression_end_to_end_via_listener() {
         agent_executor: None,
         agent_loop_registry: None,
         ledger: None,
+        runtime_limits: None,
         hook_handler_registry: None,
         signal_bus: None,
         schedule_state_store: None,

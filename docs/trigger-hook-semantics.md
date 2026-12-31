@@ -13,7 +13,7 @@
 ## Hook 的正确语义
 
 - 点词表分三族加一个内部信号：agent 点（iteration/LLM/tool/agent 前后、subagent 起止、user-prompt 边界）、workflow 点（per-node execute 前后、ON_ERROR、整执行前后）、chat 点（turn 与标题回顾生成前后，静态定义为空、只有插件动态 handler），内部信号为上下文压缩请求，其审计副本只供持久化，功能副本是适配器独占的 routed handoff；
-- 四种配置形态收敛为一个 CanonicalHookSpec（workflow、agent、static、tool 回调四形态字段规则一致）。没有 handler 的可观察点依然合法，只是无人被通知；但 `BEFORE_*` 点触发关闭，无处理器即写只审计事件，校验器单独告警；
+- 四种配置形态收敛为一个 CanonicalHookSpec（workflow、agent、static、tool 回调四形态字段规则一致）。没有 handler 的可观察点依然合法，只是无人被通知；trigger 关闭的点若无同步 handler 则不发布审计事件、无任何消费者，校验器单独告警；trigger 开放点无 handler 时审计事件仍发布，供 trigger 订阅消费；
 - fire 管线：condition 过滤、payload 模板求值、静态与动态 handler 全局统一排序后依次同步通知（priority 只定顺序、永不定去留），聚合 veto/replace/continue（有 veto 则丢弃 replace）；handler 屏障完成后才发布审计事件，trigger 的动作在屏障之后启动且不被等待，效果必须与引擎下一步对换；
 - veto 只在门控点生效：两个节点工具门控点、三个 chat BEFORE 点、压缩信号；其余点 veto 只记录。门控点 handler 未注册为 fail-closed veto；非门控点记录缺口后放行；
 - replace 只在压缩信号被消费，其余点记录后忽略；
@@ -23,7 +23,7 @@
 ## Trigger 的正确语义
 
 - 本体是订阅五元组：condition（event_type 谓词、event_name 第二判别符、metadata 约定匹配、metadata_exists、表达式、execution_prefix）、action、enabled 与 max_triggers、priority 与 dispatch_mode（Unique 默认、BestWin opt-in）；无 condition 或无 action 的模板永不参选；
-- 匹配管线五步：fan-in 按构造时模板集快照订阅事件类型；matcher 做资格与守卫过滤；arbiter 按 scope 竞争（event_type + event_name，审计事件再按精确 hook_type 字符串切分，execution_prefix 按重叠传递合并；Unique 同 scope 至多一订阅者，BestWin 需显式且 priority 互异，超限 warn-and-drop 不排队）；governor 按键管在飞与次数预算（执行内事件用 execution_id 加模板，无执行事件用 fire_id）；router 按 action 分发到上下文、子工作流、嵌套 agent、压缩管线、冷启动创建五个 runner；
+- 匹配管线五步：fan-in 按活注册表声明类型集只增式动态订阅（启动快照加周期 resync 补齐，删除模板不回收 channel）；matcher 做资格与守卫过滤；arbiter 按 scope 竞争（event_type + event_name，审计事件再按精确 hook_type 字符串切分，execution_prefix 按重叠传递合并；Unique 同 scope 至多一订阅者，BestWin 需显式且 priority 互异，超限 warn-and-drop 不排队）；governor 按键管在飞与次数预算（执行内事件用 execution_id 加模板，无执行事件用 fire_id）；router 按 action 分发到上下文、子工作流、嵌套 agent、压缩管线、冷启动创建五个 runner；
 - 身份是 pin 锚定的不是名字锚定的：workflow 图解析把版本化 trigger 引用冻结为执行 pin，运行时以快照实例替换活模板（缺快照 fail-closed 跳过该模板而非回退活版本），未版本化引用跟随活模板；无执行事件永远看活注册表。所以同名不同执行可以是两个不同的 trigger，注册表进程全局不等于含义全局；
 - 同一 action 集有两个执行上下文：event listener 全量可用且异步；message node 在 workflow 内同步执行，但冷启动、嵌套 agent、内置压缩三类需要事件锚点的动作被显式拒绝；
 - action 五类语义各异：上下文内效果、触发子工作流（消息快照加版本校验写回）、触发嵌套 agent（锚点快照异步注入、父循环不等待）、内置压缩（保留动作仅代码构造）、冷启动创建。账本 outcome 对 agent 冷启动只代表已提交、对 workflow 冷启动代表已跑完终局，展示层必须区分。
@@ -41,7 +41,7 @@
 3. 账本丢信息：recorder 硬编码 trigger_type 为 event 无视事件已有的 source 与 fire_id；所有 runner 的 child_execution_id 恒空（子工作流端口只返回输出值，子 agent id 在 manager 内部生成不回传），冷启动行连不到所创建的执行；账本亦无 agent_loop_id 与 fire_id；
 4. WebhookSpec 的 path 只校验唯一却不参与路由，实际挂载永远是按模板名的 webhooks 端点，属假承诺；
 5. 分类三方漂移：存储 trigger_type 由客户端任意填写，builder 派生为无 condition 即 schedule 桶，custom 注册路径全翻译为 event condition；
-6. 次要：scheduler 游标的持久化实现未接线（内存实现重启丢游标）；listener 订阅类型在构造时快照，后注册的新事件类型模板有漏订阅窗口。
+6. 次要：scheduler 游标与 listener 订阅的接线缺口已收口——游标走持久存储（无存储时内存回落并在启动告警，重启不补发），listener 订阅类型为只增式动态生长（周期 resync 补齐新类型，删除模板不回收 channel），typed channel lagged 丢弃按类型累计计数并汇总告警，投递维持 at-most-once。
 
 ## 同名异义清单
 
@@ -69,7 +69,7 @@
 2. 引擎 hook 不设分发界面（定义内配置，靠跑执行与 debugger probe 验证）；webhook 测试投递仅在 webhook 模板详情出现且名字取自定义；
 3. 标签正名：类型列改为生产者来源与动作类型两列；触发器列显示模板名@版本；订阅审计事件时 hook_type 下拉只给 trigger-open 点；模板表单按生产者规格呈现而非自由文本分类；删除执行模型死字段 trigger 与 Inspector 对应行。
 
-实施状态：上述前端三条与后端模型、账本补齐已落地（`docs/plan/frontend-trigger-hook-semantics.md` 记录结构化表单、events 类型过滤、webhook 投递与账本卡的收尾实施），模板详情的最近触发区仍属后续接线。
+实施状态：上述前端三条与后端模型、账本补齐已落地（`docs/plan/frontend-trigger-hook-semantics.md` 记录结构化表单、events 类型过滤、webhook 投递与账本卡的收尾实施），模板详情的最近触发区仍属后续接线。后续收口（`docs/plan/trigger-hook-semantics-closure.md`）已落地：运行时限制（burst cap、多 scope 策略、并发门）经 LimitsConfig 接入生产装配；hook 点分类收敛为 wf-types 单张点描述符表，权限表、前端词汇镜像与 debugger 探针均从该表或引擎管线派生（debugger 不再输出伪造的 permits，governor 预算状态明示为不在快照评估内）；门控点 handler 超时/panic/插件执行错误统一 fail-closed veto 且全部 handler 路径有框架默认超时；校验严格性按来源分工（结构性非法在边界拒绝，启用模板必须带 condition 且 event_type 非空，模型输出来源走显式净化）；模板级 checkpoint 与 metadata 死字段已删除；webhook 网关模块已改名 webhooks，其响应 fired 表示已发布到事件总线而非已匹配执行；竞争 scope 判定已扩展到同键字面量异值的可证明不相交。
 
 ### 文档
 
@@ -77,4 +77,4 @@
 
 ## 实施顺序
 
-先模型与账本（规格持久化、分类派生、子执行链回传），再命名与端点（含前端删页归位与 mock 按真实值重写），最后接线（scoped schedule 绑定面或维持拒绝、游标持久化、模板详情最近触发区）。
+先模型与账本（规格持久化、分类派生、子执行链回传），再命名与端点（含前端删页归位与 mock 按真实值重写），最后接线：scoped schedule 维持注册期拒绝，游标持久化与动态订阅已落地，模板详情最近触发区仍属后续接线。

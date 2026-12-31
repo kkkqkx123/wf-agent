@@ -49,7 +49,10 @@ pub use creation_runner::CreationRunner;
 pub use handler::{register_compression_handler, CompressionHandlerDeps};
 pub use ledger::TriggerLedger;
 pub use router::TriggerActionRouter;
-pub use scheduler::{MemoryScheduleStateStore, ScheduleStateStore, SchedulerDeps};
+pub use scheduler::{
+    MemoryScheduleStateStore, ScheduleCursorStore, ScheduleStateStore, SchedulerDeps,
+    StorageScheduleStateStore,
+};
 pub use wf_workflow::execution_context::ExecutionContextRegistry;
 pub use workflow_runner::{
     template_to_graph, ResourceTriggerRegistry, SubworkflowActionRunner, WorkflowRunner,
@@ -165,6 +168,7 @@ pub fn start_trigger_listener_with_skills(
         agent_executor: None,
         agent_loop_registry: None,
         ledger: None,
+        runtime_limits: None,
         hook_handler_registry: None,
         signal_bus: None,
         schedule_state_store: None,
@@ -193,6 +197,7 @@ pub fn start_trigger_listener_with_registry(
         agent_executor,
         agent_loop_registry,
         ledger,
+        runtime_limits,
     } = options;
     let runner: Arc<dyn SubworkflowRunner> = Arc::new(WorkflowRunner::with_tool_registry(
         registries.clone(),
@@ -214,6 +219,7 @@ pub fn start_trigger_listener_with_registry(
         agent_executor,
         agent_loop_registry,
         ledger,
+        runtime_limits,
         hook_handler_registry: None,
         signal_bus: None,
         schedule_state_store: None,
@@ -244,6 +250,9 @@ pub struct ListenerOptions {
     /// handler set; `None` keeps nested loops unregistered at runtime.
     pub agent_loop_registry: Option<Arc<wf_agent::registry::AgentLoopRegistry>>,
     pub ledger: Option<Arc<TriggerLedger>>,
+    /// Operator-configured trigger runtime limits; `None` keeps the
+    /// production assembly defaults.
+    pub runtime_limits: Option<wf_types::trigger::TriggerRuntimeLimits>,
 }
 
 /// Bundled dependencies for starting the listener loop: the shared buses,
@@ -264,6 +273,10 @@ pub(crate) struct ListenerDeps {
     /// addressable across trigger-launched executions.
     pub(crate) agent_loop_registry: Option<Arc<wf_agent::registry::AgentLoopRegistry>>,
     pub(crate) ledger: Option<Arc<TriggerLedger>>,
+    /// Operator-configured trigger runtime governance (concurrency gate,
+    /// burst cap, multi-scope policy). `None` keeps production defaults:
+    /// the assembly default concurrency bound with no burst cap.
+    pub(crate) runtime_limits: Option<wf_types::trigger::TriggerRuntimeLimits>,
     pub(crate) hook_handler_registry: Option<Arc<HookHandlerRegistry>>,
     pub(crate) signal_bus: Option<Arc<InternalSignalBus>>,
     pub(crate) schedule_state_store: Option<Arc<dyn ScheduleStateStore>>,
@@ -300,6 +313,7 @@ fn spawn_listener(deps: ListenerDeps) -> TriggerListenerHandle {
         agent_executor,
         agent_loop_registry,
         ledger,
+        runtime_limits,
         hook_handler_registry,
         signal_bus,
         schedule_state_store,
@@ -374,11 +388,20 @@ fn spawn_listener(deps: ListenerDeps) -> TriggerListenerHandle {
         router = router.with_routed_compression(pipeline.clone());
     }
     let action_runner: Arc<dyn TriggerActionRunner> = Arc::new(router);
+    // Explicit runtime limits first (a configured concurrency cap
+    // installs its own gate), then the assembly default bound fills in
+    // only when no gate exists, preserving the production default of
+    // bounded action concurrency.
+    let listener_builder =
+        TriggerEventListener::new(event_bus.clone(), registry, action_runner, shutdown.clone());
+    let listener_builder = match runtime_limits {
+        Some(limits) => listener_builder.with_runtime_limits(limits),
+        None => listener_builder,
+    };
     let listener = Arc::new(
-        TriggerEventListener::new(event_bus.clone(), registry, action_runner, shutdown.clone())
-            .with_concurrency_gate(Arc::new(ConcurrencyGate::new(
-                DEFAULT_TRIGGER_ACTION_CONCURRENCY,
-            ))),
+        listener_builder.with_default_concurrency_gate_if_absent(Arc::new(ConcurrencyGate::new(
+            DEFAULT_TRIGGER_ACTION_CONCURRENCY,
+        ))),
     );
     // Build the event-bus subscription on this thread before spawning: the
     // broadcast receivers exist once `prepare_fan_in` returns, so scheduler
@@ -392,7 +415,16 @@ fn spawn_listener(deps: ListenerDeps) -> TriggerListenerHandle {
     // The scheduler shares the listener shutdown token and dies with it; no
     // separate handle is needed (stop_trigger_listener cancels the token).
     let schedule_state_store: Arc<dyn ScheduleStateStore> =
-        schedule_state_store.unwrap_or_else(|| Arc::new(MemoryScheduleStateStore::new()));
+        schedule_state_store.unwrap_or_else(|| {
+            // Explicit degradation: without durable cursor storage a
+            // restart drops every schedule cursor, so missed ticks are
+            // never caught up per the misfire policy and ticks may
+            // double-fire across instances.
+            tracing::warn!(
+                "schedule cursor persistence unavailable: scheduler cursors are process-local, restart drops misfire catch-up"
+            );
+            Arc::new(MemoryScheduleStateStore::new())
+        });
     let _scheduler = spawn_scheduler(SchedulerDeps {
         event_bus: event_bus.clone(),
         registries,

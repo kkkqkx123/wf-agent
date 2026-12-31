@@ -577,11 +577,8 @@ mod tests {
             max_triggers: None,
             priority: None,
             dispatch_mode: None,
-            metadata: None,
             created_at: wf_common::now(),
             updated_at: wf_common::now(),
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         };
         let event = BaseEvent {
             id: Id::from("evt-1"),
@@ -695,11 +692,8 @@ mod tests {
             max_triggers: None,
             priority: None,
             dispatch_mode: None,
-            metadata: None,
             created_at: wf_common::now(),
             updated_at: wf_common::now(),
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         };
         let event = BaseEvent {
             id: Id::from("evt-1"),

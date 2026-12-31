@@ -11,6 +11,7 @@ use crate::adapter::message::MessageListOptions;
 use crate::adapter::node_draft::NodeDraftListOptions;
 use crate::adapter::node_template::NodeTemplateListOptions;
 use crate::adapter::pricing_rule::{PricingRule, PricingRuleListOptions};
+use crate::adapter::schedule_cursor::ScheduleCursorListOptions;
 use crate::adapter::script::ScriptListOptions;
 use crate::adapter::task::TaskListOptions;
 use crate::adapter::template_usage::TemplateUsageListOptions;
@@ -118,6 +119,11 @@ make_base_adapter!(
     TriggerExecutionStorage,
     wf_types::TriggerExecutionStorageMetadata,
     TriggerExecutionListOptions
+);
+make_base_adapter!(
+    ScheduleCursorStorage,
+    wf_types::ScheduleCursorStorageMetadata,
+    ScheduleCursorListOptions
 );
 make_base_adapter!(
     MessageStorage,

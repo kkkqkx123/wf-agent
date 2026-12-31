@@ -3,10 +3,10 @@ use std::sync::Arc;
 use crate::adapter::adapter_impls::{
     AgentDraftStorage, AgentExecutionStorage, AgentLoopStorage, AgentProfileStorage, AgentStorage,
     ChatAnchorStorage, CheckpointStorage, ConversationTreeStorage, MessageStorage, MetricsStorage,
-    NodeDraftStorage, NodeTemplateStorage, PricingRuleStorage, ScriptStorage, TaskStorage,
-    TemplateUsageStorage, ToolDefinitionStorage, ToolStorage, TriggerDraftStorage,
-    TriggerExecutionStorage, TriggerTemplateStorage, UserInteractionStorage, VariableStorage,
-    WorkflowDraftStorage, WorkflowExecutionStorage, WorkflowStorage,
+    NodeDraftStorage, NodeTemplateStorage, PricingRuleStorage, ScheduleCursorStorage,
+    ScriptStorage, TaskStorage, TemplateUsageStorage, ToolDefinitionStorage, ToolStorage,
+    TriggerDraftStorage, TriggerExecutionStorage, TriggerTemplateStorage, UserInteractionStorage,
+    VariableStorage, WorkflowDraftStorage, WorkflowExecutionStorage, WorkflowStorage,
 };
 use crate::backend::StorageBackend;
 use crate::decorator::cache::{CacheConfig, CachingStore};
@@ -359,6 +359,11 @@ define_storage_entities!(
     "trigger_execution",
     TriggerExecutionStorage,
     EntityIndexes::new(&["executionId"], &[], None),
+    ScheduleCursor,
+    schedule_cursor,
+    "schedule_cursor",
+    ScheduleCursorStorage,
+    EntityIndexes::NONE,
     UserInteraction,
     user_interaction,
     "user_interaction",
@@ -658,7 +663,7 @@ mod tests {
             backend
                 .save(
                     &seed,
-                    b"payload",
+                    br#"{"entityType":"test"}"#,
                     &serde_json::json!({"entityType": "test"}),
                 )
                 .await

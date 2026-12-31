@@ -23,11 +23,8 @@ fn trigger_template(event_type: &str, version: &str) -> wf_types::trigger::Trigg
         max_triggers: None,
         priority: None,
         dispatch_mode: None,
-        metadata: None,
         created_at: 0,
         updated_at: 0,
-        create_checkpoint: None,
-        checkpoint_description_template: None,
     }
 }
 

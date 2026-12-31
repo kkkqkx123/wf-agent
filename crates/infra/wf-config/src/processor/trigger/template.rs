@@ -8,6 +8,12 @@ pub fn validate_trigger_template(template: &TriggerTemplate) -> ConfigResult<()>
     if let Some(priority) = template.priority {
         validate_min(priority, 0, "priority")?;
     }
+    if template.condition.is_none() && template.enabled != Some(false) {
+        return Err(ConfigError::Validation(format!(
+            "trigger '{}' is enabled but declares no condition and can never match; add a condition or disable the template",
+            template.name
+        )));
+    }
     if template.condition.is_none() {
         tracing::warn!(
             "trigger '{}' declares no condition and never matches; add a condition or disable it",
@@ -21,9 +27,9 @@ pub fn validate_trigger_template(template: &TriggerTemplate) -> ConfigResult<()>
         );
     }
     if let Some(condition) = &template.condition {
-        if condition.event_type.trim().is_empty() && condition.condition.is_some() {
+        if condition.event_type.trim().is_empty() {
             return Err(ConfigError::Validation(
-                "condition expression requires a concrete event_type".to_string(),
+                "condition requires a concrete event_type".to_string(),
             ));
         }
         if condition.targets_compression_signal() {
@@ -177,9 +183,6 @@ pub fn validate_trigger_template(template: &TriggerTemplate) -> ConfigResult<()>
         return Err(ConfigError::Validation(
             "enabled template must have an action".to_string(),
         ));
-    }
-    if let Some(description) = template.checkpoint_description_template.as_deref() {
-        validate_not_empty(description, "checkpoint_description_template")?;
     }
     Ok(())
 }

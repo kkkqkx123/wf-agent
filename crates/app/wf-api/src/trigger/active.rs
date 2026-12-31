@@ -55,11 +55,8 @@ mod tests {
             max_triggers: None,
             priority: None,
             dispatch_mode: None,
-            metadata: None,
             created_at: 0,
             updated_at: 0,
-            create_checkpoint: None,
-            checkpoint_description_template: None,
         }
     }
 

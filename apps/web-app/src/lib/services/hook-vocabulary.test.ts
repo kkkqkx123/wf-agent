@@ -3,6 +3,7 @@ import {
 	AGENT_HOOK_TYPES,
 	CHAT_HOOK_TYPES,
 	GATE_HOOK_TYPES,
+	HOOK_POINT_DESCRIPTORS,
 	INTERNAL_SIGNAL_TYPES,
 	WORKFLOW_HOOK_TYPES,
 	hookAllowsTrigger,
@@ -78,6 +79,35 @@ describe('hook vocabulary', () => {
 		expect(hookEffectOf('CONTEXT_COMPRESSION_REQUESTED')).toBe('request');
 		expect(hookRequiresHandler('CONTEXT_COMPRESSION_REQUESTED')).toBe(true);
 		expect(hookEffectOf('SOME_FUTURE_HOOK')).toBe('observable');
+	});
+
+	it('keeps the descriptor table internally consistent', () => {
+		// One row per known point, no duplicates.
+		const names = HOOK_POINT_DESCRIPTORS.map((d) => d.name);
+		expect(new Set(names).size).toBe(names.length);
+		expect(names).toHaveLength(21);
+		// Family rosters are the descriptor rows filtered by family.
+		for (const [family, roster] of [
+			['agent', AGENT_HOOK_TYPES],
+			['workflow', WORKFLOW_HOOK_TYPES],
+			['chat', CHAT_HOOK_TYPES],
+			['internal', INTERNAL_SIGNAL_TYPES],
+		] as const) {
+			expect(
+				HOOK_POINT_DESCRIPTORS.filter((d) => d.family === family).map((d) => d.name),
+				family
+			).toEqual(roster);
+		}
+		// Gates are always trigger-closed, and every gate is listed.
+		for (const descriptor of HOOK_POINT_DESCRIPTORS) {
+			if (descriptor.gate) {
+				expect(descriptor.triggerOpen, descriptor.name).toBe(false);
+				expect(GATE_HOOK_TYPES, descriptor.name).toContain(descriptor.name);
+			}
+			if (descriptor.effect !== 'observable') {
+				expect(hookRequiresHandler(descriptor.name), descriptor.name).toBe(true);
+			}
+		}
 	});
 
 	it('offers each definition kind its own family', () => {

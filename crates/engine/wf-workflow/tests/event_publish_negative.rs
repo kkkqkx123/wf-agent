@@ -90,13 +90,13 @@ async fn execution_completes_when_event_publish_fails() {
         vec![
             node("start", "START", serde_json::json!({})),
             node(
-                "script",
-                "SCRIPT",
-                serde_json::json!({"script_name": "s1", "risk": "medium", "inline": "return 1;"}),
+                "step",
+                "VARIABLE",
+                serde_json::json!({"variable_name": "step", "expression": "done"}),
             ),
             node("end", "END", serde_json::json!({})),
         ],
-        vec![edge("start", "script"), edge("script", "end")],
+        vec![edge("start", "step"), edge("step", "end")],
         "start",
         vec!["end"],
     );

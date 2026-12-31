@@ -8,17 +8,21 @@ fn make_template() -> TriggerTemplate {
         source_version: None,
         name: "on-file-change".to_string(),
         description: None,
-        condition: None,
+        condition: Some(wf_types::trigger::TriggerCondition {
+            event_type: "NODE_COMPLETED".to_string(),
+            event_name: None,
+            condition: None,
+            metadata: None,
+            metadata_exists: None,
+            execution_prefix: None,
+        }),
         action: None,
         enabled: None,
         max_triggers: None,
         priority: None,
         dispatch_mode: None,
-        metadata: None,
         created_at: 0,
         updated_at: 0,
-        create_checkpoint: None,
-        checkpoint_description_template: None,
     }
 }
 
@@ -47,6 +51,27 @@ fn test_max_triggers_positive_accepted() {
     let mut template = make_template();
     template.max_triggers = Some(10);
     assert!(validate_trigger_template(&template).is_ok());
+}
+
+#[test]
+fn test_enabled_without_condition_rejected() {
+    let mut template = make_template();
+    template.condition = None;
+    assert!(validate_trigger_template(&template).is_err());
+    // A disabled condition-less record stays legal (explicitly parked).
+    template.enabled = Some(false);
+    assert!(validate_trigger_template(&template).is_ok());
+}
+
+#[test]
+fn test_empty_event_type_rejected_without_expression() {
+    let mut template = make_template();
+    template
+        .condition
+        .as_mut()
+        .expect("fixture condition")
+        .event_type = String::new();
+    assert!(validate_trigger_template(&template).is_err());
 }
 
 #[test]

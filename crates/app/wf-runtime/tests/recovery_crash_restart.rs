@@ -173,7 +173,7 @@ async fn kill_restart_recover_drives_crashed_execution_to_completion() {
             cycle_max_revisits_per_node: None,
         };
         options.max_steps = Some(2);
-        let output = wf_api::workflow::workflow_execution::execute(
+        let partial = wf_api::workflow::workflow_execution::execute(
             &ctx,
             wf_api::workflow::workflow_execution::ExecuteWorkflowParams {
                 workflow_id: "wf-kill".into(),
@@ -185,9 +185,20 @@ async fn kill_restart_recover_drives_crashed_execution_to_completion() {
                 directory: None,
             },
         )
-        .await
-        .expect("partial run completes");
-        output.execution_id.to_string()
+        .await;
+        assert!(
+            partial.is_err(),
+            "max_steps must stop the run partway: {partial:?}"
+        );
+        // The aborted run persisted its execution record and checkpoints;
+        // recover the id from the store the way a restarted process would.
+        let records = ctx.storage.workflow_execution.list(None).await.unwrap();
+        records
+            .into_iter()
+            .next()
+            .expect("partial run record persisted")
+            .id
+            .to_string()
     };
     // Simulated crash: everything (contexts, pools) is dropped here.
 
@@ -336,7 +347,7 @@ async fn kill_restart_child_without_checkpoint_points_at_parent() {
             cycle_max_revisits_per_node: None,
         };
         options.max_steps = Some(2);
-        let output = wf_api::workflow::workflow_execution::execute(
+        let partial = wf_api::workflow::workflow_execution::execute(
             &ctx,
             wf_api::workflow::workflow_execution::ExecuteWorkflowParams {
                 workflow_id: "wf-kill-child".into(),
@@ -348,9 +359,18 @@ async fn kill_restart_child_without_checkpoint_points_at_parent() {
                 directory: None,
             },
         )
-        .await
-        .expect("partial run completes");
-        output.execution_id.to_string()
+        .await;
+        assert!(
+            partial.is_err(),
+            "max_steps must stop the run partway: {partial:?}"
+        );
+        let records = ctx.storage.workflow_execution.list(None).await.unwrap();
+        records
+            .into_iter()
+            .next()
+            .expect("partial run record persisted")
+            .id
+            .to_string()
     };
     // Simulated crash: everything (contexts, pools) is dropped here.
 

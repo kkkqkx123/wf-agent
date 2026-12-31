@@ -82,6 +82,273 @@ pub const CHAT_HOOK_TYPES: &[&str] = &[
     "BEFORE_RECAP_GENERATION",
 ];
 
+/// Which engine chain fires a hook point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookPointFamily {
+    Agent,
+    Workflow,
+    Chat,
+    Internal,
+}
+
+/// Permission domain a plugin must hold to register a handler at a gate
+/// point. Decoupled from the plugin manifest permission type so this
+/// vocabulary crate stays free of plugin-facing dependencies; the plugin
+/// bridge maps each domain onto its manifest permissions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookGatePermission {
+    /// The point is not a gate; no permission is required.
+    None,
+    /// Tool and node execution gates.
+    Tool,
+    /// The internal compression signal.
+    Compression,
+    /// Chat session turn and side-generation gates.
+    Chat,
+}
+
+/// Classification facts for one hook point. This table is the single
+/// source of truth for every classification question the engine, config
+/// validation and plugin admission ask about a point; classification
+/// functions below only look entries up here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HookPointDescriptor {
+    pub name: &'static str,
+    pub family: HookPointFamily,
+    pub gate: bool,
+    pub effect: crate::events::EventCategory,
+    pub trigger_open: bool,
+    pub checkpoint_timing: crate::checkpoint::CheckpointTiming,
+    pub gate_permission: HookGatePermission,
+}
+
+/// Every known hook point with its classification facts, grouped by the
+/// chain that fires it. Adding a point means adding one entry here plus
+/// its name in the matching family roster above; a coverage test keeps
+/// the two in lockstep.
+///
+/// Effect categories mirror `events::EventCategory`: observable points
+/// are loss-tolerant, request points need a sync handler to be usable at
+/// all, and mutated points need a sync handler or an async trigger rule.
+/// Trigger-closed points publish no usable audit subscription: without a
+/// sync handler their fire has no consumer at all. The compression signal
+/// entry carries the registration-order fact that the compression service
+/// adapter is notified by name after the fire-pipeline observers, so
+/// observer vetoes always precede the takeover.
+pub const HOOK_POINT_DESCRIPTORS: &[HookPointDescriptor] = &[
+    // Agent loop chain.
+    HookPointDescriptor {
+        name: "BEFORE_ITERATION",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::BeforeExecute,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "AFTER_ITERATION",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::AfterExecute,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "BEFORE_LLM_CALL",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::BeforeExecute,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "AFTER_LLM_CALL",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::AfterExecute,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "BEFORE_TOOL_CALL",
+        family: HookPointFamily::Agent,
+        gate: true,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::ToolBefore,
+        gate_permission: HookGatePermission::Tool,
+    },
+    HookPointDescriptor {
+        name: "AFTER_TOOL_CALL",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::ToolAfter,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "BEFORE_AGENT",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::Manual,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "AFTER_AGENT",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::OnComplete,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "SUBAGENT_START",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::Manual,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "SUBAGENT_STOP",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::OnComplete,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "BEFORE_USER_PROMPT",
+        family: HookPointFamily::Agent,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::Manual,
+        gate_permission: HookGatePermission::None,
+    },
+    // Workflow chain.
+    HookPointDescriptor {
+        name: "BEFORE_EXECUTE",
+        family: HookPointFamily::Workflow,
+        gate: true,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::BeforeExecute,
+        gate_permission: HookGatePermission::Tool,
+    },
+    HookPointDescriptor {
+        name: "AFTER_EXECUTE",
+        family: HookPointFamily::Workflow,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::AfterExecute,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "ON_ERROR",
+        family: HookPointFamily::Workflow,
+        gate: false,
+        effect: crate::events::EventCategory::Mutated,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::OnError,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "WORKFLOW_BEFORE",
+        family: HookPointFamily::Workflow,
+        gate: false,
+        effect: crate::events::EventCategory::Mutated,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::Manual,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "WORKFLOW_AFTER",
+        family: HookPointFamily::Workflow,
+        gate: false,
+        effect: crate::events::EventCategory::Mutated,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::OnComplete,
+        gate_permission: HookGatePermission::None,
+    },
+    // Chat session chain. The before-side decides whether the guarded
+    // step runs at all (request-shaped), so it requires a sync handler.
+    HookPointDescriptor {
+        name: "BEFORE_CHAT_TURN",
+        family: HookPointFamily::Chat,
+        gate: true,
+        effect: crate::events::EventCategory::Request,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::Manual,
+        gate_permission: HookGatePermission::Chat,
+    },
+    HookPointDescriptor {
+        name: "AFTER_CHAT_TURN",
+        family: HookPointFamily::Chat,
+        gate: false,
+        effect: crate::events::EventCategory::Observable,
+        trigger_open: true,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::Manual,
+        gate_permission: HookGatePermission::None,
+    },
+    HookPointDescriptor {
+        name: "BEFORE_TITLE_GENERATION",
+        family: HookPointFamily::Chat,
+        gate: true,
+        effect: crate::events::EventCategory::Request,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::Manual,
+        gate_permission: HookGatePermission::Chat,
+    },
+    HookPointDescriptor {
+        name: "BEFORE_RECAP_GENERATION",
+        family: HookPointFamily::Chat,
+        gate: true,
+        effect: crate::events::EventCategory::Request,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::Manual,
+        gate_permission: HookGatePermission::Chat,
+    },
+    // Internal engine signal.
+    HookPointDescriptor {
+        name: "CONTEXT_COMPRESSION_REQUESTED",
+        family: HookPointFamily::Internal,
+        gate: true,
+        effect: crate::events::EventCategory::Request,
+        trigger_open: false,
+        checkpoint_timing: crate::checkpoint::CheckpointTiming::Manual,
+        gate_permission: HookGatePermission::Compression,
+    },
+];
+
+/// Classification entry for a hook point, or `None` for a name the
+/// vocabulary does not know. Callers that need a classification for
+/// arbitrary names use the per-question functions below, which supply
+/// the forward-compatible defaults for unknown names.
+pub fn hook_point_descriptor(hook_type: &str) -> Option<&'static HookPointDescriptor> {
+    HOOK_POINT_DESCRIPTORS
+        .iter()
+        .find(|descriptor| descriptor.name == hook_type)
+}
+
+/// Permission domain required to register a handler at a hook point:
+/// the descriptor's gate permission for known points, `None` for
+/// non-gate and unknown points.
+pub fn hook_gate_permission(hook_type: &str) -> HookGatePermission {
+    hook_point_descriptor(hook_type).map_or(HookGatePermission::None, |d| d.gate_permission)
+}
+
 /// Fired before a user turn enters the session store: a gate for compliance,
 /// quota and session-level preconditions. A veto rejects the turn before any
 /// message is written.
@@ -172,35 +439,17 @@ fn validate_hook_template_path(path: &str) -> Option<String> {
     crate::template::validate_template_path(path)
 }
 
-/// Effect category of a hook point, mirroring `events::EventCategory`.
+/// Effect category of a hook point, read from its descriptor.
 ///
-/// - observable points are loss-tolerant and skip completeness checks;
-///
-///   `BEFORE_*` points are additionally trigger-closed (see
-///   [`hook_allows_trigger`]): without a sync handler their fire is a
-///   write-only audit event, so the config validator warns on handler-less
-///   `BEFORE_*` definitions even though the category is observable;
-/// - request points (the internal compression signal) need a sync handler;
-///   trigger rules can never satisfy them (subscribing is rejected);
-/// - mutated points (`ON_ERROR`, `WORKFLOW_BEFORE` / `WORKFLOW_AFTER`) need
-///   an observer: a sync handler for in-step effects, or a trigger rule for
-///   async post-processing. The config validator only sees hook configs, so
-///   it warns whenever the sync handler is absent.
+/// Observable points are loss-tolerant and skip completeness checks, but
+/// trigger-closed observable points still need a sync handler to have any
+/// consumer at all (see [`hook_handler_gap`]). Request and mutated points
+/// need a sync handler for in-step effects; mutated points can also be
+/// satisfied asynchronously by a trigger rule.
 ///
 /// Unknown hook types default to `Observable` for forward compatibility.
 pub fn hook_effect(hook_type: &str) -> crate::events::EventCategory {
-    use crate::events::EventCategory;
-    match hook_type {
-        s if INTERNAL_SIGNAL_TYPES.contains(&s) => EventCategory::Request,
-        // The two `BEFORE_*` chat points decide whether the guarded step runs
-        // at all, so they are request-shaped: a sync handler is required and
-        // trigger rules cannot substitute for it.
-        "BEFORE_CHAT_TURN" | "BEFORE_TITLE_GENERATION" | "BEFORE_RECAP_GENERATION" => {
-            EventCategory::Request
-        }
-        "ON_ERROR" | "WORKFLOW_BEFORE" | "WORKFLOW_AFTER" => EventCategory::Mutated,
-        _ => EventCategory::Observable,
-    }
+    hook_point_descriptor(hook_type).map_or(crate::events::EventCategory::Observable, |d| d.effect)
 }
 
 /// Whether a hook point requires a sync handler to be considered
@@ -220,70 +469,72 @@ pub fn hook_requires_handler(hook_type: &str) -> bool {
     )
 }
 
-/// Whether a veto at this hook point can block execution. The wired gate
-/// points qualify (`BEFORE_EXECUTE` on the workflow node path,
-/// `BEFORE_TOOL_CALL` on the agent tool path, the three chat `BEFORE_*`
-/// points, and the internal `CONTEXT_COMPRESSION_REQUESTED` signal, where a
-/// veto cancels the compression before the service takes over); at every
-/// other point a veto is recorded on the audit event but the engine proceeds
-/// as `Continue`.
+/// Whether a veto at this hook point can block execution, read from its
+/// descriptor. Gate points are the wired veto points (workflow node,
+/// tool call, chat turn and side generations, and the internal
+/// compression signal, where a veto cancels the compression before the
+/// service takes over); at every other point a veto is recorded on the
+/// audit event but the engine proceeds as `Continue`.
 pub fn is_gate_hook(hook_type: &str) -> bool {
-    hook_type == "BEFORE_EXECUTE"
-        || hook_type == "BEFORE_TOOL_CALL"
-        || hook_type == BEFORE_CHAT_TURN
-        || hook_type == BEFORE_TITLE_GENERATION
-        || hook_type == BEFORE_RECAP_GENERATION
-        || hook_type == CONTEXT_COMPRESSION_SIGNAL
+    hook_point_descriptor(hook_type).is_some_and(|descriptor| descriptor.gate)
 }
 
-/// Checkpoint timing requested by a hook-requested snapshot. Single source
-/// of truth for every emitter so agent and workflow paths cannot drift.
-/// Every known point maps explicitly; only truly unknown points resolve to
-/// `Manual` so the strategy gate still applies instead of bypassing it.
+/// Checkpoint timing requested by a hook-requested snapshot, read from
+/// the point's descriptor so every emitter agrees. Unknown points resolve
+/// to `Manual` so the strategy gate still applies instead of bypassing it.
 pub fn hook_checkpoint_timing(hook_type: &str) -> crate::checkpoint::CheckpointTiming {
-    use crate::checkpoint::CheckpointTiming;
-    match hook_type {
-        "BEFORE_TOOL_CALL" => CheckpointTiming::ToolBefore,
-        "AFTER_TOOL_CALL" => CheckpointTiming::ToolAfter,
-        "BEFORE_ITERATION" | "BEFORE_LLM_CALL" => CheckpointTiming::BeforeExecute,
-        "AFTER_ITERATION" | "AFTER_LLM_CALL" => CheckpointTiming::AfterExecute,
-        "AFTER_AGENT" | "SUBAGENT_STOP" | "WORKFLOW_AFTER" => CheckpointTiming::OnComplete,
-        "BEFORE_EXECUTE" => CheckpointTiming::BeforeExecute,
-        "AFTER_EXECUTE" => CheckpointTiming::AfterExecute,
-        "ON_ERROR" => CheckpointTiming::OnError,
-        "BEFORE_AGENT" | "BEFORE_USER_PROMPT" | "SUBAGENT_START" | "WORKFLOW_BEFORE" => {
-            CheckpointTiming::Manual
-        }
-        // The chat session chain owns no checkpoint: a snapshot of a session
-        // turn has no restore path, so these points never request one.
-        s if CHAT_HOOK_TYPES.contains(&s) => CheckpointTiming::Manual,
-        s if INTERNAL_SIGNAL_TYPES.contains(&s) => CheckpointTiming::Manual,
-        _ => CheckpointTiming::Manual,
-    }
+    hook_point_descriptor(hook_type).map_or(crate::checkpoint::CheckpointTiming::Manual, |d| {
+        d.checkpoint_timing.clone()
+    })
 }
 
 /// Whether a trigger template may legally subscribe to a hook point
-/// through the `HOOK_TRIGGERED` audit event.
+/// through the `HOOK_TRIGGERED` audit event, read from its descriptor.
 ///
 /// Closed for the internal compression signal (owned synchronously by the
 /// builtin compression service; subscribing is rejected at load time and
 /// skipped by the listener at runtime, except the builtin template's
-/// reserved-action match on the routed handoff copy) and for every `BEFORE_*` point
-/// (trigger actions always run asynchronously after the hook and cannot
-/// gate execution; the synchronous gate is a hook handler returning
-/// `HookOutcome::Veto` at `BEFORE_EXECUTE` / `BEFORE_TOOL_CALL` / the
-/// compression signal, see `wf-execution-shared::hooks`). Open for all other known points
-/// (typically the `AFTER_*` counterparts) and for forward-compatible
-/// unknown types (matched only when something fires them, which unknown
-/// types never do).
+/// reserved-action match on the routed handoff copy) and for the
+/// pre-step points (trigger actions always run asynchronously after the
+/// hook and cannot gate execution; the synchronous gate is a hook handler
+/// returning a veto). Open for the remaining known points (typically the
+/// after-step counterparts) and for forward-compatible unknown types
+/// (matched only when something fires them, which unknown types never do).
 pub fn hook_allows_trigger(hook_type: &str) -> bool {
-    if hook_type == CONTEXT_COMPRESSION_SIGNAL {
-        return false;
+    hook_point_descriptor(hook_type).is_none_or(|descriptor| descriptor.trigger_open)
+}
+
+/// How a handler-less hook definition at a point is wired. Config
+/// validation uses this single classification so every form warns with
+/// the same facts:
+///
+/// - [`HookHandlerGap::NeedsSyncHandler`]: the point is request- or
+///   mutated-shaped, so without a sync handler in-step effects never
+///   happen (a trigger rule can only observe asynchronously after the
+///   fire, and never for request points);
+/// - [`HookHandlerGap::TriggerClosedNoConsumer`]: the point is
+///   trigger-closed, so without a sync handler the fire publishes no
+///   audit event with any consumer and the definition does nothing;
+/// - `None`: the definition is complete as an async observation point
+///   (trigger-open observable) or already carries a handler.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HookHandlerGap {
+    NeedsSyncHandler,
+    TriggerClosedNoConsumer,
+}
+
+/// Classify the handler absence of one hook definition.
+pub fn hook_handler_gap(hook_type: &str, has_handler: bool) -> Option<HookHandlerGap> {
+    if has_handler {
+        return None;
     }
-    if INTERNAL_SIGNAL_TYPES.contains(&hook_type) {
-        return false;
+    if hook_requires_handler(hook_type) {
+        return Some(HookHandlerGap::NeedsSyncHandler);
     }
-    !hook_type.starts_with("BEFORE_")
+    if !hook_allows_trigger(hook_type) {
+        return Some(HookHandlerGap::TriggerClosedNoConsumer);
+    }
+    None
 }
 
 /// Authoritative hook model: single source of truth for the hook
@@ -310,8 +561,11 @@ pub fn hook_allows_trigger(hook_type: &str) -> bool {
 ///   before the `HOOK_TRIGGERED` audit event is published, so a trigger
 ///   template matching that event always starts after the handler (trigger
 ///   completion itself is not awaited by the engine).
-///   Per-form extras (`event_name` deprecation, tool `parallel` /
-///   `continue_on_error`) stay on their own types and never enter this model.
+///
+/// This model is the complete field set: the four forms differ only in
+/// their serde defaults and storage, and no form carries private fields
+/// into the model (form-specific execution options stay on their own
+/// types and are consumed at conversion time, never widening the model).
 #[derive(Debug, Clone, PartialEq)]
 pub struct CanonicalHookSpec {
     pub hook_type: String,
@@ -351,17 +605,14 @@ impl CanonicalHookSpec {
         }
     }
 
-    /// Workflow form: `condition` narrows from `Option<Value>` to
-    /// `Option<String>` (only a string expression is meaningful); defaults
-    /// are priority 0 and enabled true.
+    /// Workflow form: fields map one to one (the workflow form's
+    /// condition is already an expression string; other JSON shapes are
+    /// rejected when the workflow definition is parsed); defaults are
+    /// priority 0 and enabled true.
     pub fn from_workflow(config: &HookPointConfig) -> Self {
         Self {
             hook_type: config.hook_type.clone(),
-            condition: config
-                .condition
-                .as_ref()
-                .and_then(|v| v.as_str())
-                .map(ToString::to_string),
+            condition: config.condition.clone(),
             enabled: config.enabled.unwrap_or(true),
             priority: config.priority.unwrap_or(0),
             payload: config.event_payload.clone(),
@@ -411,8 +662,12 @@ pub struct HookPointConfig {
     /// is for fast local observation; the async path is for delay-tolerant
     /// side effects whose outcome must commute with the engine's next step.
     pub hook_type: String,
+    /// Optional condition expression string evaluated against the hook
+    /// context. The type is a string on purpose: a non-string value is a
+    /// malformed workflow definition and is rejected at parse time
+    /// instead of being silently treated as unconditional.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub condition: Option<serde_json::Value>,
+    pub condition: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub event_payload: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -525,7 +780,7 @@ mod tests {
     fn four_forms_converge_to_canonical_spec() {
         let workflow = HookPointConfig {
             hook_type: "AFTER_TOOL_CALL".to_string(),
-            condition: Some(serde_json::json!("flag")),
+            condition: Some("flag".to_string()),
             event_payload: Some(serde_json::json!({"k": 1})),
             enabled: None,
             priority: Some(7),
@@ -578,21 +833,74 @@ mod tests {
     }
 
     #[test]
-    fn workflow_non_string_condition_narrows_to_none() {
-        let workflow = HookPointConfig {
-            hook_type: "AFTER_TOOL_CALL".to_string(),
-            condition: Some(serde_json::json!({"expr": "flag"})),
-            event_payload: None,
-            enabled: Some(false),
-            priority: None,
-            create_checkpoint: None,
-            checkpoint_description: None,
-            handler: None,
-        };
+    fn workflow_non_string_condition_rejected_at_parse() {
+        let parsed: Result<HookPointConfig, _> =
+            serde_json::from_str(r#"{"hook_type":"AFTER_TOOL_CALL","condition":{"expr":"flag"}}"#);
+        assert!(parsed.is_err(), "non-string condition must not parse");
+        let parsed: Result<HookPointConfig, _> =
+            serde_json::from_str(r#"{"hook_type":"AFTER_TOOL_CALL","condition":"flag"}"#);
+        let workflow = parsed.expect("string condition parses");
         let spec = CanonicalHookSpec::from_workflow(&workflow);
-        assert_eq!(spec.condition, None);
-        assert!(!spec.enabled);
+        assert_eq!(spec.condition.as_deref(), Some("flag"));
+        assert!(spec.enabled);
         assert_eq!(spec.priority, 0);
+    }
+
+    #[test]
+    fn descriptors_cover_every_family_roster_exactly_once() {
+        let rosters: [(HookPointFamily, &[&str]); 4] = [
+            (HookPointFamily::Agent, AGENT_HOOK_TYPES),
+            (HookPointFamily::Workflow, WORKFLOW_HOOK_TYPES),
+            (HookPointFamily::Chat, CHAT_HOOK_TYPES),
+            (HookPointFamily::Internal, INTERNAL_SIGNAL_TYPES),
+        ];
+        for (family, roster) in rosters {
+            let described: Vec<&str> = HOOK_POINT_DESCRIPTORS
+                .iter()
+                .filter(|d| d.family == family)
+                .map(|d| d.name)
+                .collect();
+            assert_eq!(
+                described.as_slice(),
+                roster,
+                "{family:?} descriptors must match its roster one to one"
+            );
+        }
+        for descriptor in HOOK_POINT_DESCRIPTORS {
+            assert!(is_known_hook_point(descriptor.name));
+            if descriptor.gate {
+                assert!(
+                    !descriptor.trigger_open,
+                    "gate point {} must be trigger-closed",
+                    descriptor.name
+                );
+                assert_ne!(
+                    descriptor.gate_permission,
+                    HookGatePermission::None,
+                    "gate point {} must name a permission domain",
+                    descriptor.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn handler_gap_classifies_handler_less_definitions() {
+        assert_eq!(
+            hook_handler_gap("ON_ERROR", false),
+            Some(HookHandlerGap::NeedsSyncHandler)
+        );
+        assert_eq!(
+            hook_handler_gap(CONTEXT_COMPRESSION_SIGNAL, false),
+            Some(HookHandlerGap::NeedsSyncHandler)
+        );
+        assert_eq!(
+            hook_handler_gap("BEFORE_EXECUTE", false),
+            Some(HookHandlerGap::TriggerClosedNoConsumer)
+        );
+        assert_eq!(hook_handler_gap("AFTER_EXECUTE", false), None);
+        assert_eq!(hook_handler_gap("BEFORE_EXECUTE", true), None);
+        assert_eq!(hook_handler_gap("SOME_FUTURE_HOOK", false), None);
     }
 
     #[test]

@@ -380,6 +380,25 @@ impl Entity for wf_types::TriggerExecutionStorageMetadata {
     }
 }
 
+impl Entity for wf_types::ScheduleCursorStorageMetadata {
+    type Metadata = Value;
+
+    fn entity_id(&self) -> &str {
+        &self.id
+    }
+
+    fn entity_type() -> &'static str {
+        "schedule_cursor"
+    }
+
+    fn metadata(&self) -> Self::Metadata {
+        serde_json::json!({
+            "scheduleName": self.schedule_name,
+            "lastFire": self.last_fire,
+        })
+    }
+}
+
 impl Entity for wf_types::MessageStorageMetadata {
     type Metadata = Value;
 

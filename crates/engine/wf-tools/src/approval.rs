@@ -458,10 +458,15 @@ impl ToolApprovalCoordinator {
 
     /// Recheck an approval response that changed the tool arguments.
     ///
-    /// A human decision applies to the parameters it was shown. Changed
-    /// parameters must still satisfy the same automatic policy; anything
-    /// that would ask or deny again is rejected instead of starting a second
-    /// interaction for arguments the responder never saw.
+    /// The responder approved (or authored) the edited parameters, so the
+    /// recheck only guards against escalation beyond the decision the
+    /// original parameters received: a manual-gate tool rejects every edit
+    /// (the gate binds to the exact arguments shown), a policy denial of the
+    /// edited parameters is final, and an edit that would need asking is
+    /// accepted only when the original parameters already required asking,
+    /// meaning a responder was consulted for this call. An edit that moves
+    /// an auto-approved call into ask territory is rejected instead of
+    /// silently widening what was approved.
     pub fn recheck_edited_parameters(
         &self,
         request: &ToolApprovalRequestData,
@@ -475,6 +480,9 @@ impl ToolApprovalCoordinator {
         if edited == &request.parameters {
             return Ok(());
         }
+        if requires_manual_gate(mcp_tool) {
+            return Err("edited parameters require a new approval request".to_string());
+        }
         let mut candidate = request.clone();
         candidate.parameters = edited.clone();
         match self.check_approval(&candidate, mcp_tool, mcp_registry) {
@@ -482,9 +490,10 @@ impl ToolApprovalCoordinator {
             ApprovalDecision::Deny(reason) => {
                 Err(format!("edited parameters rejected by policy: {reason}"))
             }
-            ApprovalDecision::Ask => {
-                Err("edited parameters require a new approval request".to_string())
-            }
+            ApprovalDecision::Ask => match self.check_approval(request, mcp_tool, mcp_registry) {
+                ApprovalDecision::Ask => Ok(()),
+                _ => Err("edited parameters require a new approval request".to_string()),
+            },
         }
     }
 

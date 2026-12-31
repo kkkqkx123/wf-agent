@@ -1133,5 +1133,10 @@
 	"page.events.typeFilter": "Event type",
 	"page.templateDetail.sendWebhook": "Send test webhook",
 	"page.templateDetail.webhookFireFailed": "Webhook delivery failed",
-	"page.templateDetail.webhookFired": "Webhook published ({fireId})"
+	"page.templateDetail.webhookFired": "Webhook published ({fireId})",
+	"page.ide.discardSelected": "Discard selected",
+	"page.ide.discardSelectedTitle": "Discard selected changes",
+	"page.ide.discardSelectedDesc": "Discard the selected changes in {path}? This cannot be undone.",
+	"page.ide.takeOriginalSelected": "Take left side",
+	"page.ide.takeOriginalSelectedHint": "Copy the left side into the working file; undoable and not saved automatically"
 }

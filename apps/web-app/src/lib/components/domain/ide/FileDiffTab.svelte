@@ -1,6 +1,7 @@
 <script lang="ts">
 	import Button from '#lib/ui/components/Button.svelte';
 	import Checkbox from '#lib/ui/components/Checkbox.svelte';
+	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import DiffView from '#lib/ui/components/DiffView.svelte';
@@ -9,7 +10,10 @@
 		splitSelectionHunks,
 		toggleHunkBlock,
 		toggleHunkLine,
+		type HunkSelectionBlock,
 	} from '#lib/git/selection';
+	import { partialEntriesFromSelection, partialSelection } from '#lib/git/partial-selection.svelte';
+	import { takeOriginalText } from '#lib/git/diff-revert';
 	import MonacoDiffEditor from './MonacoDiffEditor.svelte';
 	import DiffImageView from './DiffImageView.svelte';
 	import { ide, gitChangeAffectsPath } from '#lib/stores/ide.svelte';
@@ -65,6 +69,7 @@
 	let rightMissingSide = $state(false);
 	let selectionOpen = $state(false);
 	let selectedByHunk = $state<Record<string, number[]>>({});
+	let confirmDiscardOpen = $state(false);
 
 	const editable = $derived(diffEditable(base));
 	const language = $derived(languageForPath(path));
@@ -207,6 +212,7 @@
 			leftMissingSide = nextLeftMissing;
 			rightMissingSide = nextRightMissing;
 			hunks = nextHunks;
+			if (base.kind === 'unstaged') restoreSelectionFromStore();
 		} catch (e) {
 			if (seq !== loadSeq) return;
 			// A silent refresh keeps the last rendered content instead of
@@ -285,6 +291,7 @@
 	const selectedTotal = $derived(
 		Object.values(selectedByHunk).reduce((sum, lines) => sum + lines.length, 0),
 	);
+	const primaryBlocks = $derived<HunkSelectionBlock[]>(blocksByFile[0]?.blocks ?? []);
 
 	function selectionKey(filePath: string, hunkIndex: number): string {
 		return `${filePath}:${hunkIndex}`;
@@ -292,6 +299,43 @@
 
 	function selectedFor(filePath: string, hunkIndex: number): number[] {
 		return selectedByHunk[selectionKey(filePath, hunkIndex)] ?? [];
+	}
+
+	/** Restore the shared partial selection of an unstaged diff after reload. */
+	function restoreSelectionFromStore(): void {
+		const entries = partialSelection.forPath(conn, path);
+		if (entries.length === 0) {
+			selectedByHunk = {};
+			return;
+		}
+		const blocks = primaryBlocks;
+		const next: Record<string, number[]> = {};
+		for (const entry of entries) {
+			const block = blocks.find((item) => item.hunkIndex === entry.hunkIndex);
+			if (!block) continue;
+			const lines =
+				entry.lines === null
+					? [...block.selectable]
+					: entry.lines.filter((index) => block.selectable.includes(index));
+			if (lines.length === 0) continue;
+			next[selectionKey(path, entry.hunkIndex)] = lines;
+		}
+		selectedByHunk = next;
+	}
+
+	/** Mirror the unstaged selection into the shared commit partial selection. */
+	function syncPartialSelection(): void {
+		if (base.kind !== 'unstaged') return;
+		partialSelection.set(
+			conn,
+			path,
+			partialEntriesFromSelection(path, primaryBlocks, selectedByHunk),
+		);
+	}
+
+	function clearSelection(): void {
+		selectedByHunk = {};
+		if (base.kind === 'unstaged') partialSelection.clear(conn, path);
 	}
 
 	function toggleLine(
@@ -307,6 +351,7 @@
 		if (next.length > 0) updated[key] = next;
 		else delete updated[key];
 		selectedByHunk = updated;
+		syncPartialSelection();
 	}
 
 	function toggleBlock(filePath: string, hunkIndex: number, selectable: number[]): void {
@@ -317,6 +362,7 @@
 		if (next.length > 0) updated[key] = next;
 		else delete updated[key];
 		selectedByHunk = updated;
+		syncPartialSelection();
 	}
 
 	function blockSelected(filePath: string, hunkIndex: number, selectable: number[]): boolean {
@@ -324,11 +370,15 @@
 		return selectable.length > 0 && selectable.every((index) => current.includes(index));
 	}
 
-	async function stageSelection(): Promise<void> {
-		if (busy || !selectableSide || selectedTotal === 0) return;
-		const unstage = base.kind === 'staged';
-		const entries: Array<{ filePath: string; hunkIndex: number; lines: number[]; all: boolean }> =
-			[];
+	interface SelectionEntry {
+		filePath: string;
+		hunkIndex: number;
+		lines: number[];
+		all: boolean;
+	}
+
+	function collectSelectedEntries(): SelectionEntry[] {
+		const entries: SelectionEntry[] = [];
 		for (const { file, blocks } of blocksByFile) {
 			for (const block of blocks) {
 				const selected = selectedFor(file.path, block.hunkIndex);
@@ -345,6 +395,13 @@
 		}
 		// Highest hunk first keeps earlier hunk indices stable as patches apply.
 		entries.sort((a, b) => b.hunkIndex - a.hunkIndex);
+		return entries;
+	}
+
+	async function stageSelection(): Promise<void> {
+		if (busy || !selectableSide || selectedTotal === 0) return;
+		const unstage = base.kind === 'staged';
+		const entries = collectSelectedEntries();
 		try {
 			for (const entry of entries) {
 				if (entry.all) {
@@ -365,7 +422,7 @@
 					});
 				}
 			}
-			selectedByHunk = {};
+			clearSelection();
 			await load();
 		} catch (e) {
 			toasts.error(
@@ -373,6 +430,50 @@
 				e instanceof Error ? e.message : undefined,
 			);
 		}
+	}
+
+	async function discardSelection(): Promise<void> {
+		confirmDiscardOpen = false;
+		if (busy || base.kind !== 'unstaged' || selectedTotal === 0) return;
+		const entries = collectSelectedEntries();
+		try {
+			for (const entry of entries) {
+				if (entry.all) {
+					await gitActions.runGitAction({
+						action: 'discard.hunk',
+						params: { path: entry.filePath, hunkIndex: String(entry.hunkIndex) },
+						directory: conn || undefined,
+					});
+				} else {
+					await gitActions.runGitAction({
+						action: 'discard.lines',
+						params: {
+							path: entry.filePath,
+							hunkIndex: String(entry.hunkIndex),
+							lines: serializeHunkLines(entry.lines),
+						},
+						directory: conn || undefined,
+					});
+				}
+			}
+			clearSelection();
+			await load();
+		} catch (e) {
+			toasts.error(t('page.ide.discardSelected'), e instanceof Error ? e.message : undefined);
+		}
+	}
+
+	function takeOriginalSelection(): void {
+		if (busy || base.kind !== 'unstaged' || originalMissing || selectedTotal === 0) return;
+		const tab = ide.tabs.find((entry) => entry.conn === conn && entry.path === path);
+		const current = tab && !tab.loading ? tab.content : modifiedText;
+		const next = takeOriginalText(current, primaryBlocks, selectedByHunk, path);
+		if (next === current) return;
+		ide.updateContent(path, next, conn);
+		ide.pinDiff(diffKey);
+		modifiedText = next;
+		clearSelection();
+		toasts.success(t('page.ide.takeOriginalSelected'));
 	}
 </script>
 
@@ -464,6 +565,25 @@
 				</div>
 				<div class="flex items-center gap-2 border-t border-border px-3 py-1">
 					<span class="flex-1"></span>
+					{#if base.kind === 'unstaged'}
+						<Button
+							size="sm"
+							variant="ghost"
+							disabled={busy || selectedTotal === 0 || originalMissing}
+							title={t('page.ide.takeOriginalSelectedHint')}
+							onclick={takeOriginalSelection}
+						>
+							{t('page.ide.takeOriginalSelected')}
+						</Button>
+						<Button
+							size="sm"
+							variant="ghost"
+							disabled={busy || selectedTotal === 0}
+							onclick={() => (confirmDiscardOpen = true)}
+						>
+							{t('page.ide.discardSelected')}
+						</Button>
+					{/if}
 					<Button
 						size="sm"
 						variant="outline"
@@ -547,3 +667,20 @@
 		{/if}
 	</div>
 </div>
+
+<Dialog
+	open={confirmDiscardOpen}
+	title={t('page.ide.discardSelectedTitle')}
+	description={t('page.ide.discardSelectedDesc', { path })}
+	onclose={() => (confirmDiscardOpen = false)}
+>
+	<div></div>
+	{#snippet footer()}
+		<Button size="sm" variant="ghost" onclick={() => (confirmDiscardOpen = false)}>
+			{t('common.cancel')}
+		</Button>
+		<Button size="sm" variant="destructive" disabled={busy} onclick={() => void discardSelection()}>
+			{t('page.ide.discardSelected')}
+		</Button>
+	{/snippet}
+</Dialog>

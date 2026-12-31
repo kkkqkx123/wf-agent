@@ -138,13 +138,17 @@ export function commitBlocker(input: {
 	unresolvedConflicts: readonly string[];
 	busy: boolean;
 	amend: boolean;
+	/** Paths carrying a partial (hunk/line) selection; treated as selected. */
+	partialPaths?: readonly string[];
 }): CommitBlocker | null {
 	if (input.busy) return 'busy';
 	if (input.unresolvedConflicts.length > 0) return 'unresolved-conflicts';
 	if (input.amend && input.mode === 'select') return 'amend-requires-index';
 	const paths = new Set(input.files.map((file) => file.path));
 	if (input.mode === 'select') {
-		if (!input.selected.some((path) => paths.has(path))) return 'no-selection';
+		const hasSelected = input.selected.some((path) => paths.has(path));
+		const hasPartial = (input.partialPaths ?? []).some((path) => paths.has(path));
+		if (!hasSelected && !hasPartial) return 'no-selection';
 	} else {
 		const staged = input.files.filter((file) => !isConflictedFile(file) && hasStaged(file));
 		if (staged.length === 0) return 'nothing-staged';
@@ -158,10 +162,22 @@ export interface CommitRequest {
 	params: Record<string, string>;
 }
 
+/** One partial (hunk or line) commit selection inside a file. */
+export interface PartialSelectionEntry {
+	hunkIndex: number;
+	/** null selects the whole hunk; otherwise sorted line indexes in the hunk. */
+	lines: number[] | null;
+}
+
 /**
  * Build the unified action request for the commit card. Selection mode
  * commits only the checked paths through the backend temporary index;
  * index mode commits the real index. Amend only exists for the index.
+ *
+ * In selection mode a path with partial entries contributes only those hunks
+ * or lines via the `selection` JSON parameter; other selected paths stay
+ * whole-file. Partial paths are included even when their file checkbox is
+ * unchecked, because checking changes in the diff already expresses intent.
  */
 export function buildCommitRequest(input: {
 	mode: CommitViewMode;
@@ -171,6 +187,7 @@ export function buildCommitRequest(input: {
 	amend: boolean;
 	signoff: boolean;
 	noVerify: boolean;
+	partial?: Readonly<Record<string, readonly PartialSelectionEntry[]>>;
 }): CommitRequest | null {
 	const message = input.message.trim();
 	if (!message) return null;
@@ -183,9 +200,38 @@ export function buildCommitRequest(input: {
 	}
 	if (input.mode === 'index') return { action: 'commit', params };
 	const paths = new Set(input.files.map((file) => file.path));
-	const selected = input.selected.filter((path) => paths.has(path));
-	if (selected.length === 0) return null;
-	params.paths = selected.join('\n');
+	const partial = input.partial ?? {};
+	const ordered: string[] = [];
+	for (const path of input.selected) {
+		if (paths.has(path) && !ordered.includes(path)) ordered.push(path);
+	}
+	for (const [path, entries] of Object.entries(partial)) {
+		if (!paths.has(path)) continue;
+		if (!entries || entries.length === 0) continue;
+		if (!ordered.includes(path)) ordered.push(path);
+	}
+	if (ordered.length === 0) return null;
+	const rows: Array<{ path: string; hunkIndex?: number; lines?: string }> = [];
+	for (const path of ordered) {
+		const entries = partial[path] ?? [];
+		if (entries.length === 0) {
+			rows.push({ path });
+			continue;
+		}
+		for (const entry of entries) {
+			const row: { path: string; hunkIndex?: number; lines?: string } = {
+				path,
+				hunkIndex: entry.hunkIndex,
+			};
+			if (entry.lines !== null && entry.lines.length > 0) {
+				row.lines = serializeHunkLines(entry.lines);
+			}
+			rows.push(row);
+		}
+	}
+	const hasPartial = ordered.some((path) => (partial[path]?.length ?? 0) > 0);
+	if (hasPartial) params.selection = JSON.stringify(rows);
+	else params.paths = ordered.join('\n');
 	return { action: 'commit.direct', params };
 }
 

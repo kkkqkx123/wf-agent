@@ -1133,5 +1133,10 @@
 	"page.events.typeFilter": "事件类型",
 	"page.templateDetail.sendWebhook": "发送测试 Webhook",
 	"page.templateDetail.webhookFireFailed": "Webhook 投递失败",
-	"page.templateDetail.webhookFired": "Webhook 已投递（{fireId}）"
+	"page.templateDetail.webhookFired": "Webhook 已投递（{fireId}）",
+	"page.ide.discardSelected": "丢弃所选",
+	"page.ide.discardSelectedTitle": "丢弃所选改动",
+	"page.ide.discardSelectedDesc": "丢弃 {path} 中选中的改动？该操作无法撤销。",
+	"page.ide.takeOriginalSelected": "取回左侧改动",
+	"page.ide.takeOriginalSelectedHint": "将左侧内容写入工作文件，可撤销且不自动保存"
 }

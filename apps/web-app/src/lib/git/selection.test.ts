@@ -412,3 +412,125 @@ describe('diff hunk selection', () => {
 		expect(serializeHunkLines([])).toBe('');
 	});
 });
+
+describe('partial selection commit', () => {
+	const files = [file('a.ts', '.', 'M'), file('b.ts', '.', 'M'), file('new.ts', '?', '?')];
+
+	it('keeps whole-file paths when no partial entries exist', () => {
+		const request = buildCommitRequest({
+			mode: 'select',
+			message: 'msg',
+			selected: ['a.ts'],
+			files,
+			amend: false,
+			signoff: false,
+			noVerify: false,
+		});
+		expect(request).toEqual({ action: 'commit.direct', params: { message: 'msg', paths: 'a.ts' } });
+	});
+
+	it('emits a selection array mixing whole files, hunks and lines', () => {
+		const request = buildCommitRequest({
+			mode: 'select',
+			message: 'msg',
+			selected: ['a.ts'],
+			files,
+			amend: false,
+			signoff: false,
+			noVerify: false,
+			partial: {
+				'a.ts': [{ hunkIndex: 1, lines: [2, 0] }],
+				'b.ts': [
+					{ hunkIndex: 0, lines: null },
+					{ hunkIndex: 2, lines: [3] },
+				],
+			},
+		});
+		expect(request?.action).toBe('commit.direct');
+		expect(request?.params.paths).toBeUndefined();
+		expect(JSON.parse(request?.params.selection ?? '[]')).toEqual([
+			{ path: 'a.ts', hunkIndex: 1, lines: '0,2' },
+			{ path: 'b.ts', hunkIndex: 0 },
+			{ path: 'b.ts', hunkIndex: 2, lines: '3' },
+		]);
+	});
+
+	it('includes partial paths even when their file checkbox is unchecked', () => {
+		const request = buildCommitRequest({
+			mode: 'select',
+			message: 'msg',
+			selected: [],
+			files,
+			amend: false,
+			signoff: false,
+			noVerify: false,
+			partial: { 'b.ts': [{ hunkIndex: 0, lines: null }] },
+		});
+		expect(JSON.parse(request?.params.selection ?? '[]')).toEqual([{ path: 'b.ts', hunkIndex: 0 }]);
+	});
+
+	it('ignores partial entries for unknown paths and keeps index mode untouched', () => {
+		expect(
+			buildCommitRequest({
+				mode: 'select',
+				message: 'msg',
+				selected: [],
+				files,
+				amend: false,
+				signoff: false,
+				noVerify: false,
+				partial: { 'gone.ts': [{ hunkIndex: 0, lines: null }] },
+			}),
+		).toBeNull();
+		expect(
+			buildCommitRequest({
+				mode: 'index',
+				message: 'msg',
+				selected: [],
+				files,
+				amend: false,
+				signoff: false,
+				noVerify: false,
+				partial: { 'a.ts': [{ hunkIndex: 0, lines: null }] },
+			}),
+		).toEqual({ action: 'commit', params: { message: 'msg' } });
+	});
+
+	it('treats partial paths as selected for the commit blocker', () => {
+		expect(
+			commitBlocker({
+				mode: 'select',
+				message: 'msg',
+				selected: [],
+				files,
+				unresolvedConflicts: [],
+				busy: false,
+				amend: false,
+			}),
+		).toBe('no-selection');
+		expect(
+			commitBlocker({
+				mode: 'select',
+				message: 'msg',
+				selected: [],
+				files,
+				unresolvedConflicts: [],
+				busy: false,
+				amend: false,
+				partialPaths: ['a.ts'],
+			}),
+		).toBeNull();
+		expect(
+			commitBlocker({
+				mode: 'select',
+				message: 'msg',
+				selected: [],
+				files,
+				unresolvedConflicts: [],
+				busy: false,
+				amend: false,
+				partialPaths: ['gone.ts'],
+			}),
+		).toBe('no-selection');
+	});
+});

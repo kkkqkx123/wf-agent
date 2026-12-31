@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { SvelteSet } from 'svelte/reactivity';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Checkbox from '#lib/ui/components/Checkbox.svelte';
@@ -33,18 +33,31 @@
 		type ChangeGroupId,
 		type CommitBlocker,
 		type CommitViewMode,
+		type PartialSelectionEntry,
 		type SyncAction,
 	} from '#lib/git/selection';
 	import { commitRowClass, fileRowClass, markerClass } from '#lib/git/tone';
+	import { assignGraphLanes } from '#lib/git/graph';
+	import { idePanelKeyAction, isEditableKeyTarget, nextRowIndex } from '#lib/git/ide-keys';
+	import { partialSelection } from '#lib/git/partial-selection.svelte';
+	import {
+		readBranchPrefs,
+		toggleFavorite,
+		toggleTrunk,
+		writeBranchPrefs,
+		type BranchPrefs,
+	} from '#lib/git/branch-prefs';
+	import { relativeTimeText } from '#lib/git/log';
 	import type {
 		AuthorEntry,
 		BranchEntry,
 		CommitEntry,
+		CommitFileEntry,
 		GitFile,
 		RegistryEntry,
 		StashEntry,
 	} from '#lib/services/git';
-	import { discoverRepos, getPushPreview, getStatus } from '#lib/services/git';
+	import { discoverRepos, getCommitFiles, getPushPreview, getStatus } from '#lib/services/git';
 	import type { DiffTarget } from '#lib/ide/diff-tabs';
 	import { isConflictedFile, isUntrackedFile } from '#lib/utils/git-badges';
 	import { addBackgroundConnection, setDirectory } from '#lib/api/workspace';
@@ -55,7 +68,7 @@
 	import { branchWebUrl, openWebUrl } from '#lib/git/links';
 	import { parseGitError } from '#lib/git/errors';
 	import { suggestCommitMessage } from '#lib/services/git';
-	import { t } from '#lib/i18n';
+	import { currentLocale, t } from '#lib/i18n';
 
 	interface Props {
 		onViewFileDiff?: (target: DiffTarget & { conn?: IdeConn }) => void;
@@ -188,6 +201,9 @@
 	let amend = $state(false);
 	let amendBackup: string | null = null;
 	let lastOperationDraft = $state<string | null>(null);
+	let historyIndex = $state(-1);
+	let historyDraft: string | null = null;
+	const messageHistory = $derived((refs?.myMessages ?? []).slice(0, 6));
 
 	$effect(() => {
 		const next = panelConn;
@@ -198,6 +214,8 @@
 		amend = false;
 		amendBackup = null;
 		lastOperationDraft = null;
+		historyIndex = -1;
+		historyDraft = null;
 	});
 
 	$effect(() => {
@@ -315,12 +333,26 @@
 		}
 		previousFiles = currentFiles;
 		selectionSeeded = true;
+		partialSelection.prune(
+			conn,
+			currentFiles.map((file) => file.path),
+		);
 	});
 
 	const selectedSet = $derived(new SvelteSet(selectedPaths));
 	const groups = $derived(groupChangeFiles(files, viewMode));
 	const collapsedGroups = new SvelteSet<ChangeGroupId>();
 	const collapsedDirs = new SvelteSet<string>();
+	const partialMap = $derived.by(() => {
+		const out: Record<string, PartialSelectionEntry[]> = {};
+		for (const path of partialSelection.pathsFor(panelConn)) {
+			const entries = partialSelection.forPath(panelConn, path);
+			if (entries.length > 0) out[path] = entries;
+		}
+		return out;
+	});
+	const partialPaths = $derived(Object.keys(partialMap));
+	const hasLocalChanges = $derived(files.length > 0);
 	const blocker = $derived(
 		commitBlocker({
 			mode: viewMode,
@@ -330,8 +362,250 @@
 			unresolvedConflicts: unresolved,
 			busy,
 			amend,
+			partialPaths,
 		}),
 	);
+
+	interface PanelRow {
+		key: string;
+		kind: 'file' | 'dir';
+		groupId: ChangeGroupId;
+		file?: GitFile;
+		dirPath?: string;
+	}
+	const panelRows = $derived.by((): PanelRow[] => {
+		const rows: PanelRow[] = [];
+		for (const group of groups) {
+			if (collapsedGroups.has(group.id)) continue;
+			for (const entry of changeTreeEntries(group.files, listLayout, collapsedDirs)) {
+				if (entry.kind === 'dir') {
+					rows.push({
+						key: `${group.id}:d:${entry.path}`,
+						kind: 'dir',
+						groupId: group.id,
+						dirPath: entry.path,
+					});
+				} else {
+					rows.push({
+						key: `${group.id}:f:${entry.file.path}`,
+						kind: 'file',
+						groupId: group.id,
+						file: entry.file,
+					});
+				}
+			}
+		}
+		return rows;
+	});
+	let activeRowKey = $state<string | null>(null);
+	let panelRoot = $state<HTMLDivElement | null>(null);
+	const activeRowIndex = $derived(panelRows.findIndex((row) => row.key === activeRowKey));
+
+	$effect(() => {
+		const element = panelRoot;
+		if (!element) return;
+		const handleKeydown = (event: KeyboardEvent): void => onPanelKeydown(event);
+		const handleMousedown = (event: MouseEvent): void => {
+			if (event.target === element) element.focus();
+		};
+		element.addEventListener('keydown', handleKeydown);
+		element.addEventListener('mousedown', handleMousedown);
+		return () => {
+			element.removeEventListener('keydown', handleKeydown);
+			element.removeEventListener('mousedown', handleMousedown);
+		};
+	});
+	function panelDialogOpen(): boolean {
+		return (
+			branchOpen ||
+			confirmRequest !== null ||
+			newBranchTarget !== null ||
+			worktreeTarget !== null ||
+			worktreeChoice !== null ||
+			pushDialog !== null ||
+			pullDialog ||
+			syncDialog ||
+			stashDialogOpen ||
+			renameBranchTarget !== null ||
+			dirtyCheckout !== null
+		);
+	}
+
+	async function moveActiveRow(delta: 1 | -1): Promise<void> {
+		const index = nextRowIndex(activeRowIndex, panelRows.length, delta);
+		const row = panelRows[index];
+		if (!row) return;
+		activeRowKey = row.key;
+		await tick();
+		const element = panelRoot?.querySelector<HTMLElement>(
+			`[data-git-row="${CSS.escape(row.key)}"]`,
+		);
+		element?.scrollIntoView({ block: 'nearest' });
+		element?.focus({ preventScroll: true });
+	}
+
+	async function toggleActiveRow(): Promise<void> {
+		const row = panelRows.find((entry) => entry.key === activeRowKey) ?? panelRows[activeRowIndex];
+		if (!row) return;
+		if (row.kind === 'dir') {
+			toggleDir(row.dirPath ?? '');
+			return;
+		}
+		if (!row.file) return;
+		if (viewMode === 'select') {
+			selectedPaths = toggleSelectedPath(selectedPaths, row.file.path);
+			return;
+		}
+		if (isConflictedFile(row.file)) return;
+		await act('stage.toggle', { path: row.file.path });
+	}
+
+	function openActiveRow(): void {
+		const row = panelRows.find((entry) => entry.key === activeRowKey) ?? panelRows[activeRowIndex];
+		if (!row) return;
+		if (row.kind === 'dir') {
+			toggleDir(row.dirPath ?? '');
+			return;
+		}
+		if (row.file) openChangeDiff(row.groupId, row.file);
+	}
+
+	function discardActiveRow(): void {
+		const row = panelRows.find((entry) => entry.key === activeRowKey) ?? panelRows[activeRowIndex];
+		if (!row || row.kind !== 'file' || !row.file) return;
+		if (isConflictedFile(row.file)) return;
+		requestDiscard(row.groupId, row.file);
+	}
+
+	function onPanelKeydown(event: KeyboardEvent): void {
+		const target = event.target as HTMLElement | null;
+		const inRow = target?.closest?.('[data-git-row]') != null;
+		if (target !== panelRoot && !inRow) return;
+		const action = idePanelKeyAction({
+			key: event.key,
+			metaKey: event.metaKey,
+			ctrlKey: event.ctrlKey,
+			altKey: event.altKey,
+			shiftKey: event.shiftKey,
+			editableTarget: isEditableKeyTarget(event.target),
+			dialogOpen: panelDialogOpen(),
+		});
+		if (!action) return;
+		if (action.kind === 'move') {
+			event.preventDefault();
+			void moveActiveRow(action.delta);
+			return;
+		}
+		if (action.kind === 'toggle') {
+			event.preventDefault();
+			void toggleActiveRow();
+			return;
+		}
+		if (action.kind === 'open') {
+			event.preventDefault();
+			openActiveRow();
+			return;
+		}
+		if (action.kind === 'discard') {
+			event.preventDefault();
+			discardActiveRow();
+			return;
+		}
+		if (action.kind === 'refresh') {
+			event.preventDefault();
+			void ide.refreshGit(panelConn);
+			return;
+		}
+		activeRowKey = null;
+	}
+
+	interface CommitCardState {
+		commit: CommitEntry;
+		x: number;
+		y: number;
+	}
+	let commitCard = $state<CommitCardState | null>(null);
+	let commitFilesCache = $state<Record<string, CommitFileEntry[]>>({});
+	let commitFilesLoading = $state<Record<string, boolean>>({});
+	let commitFilesFailed = $state<Record<string, boolean>>({});
+
+	function commitCardKey(id: string): string {
+		return `${panelConn}\n${id}`;
+	}
+
+	async function loadCommitCardFiles(id: string): Promise<void> {
+		const key = commitCardKey(id);
+		if (commitFilesCache[key] || commitFilesLoading[key] || commitFilesFailed[key]) return;
+		commitFilesLoading = { ...commitFilesLoading, [key]: true };
+		try {
+			const rows = await getCommitFiles(id, panelConn || undefined);
+			commitFilesCache = { ...commitFilesCache, [key]: rows };
+		} catch {
+			commitFilesFailed = { ...commitFilesFailed, [key]: true };
+		} finally {
+			const next = { ...commitFilesLoading };
+			delete next[key];
+			commitFilesLoading = next;
+		}
+	}
+
+	function openCommitCard(event: Event, commit: CommitEntry): void {
+		const rect = (event.currentTarget as HTMLElement).getBoundingClientRect();
+		const width = 320;
+		const maxLeft = typeof window === 'undefined' ? rect.left : window.innerWidth - width - 8;
+		const maxTop = typeof window === 'undefined' ? rect.bottom : window.innerHeight - 220;
+		commitCard = {
+			commit,
+			x: Math.max(8, Math.min(rect.left, maxLeft)),
+			y: Math.max(8, Math.min(rect.bottom + 4, maxTop)),
+		};
+		void loadCommitCardFiles(commit.id);
+	}
+
+	function closeCommitCard(): void {
+		commitCard = null;
+	}
+
+	function commitBadges(commit: CommitEntry): Array<{ label: string; tone: string }> {
+		const out: Array<{ label: string; tone: string }> = [];
+		if (commit.refs.headBranch) out.push({ label: commit.refs.headBranch, tone: 'text-warning' });
+		else if (commit.refs.head)
+			out.push({ label: t('domain.git.view.headRef'), tone: 'text-warning' });
+		const local = commit.refs.localBranches.filter((name) => name !== commit.refs.headBranch);
+		if (local[0] && out.length < 2) out.push({ label: local[0], tone: 'text-info' });
+		const tag = commit.refs.tags[0];
+		if (tag && out.length < 2) out.push({ label: tag, tone: 'text-success' });
+		return out.slice(0, 2);
+	}
+
+	const recentCommits = $derived(commits.slice(0, 8));
+	const laneTones = ['text-info', 'text-success', 'text-warning', 'text-destructive'];
+	const recentLanes = $derived(
+		assignGraphLanes(recentCommits.map((commit) => ({ id: commit.id, parents: commit.parents })))
+			.rows,
+	);
+	const recentLaneById = $derived(new Map(recentLanes.map((row) => [row.id, row] as const)));
+
+	let branchPrefs = $state<BranchPrefs>({ favorites: [], trunk: null });
+	$effect(() => {
+		const root = meta?.root ?? '';
+		branchPrefs = readBranchPrefs(root);
+	});
+	let renameBranchTarget = $state<{ from: string; name: string } | null>(null);
+	let dirtyCheckout = $state<{ branch: BranchEntry } | null>(null);
+
+	function updateBranchPrefs(next: BranchPrefs): void {
+		branchPrefs = next;
+		writeBranchPrefs(meta?.root ?? '', next);
+	}
+
+	function toggleFavoriteBranch(branch: BranchEntry): void {
+		updateBranchPrefs(toggleFavorite(branchPrefs, branch.name));
+	}
+
+	function toggleTrunkBranch(branch: BranchEntry): void {
+		updateBranchPrefs(toggleTrunk(branchPrefs, branch.name));
+	}
 
 	let branchOpen = $state(false);
 	let branchFilter = $state('');
@@ -339,9 +613,18 @@
 	const filteredBranchGroups = $derived.by(() => {
 		const needle = branchFilter.trim().toLowerCase();
 		const match = (name: string): boolean => needle === '' || name.toLowerCase().includes(needle);
+		const favorites: BranchEntry[] = [];
+		const local: BranchEntry[] = [];
+		for (const branch of branchGroups.local.filter((entry) => match(entry.name))) {
+			if (branchPrefs.favorites.includes(branch.name)) favorites.push(branch);
+			else local.push(branch);
+		}
 		return {
-			recent: branchGroups.recent.filter((branch) => match(branch.name)),
-			local: branchGroups.local.filter((branch) => match(branch.name)),
+			favorites,
+			recent: branchGroups.recent
+				.filter((branch) => match(branch.name))
+				.filter((branch) => !branchPrefs.favorites.includes(branch.name)),
+			local,
 			remote: branchGroups.remote.filter((branch) => match(branch.name)),
 			tags: branchGroups.tags.filter((tag) => match(tag.name)),
 		};
@@ -403,11 +686,22 @@
 	): Promise<GitActionOutcome | null> {
 		actionError = null;
 		try {
-			return await gitActions.runGitAction({
+			const outcome = await gitActions.runGitAction({
 				action,
 				params,
 				directory: panelConn || undefined,
 			});
+			const path = params.path;
+			if (
+				outcome !== null &&
+				path &&
+				(action.startsWith('stage.') ||
+					action.startsWith('unstage.') ||
+					action.startsWith('discard'))
+			) {
+				partialSelection.clear(panelConn, path);
+			}
+			return outcome;
 		} catch (e) {
 			actionError = e instanceof Error ? e.message : String(e);
 			return null;
@@ -516,13 +810,16 @@
 			amend,
 			signoff,
 			noVerify,
+			partial: partialMap,
 		});
 		if (!request) return;
 		const ok = await act(request.action, request.params);
 		if (ok === null) return;
+		partialSelection.clearPaths(panelConn, [...new Set([...selectedPaths, ...partialPaths])]);
 		message = '';
 		amend = false;
 		amendBackup = null;
+		resetMessageHistory();
 		if (andPush) await openPush(false);
 	}
 
@@ -543,6 +840,52 @@
 	function applyTemplate(): void {
 		const template = refs?.messageTemplate ?? '';
 		if (template) message = template;
+	}
+
+	function resetMessageHistory(): void {
+		historyIndex = -1;
+		historyDraft = null;
+	}
+
+	function browseMessageHistory(direction: 1 | -1): void {
+		const rows = messageHistory;
+		if (rows.length === 0) return;
+		if (direction > 0) {
+			if (historyIndex === -1) historyDraft = message;
+			if (historyIndex + 1 >= rows.length) return;
+			historyIndex += 1;
+			message = rows[historyIndex] ?? '';
+			return;
+		}
+		if (historyIndex < 0) return;
+		historyIndex -= 1;
+		if (historyIndex < 0) {
+			if (historyDraft !== null) message = historyDraft;
+			historyDraft = null;
+			return;
+		}
+		message = rows[historyIndex] ?? '';
+	}
+
+	function onMessageKeydown(event: KeyboardEvent): void {
+		const element = event.currentTarget as HTMLTextAreaElement;
+		if (event.key === 'Escape' && historyIndex >= 0) {
+			event.preventDefault();
+			const draft = historyDraft;
+			resetMessageHistory();
+			if (draft !== null) message = draft;
+			return;
+		}
+		if (element.selectionStart !== element.selectionEnd) return;
+		if (event.key === 'ArrowUp' && (element.selectionStart === 0 || message === '')) {
+			event.preventDefault();
+			browseMessageHistory(1);
+			return;
+		}
+		if (event.key === 'ArrowDown' && historyIndex >= 0) {
+			event.preventDefault();
+			browseMessageHistory(-1);
+		}
 	}
 
 	function historyMenuItems(): MenuItem[] {
@@ -769,14 +1112,66 @@
 
 	function checkoutBranch(branch: BranchEntry): void {
 		branchOpen = false;
+		if (branch.current) return;
+		if (hasLocalChanges) {
+			dirtyCheckout = { branch };
+			return;
+		}
+		void performCheckout(branch, false);
+	}
+
+	async function performCheckout(branch: BranchEntry, stashFirst: boolean): Promise<void> {
+		dirtyCheckout = null;
+		if (stashFirst) {
+			const stashed = await act('stash.push', { include_untracked: 'true' });
+			if (stashed === null) return;
+		}
 		if (branch.remote) {
-			void act('remote-branch.checkout', {
+			await act('remote-branch.checkout', {
 				remote: remoteOf(branch),
 				branch: remoteShort(branch),
 			});
 		} else {
-			void act('branch.checkout', { branch: branch.name });
+			await act('branch.checkout', { branch: branch.name });
 		}
+	}
+
+	function openRenameBranch(branch: BranchEntry): void {
+		branchOpen = false;
+		renameBranchTarget = { from: branch.name, name: branch.name };
+	}
+
+	async function confirmRenameBranch(): Promise<void> {
+		const target = renameBranchTarget;
+		const to = target?.name.trim() ?? '';
+		if (!target || !to || to === target.from || busy) return;
+		renameBranchTarget = null;
+		const outcome = await act('branch.rename', { from: target.from, to });
+		if (outcome === null) return;
+		const next: BranchPrefs = {
+			favorites: branchPrefs.favorites.map((name) => (name === target.from ? to : name)),
+			trunk: branchPrefs.trunk === target.from ? to : branchPrefs.trunk,
+		};
+		updateBranchPrefs(next);
+	}
+
+	function copyBranchName(branch: BranchEntry): void {
+		branchOpen = false;
+		void copyPlainText(branch.name).then((ok) => {
+			if (ok) toasts.success(t('common.copied'));
+			else toasts.error(t('common.copyFailed'), t('common.copyFailedDetail'));
+		});
+	}
+
+	function requestWorktreeRemove(path: string): void {
+		confirmRequest = {
+			title: t('domain.git.view.worktreeRemoveTitle'),
+			description: t('domain.git.view.worktreeRemoveDesc', { path }),
+			confirmLabel: t('domain.git.view.worktreeRemove'),
+			action: 'worktree.remove',
+			params: { path },
+			danger: true,
+		};
 	}
 
 	function mergeBranch(branch: BranchEntry): void {
@@ -973,6 +1368,33 @@
 				},
 			});
 		}
+		items.push({
+			id: 'copy-name',
+			label: t('domain.git.view.branchCopyName'),
+			onselect: () => copyBranchName(branch),
+		});
+		if (!branch.remote) {
+			items.push({
+				id: 'favorite',
+				label: branchPrefs.favorites.includes(branch.name)
+					? t('domain.git.view.branchFavoriteRemove')
+					: t('domain.git.view.branchFavoriteAdd'),
+				onselect: () => toggleFavoriteBranch(branch),
+			});
+			items.push({
+				id: 'trunk',
+				label:
+					branchPrefs.trunk === branch.name
+						? t('domain.git.view.branchTrunkUnpin')
+						: t('domain.git.view.branchTrunkPin'),
+				onselect: () => toggleTrunkBranch(branch),
+			});
+			items.push({
+				id: 'rename',
+				label: t('domain.git.view.branchRename'),
+				onselect: () => openRenameBranch(branch),
+			});
+		}
 		if (!branch.current) {
 			items.push({
 				id: 'checkout',
@@ -1154,6 +1576,9 @@
 		>
 			<Icon name="git-branch" size="xs" class="shrink-0 text-muted-foreground" />
 			<span class="min-w-0 flex-1 truncate">{branch.name}</span>
+			{#if branchPrefs.trunk === branch.name}
+				<span class="text-micro text-info">{t('domain.git.view.branchTrunkBadge')}</span>
+			{/if}
 			{#if branch.current}
 				<span class="text-micro text-warning">{t('domain.git.view.current')}</span>
 			{/if}
@@ -1161,6 +1586,18 @@
 				<span class="text-micro text-destructive">{t('domain.git.view.upstreamGone')}</span>
 			{/if}
 		</button>
+		{#if !branch.remote}
+			<IconButton
+				icon="star"
+				label={branchPrefs.favorites.includes(branch.name)
+					? t('domain.git.view.branchFavoriteRemove')
+					: t('domain.git.view.branchFavoriteAdd')}
+				compact
+				iconSize="sm"
+				active={branchPrefs.favorites.includes(branch.name)}
+				onclick={() => toggleFavoriteBranch(branch)}
+			/>
+		{/if}
 		<DropdownMenu
 			items={branchMenuItems(branch)}
 			label={t('domain.git.view.branchActions', { branch: branch.name })}
@@ -1169,7 +1606,7 @@
 	</div>
 {/snippet}
 
-<div class="flex min-h-0 flex-1 flex-col">
+<div bind:this={panelRoot} tabindex="-1" class="flex min-h-0 flex-1 flex-col outline-none">
 	<div class="flex items-center gap-1 border-b border-border px-2 py-1">
 		<span class="min-w-0 flex-1 truncate text-caption font-medium">
 			{t('domain.git.view.title')}
@@ -1348,7 +1785,10 @@
 		/>
 	</div>
 
-	<div class="min-h-0 flex-1 overflow-y-auto pb-2 [scrollbar-gutter:stable]">
+	<div
+		class="min-h-0 flex-1 overflow-y-auto pb-2 [scrollbar-gutter:stable]"
+		title={t('domain.git.view.keyboardHint')}
+	>
 		{#if !shard.loaded && shard.loading}
 			<p class="px-3 py-2 text-caption text-muted-foreground">{t('common.loading')}</p>
 		{:else if !meta && shard.loaded}
@@ -1458,10 +1898,17 @@
 								{#if entry.kind === 'dir'}
 									<button
 										type="button"
-										class="flex w-full cursor-pointer items-center gap-1 rounded-md py-0.5 pr-2 text-left text-caption text-muted-foreground hover:bg-[hsl(var(--state-hover))]"
+										data-git-row={`${group.id}:d:${entry.path}`}
+										class="flex w-full cursor-pointer items-center gap-1 rounded-md py-0.5 pr-2 text-left text-caption text-muted-foreground hover:bg-[hsl(var(--state-hover))] {activeRowKey ===
+										`${group.id}:d:${entry.path}`
+											? 'bg-[hsl(var(--state-hover))]'
+											: ''}"
 										style="padding-left: {8 + entry.depth * 12}px"
 										aria-expanded={!collapsedDirs.has(entry.path)}
-										onclick={() => toggleDir(entry.path)}
+										onclick={() => {
+											activeRowKey = `${group.id}:d:${entry.path}`;
+											toggleDir(entry.path);
+										}}
 									>
 										<span class="w-3 shrink-0 font-mono">
 											{collapsedDirs.has(entry.path) ? '▸' : '▾'}
@@ -1480,7 +1927,10 @@
 									{@const displayPath =
 										listLayout === 'tree' ? (file.path.split('/').pop() ?? file.path) : file.path}
 									<div
-										class="group flex items-center gap-1 py-0.5 pr-1 hover:bg-[hsl(var(--state-hover))]"
+										class="group flex items-center gap-1 py-0.5 pr-1 hover:bg-[hsl(var(--state-hover))] {activeRowKey ===
+										`${group.id}:f:${file.path}`
+											? 'bg-[hsl(var(--state-hover))]'
+											: ''}"
 										style="padding-left: {8 + entry.depth * 12}px"
 									>
 										{#if viewMode === 'select'}
@@ -1494,13 +1944,24 @@
 										{/if}
 										<button
 											type="button"
+											data-git-row={`${group.id}:f:${file.path}`}
 											class="flex min-w-0 flex-1 cursor-pointer items-center gap-1 text-left text-caption {fileRowClass(
 												file,
 											)}"
 											title={file.path}
-											onclick={() => openChangeDiff(group.id, file)}
+											onclick={() => {
+												activeRowKey = `${group.id}:f:${file.path}`;
+												openChangeDiff(group.id, file);
+											}}
 										>
 											<span class="min-w-0 flex-1 truncate">{displayPath}</span>
+											{#if viewMode === 'select' && (partialMap[file.path]?.length ?? 0) > 0}
+												<span
+													class="shrink-0 text-micro text-info"
+													title={t('domain.git.view.partialSelection')}
+													aria-label={t('domain.git.view.partialSelection')}>•</span
+												>
+											{/if}
 											{#if gitPrefs.showLineCounts && (delta.additions !== null || delta.deletions !== null)}
 												<span class="shrink-0 text-micro tabular-nums">
 													{#if delta.additions !== null}
@@ -1629,6 +2090,14 @@
 										disabled={busy}
 										onclick={() => chooseWorktreeOpen(worktree.path)}
 									/>
+									<IconButton
+										icon="trash"
+										label={t('domain.git.view.worktreeRemove')}
+										compact
+										iconSize="sm"
+										disabled={busy}
+										onclick={() => requestWorktreeRemove(worktree.path)}
+									/>
 								{/if}
 							</div>
 						{/each}
@@ -1750,7 +2219,9 @@
 								{t('page.ide.historyEmpty')}
 							</p>
 						{:else}
-							{#each commits.slice(0, 8) as commit (commit.id)}
+							{#each recentCommits as commit (commit.id)}
+								{@const lane = recentLaneById.get(commit.id)}
+								{@const badges = commitBadges(commit)}
 								<button
 									type="button"
 									class="flex w-full cursor-pointer items-center gap-1 px-3 py-0.5 text-left text-caption hover:bg-[hsl(var(--state-hover))] {commitRowClass(
@@ -1758,9 +2229,49 @@
 									)}"
 									title={commit.subject}
 									onclick={() => ide.openLogAtCommit(commit.id)}
+									onmouseenter={(event) => openCommitCard(event, commit)}
+									onmouseleave={closeCommitCard}
+									onfocus={(event) => openCommitCard(event, commit)}
+									onblur={closeCommitCard}
 								>
+									{#if lane}
+										{@const graphWidth = Math.max(12, lane.laneCount * 8)}
+										<svg
+											class="shrink-0"
+											width={graphWidth}
+											height="14"
+											viewBox="0 0 {graphWidth} 14"
+											aria-hidden="true"
+										>
+											{#each lane.active as active, index (index)}
+												{#if active}
+													<line
+														x1={index * 8 + 4}
+														y1="0"
+														x2={index * 8 + 4}
+														y2="14"
+														stroke="currentColor"
+														stroke-width="1"
+														class={laneTones[index % laneTones.length]}
+													/>
+												{/if}
+											{/each}
+											<circle
+												cx={lane.lane * 8 + 4}
+												cy="7"
+												r="3"
+												fill="currentColor"
+												class={laneTones[lane.lane % laneTones.length]}
+											/>
+										</svg>
+									{/if}
 									<span class="shrink-0 font-mono text-micro text-info">{commit.shortId}</span>
 									<span class="min-w-0 flex-1 truncate">{commit.subject}</span>
+									{#each badges as badge (badge.label)}
+										<span class="max-w-20 shrink-0 truncate text-micro {badge.tone}"
+											>{badge.label}</span
+										>
+									{/each}
 								</button>
 							{/each}
 							{#if historyHasMore}
@@ -1808,10 +2319,15 @@
 		</div>
 		<Textarea
 			value={message}
-			oninput={(event) => (message = (event.currentTarget as HTMLTextAreaElement).value)}
+			oninput={(event) => {
+				message = (event.currentTarget as HTMLTextAreaElement).value;
+				resetMessageHistory();
+			}}
+			onkeydown={onMessageKeydown}
 			placeholder={t('domain.git.view.commitPlaceholder')}
 			class="min-h-16"
 			aria-label={t('domain.git.view.commitTitle')}
+			title={t('domain.git.view.commitHistoryHint')}
 		/>
 		<div class="flex flex-wrap items-center gap-x-3 gap-y-1">
 			<Checkbox
@@ -1868,6 +2384,43 @@
 	</div>
 </div>
 
+{#if commitCard}
+	{@const cardCommit = commitCard.commit}
+	{@const cardKey = commitCardKey(cardCommit.id)}
+	{@const cardFiles = commitFilesCache[cardKey]}
+	<div
+		class="pointer-events-none fixed z-tooltip w-80 space-y-1 surface-float p-2 text-caption"
+		style="left: {commitCard.x}px; top: {commitCard.y}px"
+	>
+		<p class="font-medium break-words">{cardCommit.subject}</p>
+		{#if cardCommit.body}
+			<p class="max-h-24 overflow-hidden text-micro whitespace-pre-wrap text-muted-foreground">
+				{cardCommit.body}
+			</p>
+		{/if}
+		<p class="text-micro text-muted-foreground">
+			{cardCommit.author} · {relativeTimeText(
+				cardCommit.authorTimestamp * 1000,
+				Date.now(),
+				currentLocale(),
+			)} · <span class="font-mono text-info">{cardCommit.shortId}</span>
+		</p>
+		{#if cardFiles}
+			<p class="text-micro text-muted-foreground">
+				{t('domain.git.view.commitCardFiles', { count: cardFiles.length })}
+			</p>
+			{#each cardFiles.slice(0, 6) as file (file.path)}
+				<p class="truncate text-micro">
+					<span class="font-mono text-muted-foreground">{file.status}</span>
+					{file.path}
+				</p>
+			{/each}
+		{:else if commitFilesLoading[cardKey]}
+			<p class="text-micro text-muted-foreground">{t('domain.git.view.commitCardLoading')}</p>
+		{/if}
+	</div>
+{/if}
+
 <Dialog
 	open={branchOpen}
 	title={t('domain.git.view.branchPicker')}
@@ -1887,6 +2440,14 @@
 				{t('domain.git.view.current')}
 			</p>
 			{@render branchRow(currentBranchRow)}
+		{/if}
+		{#if filteredBranchGroups.favorites.length > 0}
+			<p class="text-micro font-medium text-muted-foreground uppercase">
+				{t('domain.git.view.favorites')}
+			</p>
+			{#each filteredBranchGroups.favorites as branch (branch.name)}
+				{@render branchRow(branch)}
+			{/each}
 		{/if}
 		{#if filteredBranchGroups.recent.length > 0}
 			<p class="text-micro font-medium text-muted-foreground uppercase">
@@ -1929,7 +2490,7 @@
 				</button>
 			{/each}
 		{/if}
-		{#if currentBranchRow === null && filteredBranchGroups.recent.length === 0 && filteredBranchGroups.local.length === 0 && filteredBranchGroups.remote.length === 0 && filteredBranchGroups.tags.length === 0}
+		{#if currentBranchRow === null && filteredBranchGroups.favorites.length === 0 && filteredBranchGroups.recent.length === 0 && filteredBranchGroups.local.length === 0 && filteredBranchGroups.remote.length === 0 && filteredBranchGroups.tags.length === 0}
 			<p class="text-caption text-muted-foreground">{t('domain.git.noBranchesMatch')}</p>
 		{/if}
 	</div>
@@ -1983,6 +2544,80 @@
 			onclick={() => void confirmNewBranch()}
 		>
 			{t('domain.git.view.createBranch')}
+		</Button>
+	{/snippet}
+</Dialog>
+
+<Dialog
+	open={renameBranchTarget !== null}
+	title={t('domain.git.view.branchRenameTitle')}
+	description={renameBranchTarget
+		? t('domain.git.view.branchRenameDesc', { branch: renameBranchTarget.from })
+		: ''}
+	onclose={() => (renameBranchTarget = null)}
+>
+	<Input
+		value={renameBranchTarget?.name ?? ''}
+		oninput={(event) => {
+			if (renameBranchTarget) {
+				renameBranchTarget = {
+					...renameBranchTarget,
+					name: (event.currentTarget as HTMLInputElement).value,
+				};
+			}
+		}}
+		placeholder={t('domain.git.view.branchRenamePlaceholder')}
+	/>
+	{#snippet footer()}
+		<Button size="sm" variant="ghost" onclick={() => (renameBranchTarget = null)}>
+			{t('common.cancel')}
+		</Button>
+		<Button
+			size="sm"
+			variant="default"
+			disabled={busy ||
+				!renameBranchTarget ||
+				renameBranchTarget.name.trim() === '' ||
+				renameBranchTarget.name.trim() === renameBranchTarget.from}
+			onclick={() => void confirmRenameBranch()}
+		>
+			{t('domain.git.view.branchRename')}
+		</Button>
+	{/snippet}
+</Dialog>
+
+<Dialog
+	open={dirtyCheckout !== null}
+	title={t('domain.git.view.dirtyCheckoutTitle')}
+	description={dirtyCheckout
+		? t('domain.git.view.dirtyCheckoutDesc', { branch: dirtyCheckout.branch.name })
+		: ''}
+	onclose={() => (dirtyCheckout = null)}
+>
+	<div></div>
+	{#snippet footer()}
+		<Button size="sm" variant="ghost" onclick={() => (dirtyCheckout = null)}>
+			{t('common.cancel')}
+		</Button>
+		<Button
+			size="sm"
+			variant="outline"
+			disabled={busy}
+			onclick={() => {
+				if (dirtyCheckout) void performCheckout(dirtyCheckout.branch, false);
+			}}
+		>
+			{t('domain.git.view.checkoutCarry')}
+		</Button>
+		<Button
+			size="sm"
+			variant="default"
+			disabled={busy}
+			onclick={() => {
+				if (dirtyCheckout) void performCheckout(dirtyCheckout.branch, true);
+			}}
+		>
+			{t('domain.git.view.checkoutStash')}
 		</Button>
 	{/snippet}
 </Dialog>

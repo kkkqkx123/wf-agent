@@ -29,6 +29,8 @@ function validBackup(): SettingsBackup {
 			executionFloatSize: 'compact',
 			editorFontSize: 14,
 			editorWordWrap: true,
+			editorFormatOnSave: true,
+			editorCodeActionsOnSave: false,
 			toolOutputPreviews: true,
 			toolOutputDetail: 'balanced',
 			reasoningVisible: true,

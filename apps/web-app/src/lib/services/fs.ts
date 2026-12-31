@@ -359,55 +359,137 @@ export async function replaceFsContent(
 	};
 }
 
+/** Filename-to-language table for files whose extension is absent or generic. */
+const LANGUAGE_BY_FILENAME: Record<string, string> = {
+	dockerfile: 'dockerfile',
+	containerfile: 'dockerfile',
+	makefile: 'makefile',
+	gnumakefile: 'makefile',
+	bsdmakefile: 'makefile',
+	'cmakelists.txt': 'cmake',
+	'.bashrc': 'shell',
+	'.bash_profile': 'shell',
+	'.zshrc': 'shell',
+	'.zprofile': 'shell',
+	'.profile': 'shell',
+	jakefile: 'javascript',
+};
+
+/** Extension-to-Monaco-language-id table; ids match the registered grammars. */
+const LANGUAGE_BY_EXTENSION: Record<string, string> = {
+	ts: 'typescript',
+	mts: 'typescript',
+	cts: 'typescript',
+	tsx: 'typescriptreact',
+	js: 'javascript',
+	mjs: 'javascript',
+	cjs: 'javascript',
+	es6: 'javascript',
+	jsx: 'javascriptreact',
+	vue: 'vue',
+	svelte: 'svelte',
+	json: 'json',
+	jsonc: 'json',
+	json5: 'json',
+	rs: 'rust',
+	rlib: 'rust',
+	py: 'python',
+	pyi: 'python',
+	pyw: 'python',
+	go: 'go',
+	toml: 'toml',
+	yaml: 'yaml',
+	yml: 'yaml',
+	md: 'markdown',
+	markdown: 'markdown',
+	mdown: 'markdown',
+	mkd: 'markdown',
+	mdx: 'mdx',
+	html: 'html',
+	htm: 'html',
+	shtml: 'html',
+	xhtml: 'html',
+	css: 'css',
+	scss: 'scss',
+	less: 'less',
+	sh: 'shell',
+	bash: 'shell',
+	zsh: 'shell',
+	ksh: 'shell',
+	sql: 'sql',
+	mysql: 'mysql',
+	pgsql: 'pgsql',
+	xml: 'xml',
+	svg: 'xml',
+	xsl: 'xml',
+	xslt: 'xml',
+	xsd: 'xml',
+	plist: 'xml',
+	csproj: 'xml',
+	xaml: 'xml',
+	c: 'c',
+	h: 'c',
+	cpp: 'cpp',
+	cc: 'cpp',
+	cxx: 'cpp',
+	hpp: 'cpp',
+	hh: 'cpp',
+	hxx: 'cpp',
+	cs: 'csharp',
+	csx: 'csharp',
+	java: 'java',
+	jav: 'java',
+	kt: 'kotlin',
+	kts: 'kotlin',
+	swift: 'swift',
+	php: 'php',
+	phtml: 'php',
+	rb: 'ruby',
+	gemspec: 'ruby',
+	lua: 'lua',
+	pl: 'perl',
+	pm: 'perl',
+	r: 'r',
+	scala: 'scala',
+	sc: 'scala',
+	sbt: 'scala',
+	dart: 'dart',
+	ex: 'elixir',
+	exs: 'elixir',
+	clj: 'clojure',
+	cljs: 'clojure',
+	cljc: 'clojure',
+	edn: 'clojure',
+	fs: 'fsharp',
+	fsi: 'fsharp',
+	fsx: 'fsharp',
+	proto: 'proto',
+	graphql: 'graphql',
+	gql: 'graphql',
+	tf: 'hcl',
+	tfvars: 'hcl',
+	hcl: 'hcl',
+	ini: 'ini',
+	properties: 'ini',
+	gitconfig: 'ini',
+	bat: 'bat',
+	cmd: 'bat',
+	ps1: 'powershell',
+	psm1: 'powershell',
+	psd1: 'powershell',
+	m: 'objective-c',
+	vb: 'vb',
+	mk: 'makefile',
+	cmake: 'cmake',
+};
+
 export function languageForPath(path: string): string {
 	const lower = path.toLowerCase();
-	const dot = lower.lastIndexOf('.');
-	const ext = dot >= 0 ? lower.slice(dot + 1) : '';
-	switch (ext) {
-		case 'ts':
-		case 'mts':
-		case 'cts':
-			return 'typescript';
-		case 'tsx':
-			return 'typescript';
-		case 'js':
-		case 'mjs':
-		case 'cjs':
-		case 'jsx':
-			return 'javascript';
-		case 'svelte':
-			return 'svelte';
-		case 'json':
-		case 'jsonc':
-			return 'json';
-		case 'rs':
-			return 'rust';
-		case 'py':
-			return 'python';
-		case 'go':
-			return 'go';
-		case 'toml':
-			return 'toml';
-		case 'yaml':
-		case 'yml':
-			return 'yaml';
-		case 'md':
-		case 'markdown':
-			return 'markdown';
-		case 'html':
-		case 'htm':
-			return 'html';
-		case 'css':
-			return 'css';
-		case 'sh':
-		case 'bash':
-			return 'shell';
-		case 'sql':
-			return 'sql';
-		case 'xml':
-		case 'svg':
-			return 'xml';
-		default:
-			return 'plaintext';
-	}
+	const slash = lower.lastIndexOf('/');
+	const base = slash >= 0 ? lower.slice(slash + 1) : lower;
+	const byName = LANGUAGE_BY_FILENAME[base];
+	if (byName) return byName;
+	const dot = base.lastIndexOf('.');
+	if (dot < 0) return 'plaintext';
+	return LANGUAGE_BY_EXTENSION[base.slice(dot + 1)] ?? 'plaintext';
 }

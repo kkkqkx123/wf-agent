@@ -67,6 +67,8 @@ interface PersistedPreferences {
 	executionFloatSize?: ExecutionFloatSize;
 	editorFontSize?: number;
 	editorWordWrap?: boolean;
+	editorFormatOnSave?: boolean;
+	editorCodeActionsOnSave?: boolean;
 	toolOutputPreviews?: boolean;
 	toolOutputDetail?: ToolOutputDetail;
 	reasoningVisible?: boolean;
@@ -121,6 +123,8 @@ class PreferencesStore {
 	executionFloatSize = $state<ExecutionFloatSize>('standard');
 	editorFontSize = $state(EDITOR_FONT_SIZE_DEFAULT);
 	editorWordWrap = $state(false);
+	editorFormatOnSave = $state(false);
+	editorCodeActionsOnSave = $state(false);
 	toolOutputPreviews = $state(true);
 	toolOutputDetail = $state<ToolOutputDetail>('balanced');
 	reasoningVisible = $state(true);
@@ -208,6 +212,12 @@ class PreferencesStore {
 		}
 		if (typeof stored.editorWordWrap === 'boolean') {
 			this.editorWordWrap = stored.editorWordWrap;
+		}
+		if (typeof stored.editorFormatOnSave === 'boolean') {
+			this.editorFormatOnSave = stored.editorFormatOnSave;
+		}
+		if (typeof stored.editorCodeActionsOnSave === 'boolean') {
+			this.editorCodeActionsOnSave = stored.editorCodeActionsOnSave;
 		}
 		if (typeof stored.toolOutputPreviews === 'boolean') {
 			this.toolOutputPreviews = stored.toolOutputPreviews;
@@ -335,6 +345,16 @@ class PreferencesStore {
 		this.persist();
 	}
 
+	setEditorFormatOnSave(enabled: boolean): void {
+		this.editorFormatOnSave = enabled;
+		this.persist();
+	}
+
+	setEditorCodeActionsOnSave(enabled: boolean): void {
+		this.editorCodeActionsOnSave = enabled;
+		this.persist();
+	}
+
 	setToolOutputPreviews(enabled: boolean): void {
 		this.toolOutputPreviews = enabled;
 		this.persist();
@@ -397,6 +417,8 @@ class PreferencesStore {
 		this.executionFloatSize = backup.executionFloatSize ?? 'standard';
 		this.editorFontSize = clampEditorFontSize(backup.editorFontSize ?? EDITOR_FONT_SIZE_DEFAULT);
 		this.editorWordWrap = backup.editorWordWrap ?? false;
+		this.editorFormatOnSave = backup.editorFormatOnSave ?? false;
+		this.editorCodeActionsOnSave = backup.editorCodeActionsOnSave ?? false;
 		this.toolOutputPreviews = backup.toolOutputPreviews;
 		this.toolOutputDetail = parseToolOutputDetail(backup.toolOutputDetail);
 		this.reasoningVisible = backup.reasoningVisible;
@@ -430,6 +452,8 @@ class PreferencesStore {
 					executionFloatSize: this.executionFloatSize,
 					editorFontSize: this.editorFontSize,
 					editorWordWrap: this.editorWordWrap,
+					editorFormatOnSave: this.editorFormatOnSave,
+					editorCodeActionsOnSave: this.editorCodeActionsOnSave,
 					toolOutputPreviews: this.toolOutputPreviews,
 					toolOutputDetail: this.toolOutputDetail,
 					reasoningVisible: this.reasoningVisible,

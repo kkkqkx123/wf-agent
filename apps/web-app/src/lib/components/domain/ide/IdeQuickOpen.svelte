@@ -8,6 +8,7 @@
 	import { ide } from '#lib/stores/ide.svelte';
 	import { getFsTreeIndex, filterFsTree, type FsTreeIndex } from '#lib/utils/fs-tree-index';
 	import { searchWorkspaceSymbols, type LspSymbolHit } from '#lib/ide/lsp-providers';
+	import { runEditorAction } from '#lib/ide/editor-actions';
 	import { shortWorkspaceName } from '#lib/api/client';
 	import { t } from '#lib/i18n';
 
@@ -146,6 +147,86 @@
 			run: () => {
 				close();
 				ide.requestCommand('saveAll');
+			},
+		},
+		{
+			id: 'cmd:formatDocument',
+			label: t('page.ide.commandFormatDocument'),
+			hint: '',
+			icon: 'code',
+			run: () => {
+				close();
+				runEditorAction('editor.action.formatDocument');
+			},
+		},
+		{
+			id: 'cmd:formatSelection',
+			label: t('page.ide.commandFormatSelection'),
+			hint: '',
+			icon: 'code',
+			run: () => {
+				close();
+				runEditorAction('editor.action.formatSelection');
+			},
+		},
+		{
+			id: 'cmd:renameSymbol',
+			label: t('page.ide.commandRenameSymbol'),
+			hint: '',
+			icon: 'pencil',
+			run: () => {
+				close();
+				runEditorAction('editor.action.rename');
+			},
+		},
+		{
+			id: 'cmd:goToDefinition',
+			label: t('page.ide.commandGoToDefinition'),
+			hint: '',
+			icon: 'link',
+			run: () => {
+				close();
+				runEditorAction('editor.action.revealDefinition');
+			},
+		},
+		{
+			id: 'cmd:findReferences',
+			label: t('page.ide.commandFindReferences'),
+			hint: '',
+			icon: 'search',
+			run: () => {
+				close();
+				runEditorAction('editor.action.goToReferences');
+			},
+		},
+		{
+			id: 'cmd:quickFix',
+			label: t('page.ide.commandQuickFix'),
+			hint: '',
+			icon: 'sparkles',
+			run: () => {
+				close();
+				runEditorAction('editor.action.quickFix');
+			},
+		},
+		{
+			id: 'cmd:fileSymbols',
+			label: t('page.ide.commandFileSymbols'),
+			hint: '',
+			icon: 'hash',
+			run: () => {
+				close();
+				runEditorAction('editor.action.quickOutline');
+			},
+		},
+		{
+			id: 'cmd:goToLine',
+			label: t('page.ide.commandGoToLine'),
+			hint: '',
+			icon: 'arrow-right',
+			run: () => {
+				close();
+				runEditorAction('editor.action.gotoLine');
 			},
 		},
 		{

@@ -17,6 +17,7 @@
 		stashDiffViewState,
 	} from '#lib/ide/editor-models';
 	import { syncIdeTheme } from '#lib/ide/monaco-theme';
+	import { ensureCustomLanguages } from '#lib/ide/monaco-languages';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -68,6 +69,7 @@
 			await ensureIdeWorkers();
 			const monaco = await import('monaco-editor');
 			if (disposed) return;
+			ensureCustomLanguages(monaco);
 			monacoNs = monaco;
 			loading = false;
 		} catch {

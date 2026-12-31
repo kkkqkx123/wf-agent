@@ -42,6 +42,8 @@ export interface LocalPreferencesBackup {
 	executionFloatSize?: BackupExecutionFloatSize;
 	editorFontSize?: number;
 	editorWordWrap?: boolean;
+	editorFormatOnSave?: boolean;
+	editorCodeActionsOnSave?: boolean;
 	toolOutputPreviews: boolean;
 	toolOutputDetail: BackupToolDetail;
 	reasoningVisible: boolean;
@@ -86,6 +88,8 @@ const PREFERENCE_KEYS: ReadonlyArray<keyof LocalPreferencesBackup> = [
 	'executionFloatSize',
 	'editorFontSize',
 	'editorWordWrap',
+	'editorFormatOnSave',
+	'editorCodeActionsOnSave',
 	'toolOutputPreviews',
 	'toolOutputDetail',
 	'reasoningVisible',
@@ -243,6 +247,14 @@ function validatePreferences(raw: unknown): LocalPreferencesBackup {
 		executionFloatSize: executionFloatSize as BackupExecutionFloatSize,
 		editorFontSize: editorFontSize as number,
 		editorWordWrap: checkBoolean(raw.editorWordWrap ?? false, 'preferences.editorWordWrap'),
+		editorFormatOnSave: checkBoolean(
+			raw.editorFormatOnSave ?? false,
+			'preferences.editorFormatOnSave',
+		),
+		editorCodeActionsOnSave: checkBoolean(
+			raw.editorCodeActionsOnSave ?? false,
+			'preferences.editorCodeActionsOnSave',
+		),
 		toolOutputPreviews: checkBoolean(raw.toolOutputPreviews, 'preferences.toolOutputPreviews'),
 		toolOutputDetail: toolOutputDetail as BackupToolDetail,
 		reasoningVisible: checkBoolean(

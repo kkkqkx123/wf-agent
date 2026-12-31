@@ -20,7 +20,14 @@
 		stashViewState,
 	} from '#lib/ide/editor-models';
 	import { resolvedTokenHex, syncIdeTheme } from '#lib/ide/monaco-theme';
-	import { ensureLspForModel, lspModelChanged, lspModelSaved } from '#lib/ide/lsp-providers';
+	import { ensureCustomLanguages } from '#lib/ide/monaco-languages';
+	import {
+		applyLspCodeActionsOnSave,
+		ensureLspForModel,
+		lspModelChanged,
+		lspModelSaved,
+	} from '#lib/ide/lsp-providers';
+	import { registerEditorInstance, setActiveEditor } from '#lib/ide/editor-actions';
 	import type { ProblemEntry } from '#lib/ide/file-decorations';
 	import { ide } from '#lib/stores/ide.svelte';
 	import { gitPrefs } from '#lib/stores/git-prefs.svelte';
@@ -91,6 +98,8 @@
 	let markersDisposable: { dispose(): void } | null = null;
 	let mouseDisposable: { dispose(): void } | null = null;
 	let scrollDisposable: { dispose(): void } | null = null;
+	let focusDisposable: { dispose(): void } | null = null;
+	let unregisterEditor: (() => void) | null = null;
 	let decorationIds: string[] = [];
 	let appliedReplaceNonce = 0;
 	let blameDecorations: string[] = [];
@@ -112,9 +121,7 @@
 
 	const conflictBlocks = $derived(parseConflictBlocks(value.split('\n')));
 	const mergeSides = $derived(mergeMode ? buildMergeSides(value) : null);
-	const blameRows = $derived(
-		blameColumnRows(blameLines, Math.max(1, value.split('\n').length)),
-	);
+	const blameRows = $derived(blameColumnRows(blameLines, Math.max(1, value.split('\n').length)));
 	let lastEmitted = $state('');
 	let disposed = false;
 	let lastRevealedKey = '';
@@ -127,6 +134,7 @@
 			await ensureIdeWorkers();
 			const monaco = await import('monaco-editor');
 			if (disposed) return;
+			ensureCustomLanguages(monaco);
 			monacoNs = monaco;
 			loading = false;
 		} catch {
@@ -150,8 +158,17 @@
 			fontFamily: "'JetBrains Mono', 'SF Mono', Menlo, Consolas, monospace",
 			scrollBeyondLastLine: false,
 			theme: themeName,
+			'semanticHighlighting.enabled': true,
 		});
 		editor = instance;
+		unregisterEditor = registerEditorInstance(monacoNs, instance);
+		try {
+			focusDisposable = instance.onDidFocusEditorWidget(() => {
+				if (monacoNs) setActiveEditor(monacoNs, instance);
+			});
+		} catch {
+			focusDisposable = null;
+		}
 		changeDisposable = instance.onDidChangeModelContent((event) => {
 			const next = instance.getValue();
 			lastEmitted = next;
@@ -172,11 +189,28 @@
 				// Notify servers only after the write landed; a
 				// failed save (false) must not reach didSave.
 				void (async () => {
+					const model = instance.getModel();
+					if (model && monacoNs) {
+						if (preferences.editorFormatOnSave) {
+							try {
+								await instance.getAction('editor.action.formatDocument')?.run();
+							} catch {
+								// Formatting is best-effort; saving still proceeds.
+							}
+						}
+						if (preferences.editorCodeActionsOnSave) {
+							try {
+								await applyLspCodeActionsOnSave(monacoNs, model);
+							} catch {
+								// Save-time code actions are best-effort.
+							}
+						}
+					}
 					savedNonce += 1;
 					const ok = await onSave?.();
 					if (ok === false) return;
-					const model = instance.getModel();
-					if (model) lspModelSaved(model);
+					const savedModel = instance.getModel();
+					if (savedModel) lspModelSaved(savedModel);
 				})();
 			});
 		} catch {
@@ -740,10 +774,20 @@
 							: marker.severity === severity.Info
 								? 3
 								: 4;
+				const rawCode = marker.code;
+				const code =
+					typeof rawCode === 'string'
+						? rawCode
+						: rawCode && typeof rawCode === 'object' && typeof rawCode.value === 'string'
+							? rawCode.value
+							: undefined;
+				const tags = marker.tags?.filter((tag) => tag === 1 || tag === 2).map((tag) => Number(tag));
 				entries.push({
 					severity: lspSeverity,
 					message: marker.message,
 					source: marker.source,
+					code,
+					tags: tags && tags.length > 0 ? tags : undefined,
 					line: marker.startLineNumber - 1,
 					col: marker.startColumn - 1,
 					endLine: marker.endLineNumber - 1,
@@ -810,6 +854,10 @@
 		mouseDisposable = null;
 		scrollDisposable?.dispose();
 		scrollDisposable = null;
+		focusDisposable?.dispose();
+		focusDisposable = null;
+		unregisterEditor?.();
+		unregisterEditor = null;
 		editor?.dispose();
 		editor = null;
 	});
@@ -850,11 +898,7 @@
 						onclick={() => stepConflict(1)}
 					/>
 					<span class="flex-1"></span>
-					<Button
-						size="sm"
-						variant="ghost"
-						onclick={() => (mergeMode = !mergeMode)}
-					>
+					<Button size="sm" variant="ghost" onclick={() => (mergeMode = !mergeMode)}>
 						{mergeMode ? t('page.ide.mergeExit') : t('page.ide.mergeView')}
 					</Button>
 					<Button size="sm" variant="ghost" onclick={() => resolveAllConflicts('ours')}>
@@ -902,7 +946,7 @@
 				{#if mergeMode && mergeSides}
 					<div class="absolute inset-0 z-canvas-float bg-background">
 						<ConflictMergeView
-							value={value}
+							{value}
 							ours={mergeSides.ours}
 							theirs={mergeSides.theirs}
 							onInput={(next) => applyModelText(next)}

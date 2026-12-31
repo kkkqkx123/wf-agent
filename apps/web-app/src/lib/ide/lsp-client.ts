@@ -66,6 +66,12 @@ export const SEMANTIC_TOKEN_MODIFIERS: readonly string[] = [
 export type LspNotificationHandler = (params: unknown) => void;
 export type LspRequestHandler = (params: unknown) => unknown | Promise<unknown>;
 
+/** Structural subset of Monaco's CancellationToken used here. */
+export interface LspCancellationToken {
+	isCancellationRequested?: boolean;
+	onCancellationRequested?: (callback: () => void) => { dispose(): void };
+}
+
 interface PendingRequest {
 	resolve: (value: unknown) => void;
 	reject: (error: Error) => void;
@@ -95,6 +101,9 @@ export class LspClient {
 	private readonly notificationHandlers = new Map<string, Set<LspNotificationHandler>>();
 	private readonly requestHandlers = new Map<string, LspRequestHandler>();
 	private readonly reconnectCallbacks = new Set<() => void>();
+
+	/** Server capabilities from the initialize result, if known. */
+	private serverCaps: Record<string, unknown> | null = null;
 
 	private readonly docVersions = new Map<string, number>();
 	private readonly docTexts = new Map<string, string>();
@@ -218,7 +227,15 @@ export class LspClient {
 				}
 			};
 
-			await this.sendRequest('initialize', this.initializeParams());
+			const initResult = await this.sendRequest<Record<string, unknown>>(
+				'initialize',
+				this.initializeParams(),
+			);
+			const caps = initResult?.capabilities;
+			this.serverCaps =
+				caps !== null && typeof caps === 'object'
+					? (caps as Record<string, unknown>)
+					: null;
 			this.notify('initialized', {});
 			const wasInitialized = this.everInitialized;
 			this.initializedFlag = true;
@@ -310,7 +327,11 @@ export class LspClient {
 					applyEdit: true,
 					configuration: true,
 					workspaceFolders: true,
-					didChangeWatchedFiles: { dynamicRegistration: false },
+					workspaceEdit: { documentChanges: true },
+					didChangeWatchedFiles: {
+						dynamicRegistration: true,
+						relativePatternSupport: true,
+					},
 				},
 			},
 		};
@@ -344,6 +365,18 @@ export class LspClient {
 		const hasId = message.id !== undefined && message.id !== null;
 		if (method && hasId) {
 			void this.answerServerRequest(message.id as string | number, method, message.params);
+			return;
+		}
+		if (method === 'wf-lsp/serverExited') {
+			// The pooled server process died under a live socket.
+			// Closing drives the reconnect path, which re-ensures
+			// the session (backend respawns and replays documents)
+			// and re-runs initialize.
+			try {
+				this.ws?.close();
+			} catch {
+				// The close handler owns reconnection.
+			}
 			return;
 		}
 		if (method) {
@@ -409,27 +442,76 @@ export class LspClient {
 		}
 	}
 
-	/** Send a request and await its correlated response. */
-	sendRequest<T = unknown>(method: string, params: unknown): Promise<T> {
+	/** Whether the server declared a top-level capability truthily.
+	 * Unknown capabilities (no initialize result yet) count as
+	 * available so early calls are not silently suppressed. */
+	hasCapability(key: string): boolean {
+		if (!this.serverCaps) return true;
+		const value = this.serverCaps[key];
+		return value === true || (typeof value === 'object' && value !== null);
+	}
+
+	/** Declared sync kind (0/1/2), or null when undeclared/unknown. */
+	syncKind(): number | null {
+		const sync = this.serverCaps?.textDocumentSync;
+		if (typeof sync === 'number') return sync;
+		if (sync !== null && typeof sync === 'object') {
+			const change = (sync as { change?: unknown }).change;
+			return typeof change === 'number' ? change : null;
+		}
+		return null;
+	}
+
+	/** Whether a command id may be sent as workspace/executeCommand.
+	 * Servers without a declared provider are left unguarded (they
+	 * may still legitimately return commands inside results); a
+	 * declared provider restricts to its listed ids. */
+	allowsCommand(command: string): boolean {
+		const provider = this.serverCaps?.executeCommandProvider;
+		if (provider === null || typeof provider !== 'object') return true;
+		const commands = (provider as { commands?: unknown }).commands;
+		if (!Array.isArray(commands)) return false;
+		return commands.includes(command);
+	}
+
+	/** Send a request and await its correlated response. When a
+	 * Monaco cancellation token is supplied, its cancellation
+	 * forwards `$/cancelRequest` for this request id. */
+	sendRequest<T = unknown>(
+		method: string,
+		params: unknown,
+		token?: LspCancellationToken | null,
+	): Promise<T> {
+		if (token?.isCancellationRequested) {
+			return Promise.reject(new Error(`LSP request ${method} cancelled`));
+		}
 		if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
 			return Promise.reject(new Error('LSP websocket is not open'));
 		}
 		const id = this.nextId;
 		this.nextId += 1;
 		return new Promise<T>((resolve, reject) => {
+			let subscription: { dispose(): void } | undefined;
+			const settle = (done: () => void) => {
+				subscription?.dispose();
+				done();
+			};
 			const timer = setTimeout(() => {
 				this.pending.delete(id);
-				reject(new Error(`LSP request ${method} timed out`));
+				settle(() => reject(new Error(`LSP request ${method} timed out`)));
 			}, REQUEST_TIMEOUT_MS);
 			this.pending.set(id, {
 				resolve: (value) => {
 					clearTimeout(timer);
-					resolve(value as T);
+					settle(() => resolve(value as T));
 				},
 				reject: (error) => {
 					clearTimeout(timer);
-					reject(error);
+					settle(() => reject(error));
 				},
+			});
+			subscription = token?.onCancellationRequested?.(() => {
+				this.notify('$/cancelRequest', { id });
 			});
 			this.sendRaw(JSON.stringify({ jsonrpc: '2.0', id, method, params }));
 		});
@@ -486,9 +568,13 @@ export class LspClient {
 		const version = (this.docVersions.get(uri) ?? 1) + 1;
 		this.docVersions.set(uri, version);
 		if (fullText !== undefined) this.docTexts.set(uri, fullText);
+		const sync = this.syncKind();
+		if (sync === 0) return;
+		const effective =
+			sync === 1 && fullText !== undefined ? [{ text: fullText }] : changes;
 		this.notify('textDocument/didChange', {
 			textDocument: { uri, version },
-			contentChanges: changes,
+			contentChanges: effective,
 		});
 	}
 
@@ -504,6 +590,24 @@ export class LspClient {
 		this.docTexts.delete(uri);
 		if (this.initializedFlag) {
 			this.notify('textDocument/didClose', { textDocument: { uri } });
+		}
+		if (this.openDocs.size === 0) {
+			// Last document of this client: release the socket so
+			// the pooled backend session can idle-reap, and drop
+			// the registry entries so a later open builds a fresh
+			// client instead of reviving a disposed one.
+			this.evictFromRegistry();
+			this.dispose();
+		}
+	}
+
+	private evictFromRegistry(): void {
+		const sessionId = this.session?.id;
+		if (sessionId && clientsBySession.get(sessionId) === this) {
+			clientsBySession.delete(sessionId);
+		}
+		for (const [key, client] of clientByDir) {
+			if (client === this) clientByDir.delete(key);
 		}
 	}
 

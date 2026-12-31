@@ -608,28 +608,7 @@ fn authenticate_connection(
         }
         return Err("Invalid realtime ticket.".to_string());
     }
-    let key = request
-        .headers()
-        .get(&auth.header_name)
-        .and_then(|v| v.to_str().ok())
-        .map(ToOwned::to_owned)
-        .or_else(|| {
-            if auth.allow_query_param {
-                crate::middleware::query_param(request.uri(), &auth.query_param_name)
-            } else {
-                None
-            }
-        });
-    match key {
-        None => Err(format!(
-            "Authentication required. Provide API key via {} header.",
-            auth.header_name
-        )),
-        Some(key) if !auth.api_keys.iter().any(|k| k == &key) => {
-            Err("Invalid API key.".to_string())
-        }
-        Some(_) => Ok(()),
-    }
+    crate::middleware::authenticate_socket_connection(auth, cors, request)
 }
 
 #[cfg(test)]

@@ -46,6 +46,12 @@ pub const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 /// map lets a wedged server accumulate waiters forever.
 pub const MAX_PENDING_REQUESTS: usize = 256;
 
+/// Bound on one framed write. A server that stops reading its stdin
+/// must not stall every caller behind the writer mutex forever; a
+/// timed-out write leaves the stream unusable, which the caller
+/// surfaces as a timeout and session supervision then owns.
+pub const WRITE_TIMEOUT: Duration = Duration::from_secs(30);
+
 type PendingMap = DashMap<String, oneshot::Sender<LspResult<Value>>>;
 
 pub struct LspConnection {
@@ -193,7 +199,27 @@ impl LspConnection {
 
     async fn write_value(&self, value: &Value) -> LspResult<()> {
         let mut guard = self.writer.lock().await;
-        framing::write_message(&mut *guard, value).await
+        match tokio::time::timeout(WRITE_TIMEOUT, framing::write_message(&mut *guard, value)).await
+        {
+            Ok(result) => result,
+            Err(_) => Err(LspError::Timeout(format!(
+                "language server did not accept a message within {WRITE_TIMEOUT:?}"
+            ))),
+        }
+    }
+
+    /// Cancel one in-flight request: drops its pending entry (the
+    /// waiter observes [`LspError::Cancelled`]) and tells the server
+    /// to abandon the work via `$/cancelRequest` when it was sent.
+    pub async fn cancel_request(&self, id: &RequestId) -> LspResult<()> {
+        if let Some((_, sender)) = self.pending.remove(&id.key()) {
+            let _ = sender.send(Err(LspError::Cancelled(format!(
+                "request {} cancelled by the client",
+                id.key()
+            ))));
+        }
+        let cancel = serde_json::json!({"id": id.to_value()});
+        self.notify_raw("$/cancelRequest", &cancel).await
     }
 
     /// Send one request and await its correlated response. On timeout
@@ -301,6 +327,15 @@ impl LspConnection {
     /// Subscribe to server notifications (raw JSON-RPC message values).
     pub fn subscribe(&self) -> broadcast::Receiver<Value> {
         self.notifications.subscribe()
+    }
+
+    /// Typed negotiation outcome parsed from the initialize result
+    /// (sync kind, save text, command allowlist, encoding).
+    pub fn server_capabilities(&self) -> crate::capabilities::ServerCapabilities {
+        match self.capabilities() {
+            Some(raw) => crate::capabilities::ServerCapabilities::from_capabilities(&raw),
+            None => crate::capabilities::ServerCapabilities::default(),
+        }
     }
 
     /// Server capabilities snapshot from the initialize result, if any.

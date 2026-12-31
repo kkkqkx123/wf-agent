@@ -140,21 +140,32 @@ pub fn path_from_file_uri(uri: &str) -> Option<PathBuf> {
     Some(PathBuf::from(decoded))
 }
 
-fn rewrite_outgoing_value(key: &str, value: &Value, root: &Path) -> Option<Value> {
+/// Keys whose string value is a document URI in either direction.
+/// `targetUri` appears on LocationLinks, `oldUri`/`newUri` on file
+/// operations, `baseUri` on relative watch patterns — missing any
+/// of them silently drops the whole result on the frontend.
+const URI_KEYS: &[&str] = &["uri", "targetUri", "oldUri", "newUri", "baseUri"];
+
+fn rewrite_outgoing_value(
+    key: &str,
+    value: &Value,
+    doc_base: &Path,
+    workspace_root: &Path,
+) -> Option<Value> {
     match key {
-        "uri" => {
+        key if URI_KEYS.contains(&key) => {
             let text = value.as_str()?;
             if text.starts_with(WF_URI_PREFIX) {
-                let path = path_from_wf_uri(text, root)?;
+                let path = path_from_wf_uri(text, doc_base)?;
                 Some(Value::String(file_uri_for_path(&path)))
             } else {
                 Some(value.clone())
             }
         }
-        "rootUri" => Some(Value::String(file_uri_for_path(root))),
+        "rootUri" => Some(Value::String(file_uri_for_path(workspace_root))),
         "workspaceFolders" => Some(serde_json::json!([{
-            "uri": file_uri_for_path(root),
-            "name": root
+            "uri": file_uri_for_path(workspace_root),
+            "name": workspace_root
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or_else(|| "workspace".to_string())
@@ -163,15 +174,27 @@ fn rewrite_outgoing_value(key: &str, value: &Value, root: &Path) -> Option<Value
     }
 }
 
-fn rewrite_outgoing(node: &Value, root: &Path) -> Value {
+fn rewrite_outgoing(node: &Value, doc_base: &Path, workspace_root: &Path) -> Value {
     match node {
         Value::Object(map) => {
             let mut out = Map::with_capacity(map.len());
             for (key, value) in map {
-                if let Some(rewritten) = rewrite_outgoing_value(key, value, root) {
-                    out.insert(key.clone(), rewritten);
+                // Mapping keys can themselves be document URIs
+                // (WorkspaceEdit.changes); rewrite those too.
+                let out_key = if key.starts_with(WF_URI_PREFIX) {
+                    match path_from_wf_uri(key, doc_base) {
+                        Some(path) => file_uri_for_path(&path),
+                        None => key.clone(),
+                    }
                 } else {
-                    out.insert(key.clone(), rewrite_outgoing(value, root));
+                    key.clone()
+                };
+                if let Some(rewritten) =
+                    rewrite_outgoing_value(key, value, doc_base, workspace_root)
+                {
+                    out.insert(out_key, rewritten);
+                } else {
+                    out.insert(out_key, rewrite_outgoing(value, doc_base, workspace_root));
                 }
             }
             Value::Object(out)
@@ -179,7 +202,7 @@ fn rewrite_outgoing(node: &Value, root: &Path) -> Value {
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .map(|item| rewrite_outgoing(item, root))
+                .map(|item| rewrite_outgoing(item, doc_base, workspace_root))
                 .collect(),
         ),
         other => other.clone(),
@@ -187,37 +210,52 @@ fn rewrite_outgoing(node: &Value, root: &Path) -> Value {
 }
 
 /// Rewrite every `wf://` URI in a client-to-server value to a `file://`
-/// URI under `root`, and pin `rootUri`/`workspaceFolders` to the
-/// session root. Document URIs that fail validation pass through
-/// unchanged so the server stays the authority on rejecting them.
-pub fn rewrite_to_server(value: &Value, root: &Path) -> Value {
-    rewrite_outgoing(value, root)
+/// URI under `doc_base` (the connection directory the browser's
+/// relative paths anchor at), and pin `rootUri`/`workspaceFolders`
+/// to `workspace_root` (the marked project root the server indexes).
+/// The two differ when the connection directory sits inside a
+/// larger marked root. Document URIs that fail validation pass
+/// through unchanged so the server stays the authority on rejecting
+/// them.
+pub fn rewrite_to_server(value: &Value, doc_base: &Path, workspace_root: &Path) -> Value {
+    rewrite_outgoing(value, doc_base, workspace_root)
 }
 
-fn rewrite_incoming_value(key: &str, value: &Value, root: &Path) -> Option<Value> {
-    if key != "uri" {
-        return None;
-    }
-    let text = value.as_str()?;
+fn file_uri_to_wf_uri(text: &str, doc_base: &Path) -> Option<String> {
     let path = path_from_file_uri(text)?;
-    let rel = path.strip_prefix(root).ok()?;
+    let rel = path.strip_prefix(doc_base).ok()?;
     let rel_text = rel
         .components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
         .collect::<Vec<_>>()
         .join("/");
-    Some(Value::String(wf_uri_for_rel(&rel_text)))
+    Some(wf_uri_for_rel(&rel_text))
 }
 
-fn rewrite_incoming(node: &Value, root: &Path) -> Value {
+fn rewrite_incoming_value(key: &str, value: &Value, doc_base: &Path) -> Option<Value> {
+    if !URI_KEYS.contains(&key) {
+        return None;
+    }
+    let text = value.as_str()?;
+    file_uri_to_wf_uri(text, doc_base).map(Value::String)
+}
+
+fn rewrite_incoming(node: &Value, doc_base: &Path) -> Value {
     match node {
         Value::Object(map) => {
             let mut out = Map::with_capacity(map.len());
             for (key, value) in map {
-                if let Some(rewritten) = rewrite_incoming_value(key, value, root) {
-                    out.insert(key.clone(), rewritten);
+                // Mapping keys can themselves be document URIs
+                // (WorkspaceEdit.changes); rewrite those too.
+                let out_key = if key.starts_with("file://") {
+                    file_uri_to_wf_uri(key, doc_base).unwrap_or_else(|| key.clone())
                 } else {
-                    out.insert(key.clone(), rewrite_incoming(value, root));
+                    key.clone()
+                };
+                if let Some(rewritten) = rewrite_incoming_value(key, value, doc_base) {
+                    out.insert(out_key, rewritten);
+                } else {
+                    out.insert(out_key, rewrite_incoming(value, doc_base));
                 }
             }
             Value::Object(out)
@@ -225,17 +263,19 @@ fn rewrite_incoming(node: &Value, root: &Path) -> Value {
         Value::Array(items) => Value::Array(
             items
                 .iter()
-                .map(|item| rewrite_incoming(item, root))
+                .map(|item| rewrite_incoming(item, doc_base))
                 .collect(),
         ),
         other => other.clone(),
     }
 }
 
-/// Rewrite every `file://` URI under `root` in a server-to-client value
-/// back to the `wf://` form.
-pub fn rewrite_to_client(value: &Value, root: &Path) -> Value {
-    rewrite_incoming(value, root)
+/// Rewrite every `file://` URI under `doc_base` in a server-to-client
+/// value back to the `wf://` form. URIs under the workspace root but
+/// outside the connection directory pass through untouched; the
+/// frontend cannot open them as models.
+pub fn rewrite_to_client(value: &Value, doc_base: &Path) -> Value {
+    rewrite_incoming(value, doc_base)
 }
 
 /// Pin the position encoding negotiation to the given offer list,
@@ -299,6 +339,7 @@ mod tests {
                 "textDocument": {"uri": "wf://work/src/main.rs"}
             }),
             root,
+            root,
         );
         assert_eq!(rewritten["rootUri"], json!("file:///repo"));
         assert_eq!(
@@ -325,6 +366,53 @@ mod tests {
         assert_eq!(rewritten[0]["uri"], json!("wf://work/src/main.rs"));
         assert_eq!(rewritten[1]["uri"], json!("file:///elsewhere/x.rs"));
         assert_eq!(rewritten[2]["uri"], json!("wf://work/keep.rs"));
+    }
+
+    #[test]
+    fn incoming_rewrite_covers_location_links_and_edit_map_keys() {
+        let root = Path::new("/repo");
+        let rewritten = rewrite_to_client(
+            &json!({
+                "targetUri": "file:///repo/src/lib.rs",
+                "changes": {"file:///repo/src/main.rs": [{"newText": "x"}]},
+                "oldUri": "file:///repo/old.rs",
+                "newUri": "file:///repo/new.rs",
+            }),
+            root,
+        );
+        assert_eq!(rewritten["targetUri"], json!("wf://work/src/lib.rs"));
+        assert_eq!(
+            rewritten["changes"]["wf://work/src/main.rs"][0]["newText"],
+            json!("x")
+        );
+        assert_eq!(rewritten["oldUri"], json!("wf://work/old.rs"));
+        assert_eq!(rewritten["newUri"], json!("wf://work/new.rs"));
+    }
+
+    #[test]
+    fn outgoing_rewrite_anchors_documents_at_doc_base_not_workspace_root() {
+        let workspace_root = Path::new("/repo");
+        let doc_base = Path::new("/repo/packages/app");
+        let rewritten = rewrite_to_server(
+            &json!({
+                "rootUri": "wf://work/",
+                "textDocument": {"uri": "wf://work/src/main.rs"}
+            }),
+            doc_base,
+            workspace_root,
+        );
+        // Browser-relative document paths anchor at the connection
+        // directory; the server workspace still pins to the root.
+        assert_eq!(rewritten["rootUri"], json!("file:///repo"));
+        assert_eq!(
+            rewritten["textDocument"]["uri"],
+            json!("file:///repo/packages/app/src/main.rs")
+        );
+        let back = rewrite_to_client(
+            &json!({"uri": "file:///repo/packages/app/src/main.rs"}),
+            doc_base,
+        );
+        assert_eq!(back["uri"], json!("wf://work/src/main.rs"));
     }
 
     #[test]

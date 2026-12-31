@@ -11,10 +11,11 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::settings::LspSettings;
 
-fn default_connect_timeout_secs() -> u64 {
+pub(crate) fn default_connect_timeout_secs() -> u64 {
     30
 }
 
@@ -26,7 +27,7 @@ fn is_default_position_encodings(value: &Vec<String>) -> bool {
     value.len() == 1 && value[0] == "utf-16"
 }
 
-fn default_max_diagnostics_per_uri() -> usize {
+pub(crate) fn default_max_diagnostics_per_uri() -> usize {
     500
 }
 
@@ -81,12 +82,54 @@ pub struct ServerConfig {
     /// reaper's configured horizon.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub idle_timeout_secs: Option<u64>,
+    /// Settings answered to the server's `workspace/configuration`
+    /// queries, as a JSON object keyed by section. `None` answers
+    /// every section with null, matching a server configured only
+    /// by files on disk.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<Value>,
+    /// `initializationOptions` handed to the server inside the
+    /// initialize parameters, verbatim.
+    #[serde(
+        default,
+        rename = "initializationOptions",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub initialization_options: Option<Value>,
+    /// How the workspace root is picked among ancestors carrying a
+    /// root marker.
+    #[serde(
+        default,
+        rename = "rootPick",
+        skip_serializing_if = "is_default_root_pick"
+    )]
+    pub root_pick: RootPick,
     /// Per-document diagnostics retained from this server's publishes.
     #[serde(
         default = "default_max_diagnostics_per_uri",
         skip_serializing_if = "is_default_max_diagnostics"
     )]
     pub max_diagnostics_per_uri: usize,
+}
+
+/// Which marked ancestor a workspace root resolves to when
+/// several ancestors carry root markers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum RootPick {
+    /// The marked ancestor nearest the file (nested projects win).
+    #[default]
+    Nearest,
+    /// The outermost marked ancestor (monorepo-wide servers).
+    Outermost,
+    /// The Cargo workspace root owning the nearest package,
+    /// honoring `[workspace].exclude`; without a workspace above,
+    /// the nearest package root.
+    CargoWorkspace,
+}
+
+fn is_default_root_pick(value: &RootPick) -> bool {
+    *value == RootPick::Nearest
 }
 
 fn is_default_connect_timeout(value: &u64) -> bool {
@@ -157,6 +200,9 @@ pub fn builtin_servers() -> Vec<ServerConfig> {
             sandbox_profile: None,
             idle_timeout_secs: None,
             max_diagnostics_per_uri: default_max_diagnostics_per_uri(),
+            settings: None,
+            initialization_options: None,
+            root_pick: RootPick::CargoWorkspace,
         },
         ServerConfig {
             id: "go".to_string(),
@@ -171,6 +217,9 @@ pub fn builtin_servers() -> Vec<ServerConfig> {
             sandbox_profile: None,
             idle_timeout_secs: None,
             max_diagnostics_per_uri: default_max_diagnostics_per_uri(),
+            settings: None,
+            initialization_options: None,
+            root_pick: RootPick::Nearest,
         },
         ServerConfig {
             id: "python".to_string(),
@@ -185,6 +234,9 @@ pub fn builtin_servers() -> Vec<ServerConfig> {
             sandbox_profile: None,
             idle_timeout_secs: None,
             max_diagnostics_per_uri: default_max_diagnostics_per_uri(),
+            settings: None,
+            initialization_options: None,
+            root_pick: RootPick::Nearest,
         },
         ServerConfig {
             id: "typescript".to_string(),
@@ -204,15 +256,28 @@ pub fn builtin_servers() -> Vec<ServerConfig> {
             sandbox_profile: None,
             idle_timeout_secs: None,
             max_diagnostics_per_uri: default_max_diagnostics_per_uri(),
+            settings: None,
+            initialization_options: None,
+            root_pick: RootPick::Nearest,
         },
     ]
 }
 
-/// Effective server list: user settings replace built-ins with the
-/// same id, new ids append in declaration order.
+/// Effective server list: user entries keep their declaration
+/// order (it is the priority order for language matching) and
+/// merge field by field over the built-in with the same id;
+/// built-ins the user did not mention append afterwards.
 pub fn effective_servers(settings: &LspSettings) -> Vec<ServerConfig> {
-    let mut merged = settings.servers.clone();
-    for builtin in builtin_servers() {
+    let builtins = builtin_servers();
+    let mut merged: Vec<ServerConfig> = settings
+        .servers
+        .iter()
+        .map(|entry| match builtins.iter().find(|b| b.id == entry.id) {
+            Some(builtin) => crate::settings::merge_server_entry(builtin, entry),
+            None => entry.clone(),
+        })
+        .collect();
+    for builtin in builtins {
         if !merged.iter().any(|s| s.id == builtin.id) {
             merged.push(builtin);
         }
@@ -235,11 +300,17 @@ pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
     }
 }
 
-/// Nearest ancestor of `file_path` (itself when it is a directory)
-/// carrying any root marker. The search stops after `fallback_root`
-/// when given, so a repository can never adopt a root outside the
-/// caller's workspace. Returns the fallback when no marker matches.
-pub fn find_root(file_path: &Path, markers: &[String], fallback_root: &Path) -> PathBuf {
+/// Ancestor of `file_path` (itself when it is a directory)
+/// carrying any root marker, chosen by `pick`. The search stops
+/// after `fallback_root`, so a repository can never adopt a root
+/// outside the caller's workspace. Returns the fallback when no
+/// marker matches.
+pub fn find_root(
+    file_path: &Path,
+    markers: &[String],
+    fallback_root: &Path,
+    pick: RootPick,
+) -> PathBuf {
     let start = if file_path.is_dir() {
         file_path.to_path_buf()
     } else {
@@ -248,17 +319,91 @@ pub fn find_root(file_path: &Path, markers: &[String], fallback_root: &Path) -> 
             .map(Path::to_path_buf)
             .unwrap_or_else(|| fallback_root.to_path_buf())
     };
+    let mut marked: Vec<PathBuf> = Vec::new();
     let mut current: Option<&Path> = Some(start.as_path());
     while let Some(dir) = current {
         if markers.iter().any(|m| dir.join(m).exists()) {
-            return dir.to_path_buf();
+            marked.push(dir.to_path_buf());
         }
         if dir == fallback_root {
             break;
         }
         current = dir.parent();
     }
-    fallback_root.to_path_buf()
+    let Some(nearest) = marked.first() else {
+        return fallback_root.to_path_buf();
+    };
+    match pick {
+        RootPick::Nearest => nearest.clone(),
+        RootPick::Outermost => marked.last().cloned().unwrap_or_else(|| nearest.clone()),
+        RootPick::CargoWorkspace => cargo_workspace_root(&marked),
+    }
+}
+
+/// The Cargo workspace root owning the nearest marked package:
+/// the first marked ancestor (nearest first) that declares a
+/// `[workspace]` table not excluding the package. Falls back to
+/// the nearest package when no workspace ancestor qualifies, so
+/// a standalone crate still roots at itself.
+fn cargo_workspace_root(marked: &[PathBuf]) -> PathBuf {
+    let package = marked[0].clone();
+    for dir in marked {
+        if let Some(excluded) = cargo_workspace_excludes(dir) {
+            let inside = package.strip_prefix(dir).unwrap_or(Path::new(""));
+            if inside.as_os_str().is_empty()
+                || !excluded.iter().any(|path| inside.starts_with(path))
+            {
+                return dir.clone();
+            }
+        }
+    }
+    package
+}
+
+/// Read `dir/Cargo.toml` (bounded to the first MiB): when it
+/// declares a workspace, return the relative paths its `[workspace]`
+/// table excludes; `None` when the manifest declares no workspace.
+/// Line-oriented on purpose — manifests are small and the exclude
+/// list is the only datum needed.
+fn cargo_workspace_excludes(dir: &Path) -> Option<Vec<PathBuf>> {
+    use std::io::Read as _;
+    let mut text = String::new();
+    let file = std::fs::File::open(dir.join("Cargo.toml")).ok()?;
+    file.take(1 << 20).read_to_string(&mut text).ok()?;
+    let mut workspace = false;
+    let mut in_table = false;
+    let mut exclude: Option<String> = None;
+    let mut lines = text.lines().map(str::trim);
+    while let Some(line) = lines.next() {
+        if line.starts_with('[') {
+            in_table = line.starts_with("[workspace]");
+            workspace |= in_table || line.starts_with("[workspace.");
+        } else if in_table && exclude.is_none() {
+            if let Some(rest) = line.strip_prefix("exclude") {
+                if let Some(list) = rest.trim_start().strip_prefix('=') {
+                    let mut joined = list.to_owned();
+                    while !joined.contains(']') {
+                        match lines.next() {
+                            Some(next) => joined.push_str(next),
+                            None => break,
+                        }
+                    }
+                    exclude = Some(joined);
+                }
+            }
+        }
+    }
+    if !workspace {
+        return None;
+    }
+    let list = exclude.unwrap_or_default();
+    let paths = list
+        .split(['"', '\''])
+        .skip(1)
+        .step_by(2)
+        .map(|path| PathBuf::from(path.strip_prefix("./").unwrap_or(path)))
+        .collect();
+    Some(paths)
 }
 
 /// Whether `path` is an executable file (any execute bit on Unix). On
@@ -324,6 +469,7 @@ pub fn resolve_command(command: &str, path_env: Option<&str>) -> Option<PathBuf>
 pub struct ServerProbe {
     pub server_id: String,
     pub command: String,
+    pub language_ids: Vec<String>,
     pub found: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<String>,
@@ -335,6 +481,7 @@ pub fn probe_server(config: &ServerConfig) -> ServerProbe {
     ServerProbe {
         server_id: config.id.clone(),
         command: config.command.clone(),
+        language_ids: config.language_ids.clone(),
         found: resolved.is_some(),
         resolved: resolved.map(|p| p.to_string_lossy().into_owned()),
         enabled: config.enabled,
@@ -349,18 +496,42 @@ pub fn probe_servers(settings: &LspSettings) -> Vec<ServerProbe> {
         .collect()
 }
 
-/// Resolve the server and workspace root for one opened file.
+/// Resolve every server serving `language_id` with its workspace
+/// root for one opened file, in effective-table order (earlier
+/// entries are preferred; consumers that drive one server take
+/// the first). Companion servers for the same file appear as
+/// later entries.
+pub fn resolve_servers(
+    language_id: &str,
+    file_path: &Path,
+    fallback_root: &Path,
+    settings: &LspSettings,
+) -> Vec<(ServerConfig, PathBuf)> {
+    effective_servers(settings)
+        .into_iter()
+        .filter(|s| s.serves(language_id))
+        .map(|server| {
+            let root = find_root(
+                file_path,
+                &server.root_markers,
+                fallback_root,
+                server.root_pick,
+            );
+            (server, root)
+        })
+        .collect()
+}
+
+/// Resolve the preferred server and workspace root for one file.
 pub fn resolve_server(
     language_id: &str,
     file_path: &Path,
     fallback_root: &Path,
     settings: &LspSettings,
 ) -> Option<(ServerConfig, PathBuf)> {
-    let server = effective_servers(settings)
+    resolve_servers(language_id, file_path, fallback_root, settings)
         .into_iter()
-        .find(|s| s.serves(language_id))?;
-    let root = find_root(file_path, &server.root_markers, fallback_root);
-    Some((server, root))
+        .next()
 }
 
 #[cfg(test)]
@@ -386,8 +557,56 @@ mod tests {
         std::fs::write(base.join("Cargo.toml"), "[workspace]\n").expect("write marker");
         std::fs::write(nested.join("Cargo.toml"), "[package]\n").expect("write marker");
         let file = nested.join("src").join("lib.rs");
-        let root = find_root(&file, &markers(&["Cargo.toml"]), &base);
+        let root = find_root(&file, &markers(&["Cargo.toml"]), &base, RootPick::Nearest);
         assert_eq!(root, nested);
+        let outermost = find_root(&file, &markers(&["Cargo.toml"]), &base, RootPick::Outermost);
+        assert_eq!(outermost, base);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn cargo_workspace_pick_roots_at_workspace_and_honors_exclude() {
+        let base = std::env::temp_dir().join(format!(
+            "wf-lsp-cargo-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|d| d.as_nanos())
+                .unwrap_or(0)
+        ));
+        let member = base.join("crates").join("member");
+        let excluded = base.join("crates").join("standalone");
+        std::fs::create_dir_all(&member).expect("create member");
+        std::fs::create_dir_all(&excluded).expect("create excluded");
+        std::fs::write(
+            base.join("Cargo.toml"),
+            "[workspace]\nmembers = [\"crates/member\"]\nexclude = [\"crates/standalone\"]\n",
+        )
+        .expect("write workspace manifest");
+        std::fs::write(member.join("Cargo.toml"), "[package]\nname = \"member\"\n")
+            .expect("write member manifest");
+        std::fs::write(excluded.join("Cargo.toml"), "[package]\nname = \"solo\"\n")
+            .expect("write excluded manifest");
+        let member_file = member.join("src").join("lib.rs");
+        assert_eq!(
+            find_root(
+                &member_file,
+                &markers(&["Cargo.toml"]),
+                &base,
+                RootPick::CargoWorkspace
+            ),
+            base
+        );
+        let excluded_file = excluded.join("src").join("lib.rs");
+        assert_eq!(
+            find_root(
+                &excluded_file,
+                &markers(&["Cargo.toml"]),
+                &base,
+                RootPick::CargoWorkspace
+            ),
+            excluded
+        );
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -445,6 +664,9 @@ mod tests {
             sandbox_profile: None,
             idle_timeout_secs: None,
             max_diagnostics_per_uri: 500,
+            settings: None,
+            initialization_options: None,
+            root_pick: RootPick::Nearest,
         });
         let effective = effective_servers(&settings);
         let rust = effective

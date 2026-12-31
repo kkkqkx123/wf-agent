@@ -18,6 +18,7 @@ pub mod fs;
 pub mod git;
 pub mod infra;
 pub mod llm;
+#[cfg(feature = "lsp")]
 pub mod lsp;
 pub mod mention;
 pub mod pty;

@@ -9,6 +9,7 @@ mod config;
 mod file_checkpoint;
 mod inner;
 mod llm;
+#[cfg(feature = "lsp")]
 mod lsp;
 #[cfg(feature = "mcp")]
 mod mcp;
@@ -45,6 +46,7 @@ pub use llm::{
     create_auth_registry, create_llm_gateway, init_llm_gateway, register_llm_config,
     spawn_catalog_refresh,
 };
+#[cfg(feature = "lsp")]
 pub use lsp::init_lsp;
 #[cfg(feature = "mcp")]
 pub use mcp::init_mcp;

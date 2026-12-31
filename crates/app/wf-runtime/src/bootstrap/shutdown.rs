@@ -36,13 +36,11 @@ impl Runtime {
     }
 
     /// Symmetric teardown for one assembly phase.
-    async fn teardown_phase(
-        &mut self,
-        phase: BootstrapPhase,
-    ) -> crate::error::RuntimeResult<()> {
+    async fn teardown_phase(&mut self, phase: BootstrapPhase) -> crate::error::RuntimeResult<()> {
         match phase {
             BootstrapPhase::FileCheckpoint => {
                 // Stop the manual file watcher before the storage layer closes.
+                #[cfg(feature = "file-checkpoint")]
                 if let Some(mut service) = self.manual_change_service.take() {
                     service.stop().await;
                 }
@@ -95,9 +93,12 @@ impl Runtime {
                 if let Some(handle) = self.lsp_reaper_handle.take() {
                     handle.abort();
                 }
-                let stopped = wf_api::lsp::global_manager().shutdown_all().await;
-                if stopped > 0 {
-                    info!("Stopped {stopped} LSP sessions");
+                #[cfg(feature = "lsp")]
+                {
+                    let stopped = wf_api::lsp::global_manager().shutdown_all().await;
+                    if stopped > 0 {
+                        info!("Stopped {stopped} LSP sessions");
+                    }
                 }
             }
             BootstrapPhase::Tooling => {

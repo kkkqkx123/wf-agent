@@ -35,6 +35,7 @@ use super::llm::{
     create_auth_registry, create_llm_gateway, refresh_catalog_at_startup, register_llm_config,
     spawn_catalog_refresh,
 };
+#[cfg(feature = "lsp")]
 use super::lsp::init_lsp;
 #[cfg(feature = "mcp")]
 use super::mcp::init_mcp;
@@ -51,7 +52,6 @@ use super::storage::{init_event_persistence, postgres_connection_string, storage
 use super::tool_registry::{
     hydrate_tool_registry_from_storage, init_tool_registry_with_mcp, WebToolSetup,
 };
-use super::phase::{AssemblyLedger, BootstrapPhase};
 use super::trigger::{assemble_trigger_subsystem, TriggerSubsystemDeps};
 
 impl Runtime {
@@ -877,12 +877,8 @@ impl Runtime {
             crate::approval_tool::register_approval_tools(&tool_registry, manager.clone());
         }
         #[cfg(not(feature = "file-checkpoint"))]
-        let (
-            file_checkpoint_manager,
-            checkpoint_event_bridge_handle,
-            manual_change_service,
-            gc_timer_handle,
-        ) = (None, None, None, None);
+        let (file_checkpoint_manager, checkpoint_event_bridge_handle, gc_timer_handle) =
+            (None, None, None);
 
         let retention = config.retention.clone().unwrap_or_default();
         let file_checkpoint_config = config.file_checkpoint.clone();
@@ -968,6 +964,7 @@ impl Runtime {
             workspace_directories: config.workspace_directories.clone(),
             tool_approval: config.tool_approval.clone(),
             prompt_update: config.prompt_update.clone(),
+            #[cfg(feature = "file-checkpoint")]
             manual_change_service,
             checkpoint_event_bridge_handle,
             gc_timer_handle,
@@ -994,7 +991,10 @@ impl Runtime {
         // LSP sessions spawn lazily per trusted workspace; bootstrap
         // hands the manager its settings directory, event bus and
         // session budget, and starts the idle reaper.
-        runtime.lsp_reaper_handle = init_lsp(&config.lsp, runtime.event_bus.clone());
+        #[cfg(feature = "lsp")]
+        {
+            runtime.lsp_reaper_handle = init_lsp(&config.lsp, runtime.event_bus.clone());
+        }
         // Overlay API-managed LLM profiles (and the API-chosen default)
         // over the file-layer registrations so runtime profile edits
         // survive restarts. Failure here must not block startup: file

@@ -77,6 +77,10 @@ pub(crate) struct LspSession {
     pub status: LspSessionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// Bounded stderr tail of the server process; populated only
+    /// on single-session reads, where it diagnoses start failures.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stderr_tail: Option<String>,
 }
 
 impl From<wf_api::lsp::LspSessionInfo> for LspSession {
@@ -88,6 +92,7 @@ impl From<wf_api::lsp::LspSessionInfo> for LspSession {
             root: view.root,
             status: LspSessionStatus::from(view.status),
             pid: view.pid,
+            stderr_tail: None,
         }
     }
 }
@@ -96,6 +101,7 @@ impl From<wf_api::lsp::LspSessionInfo> for LspSession {
 pub(crate) struct LspServerProbe {
     pub server_id: String,
     pub command: String,
+    pub language_ids: Vec<String>,
     pub found: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<String>,
@@ -107,6 +113,7 @@ impl From<wf_lsp::servers::ServerProbe> for LspServerProbe {
         Self {
             server_id: probe.server_id,
             command: probe.command,
+            language_ids: probe.language_ids,
             found: probe.found,
             resolved: probe.resolved,
             enabled: probe.enabled,
@@ -178,6 +185,19 @@ fn manager() -> &'static wf_api::lsp::LspManager {
     wf_api::lsp::global_manager()
 }
 
+/// Directory-scope gate for session-addressed reads: the session
+/// must belong to the project the request directory anchors at.
+/// A missing scope is rejected like it is on creation, so session
+/// ids alone never authorize cross-project reads.
+fn session_in_scope(scope: Option<&DirectoryScope>, session_id: &str) -> Result<(), String> {
+    let scope = scope.ok_or_else(|| "request directory is required".to_string())?;
+    match manager().session_project(session_id) {
+        Ok(project_id) if project_id == scope.project_id => Ok(()),
+        Ok(_) => Err("LSP session belongs to another project".to_string()),
+        Err(err) => Err(err.to_string()),
+    }
+}
+
 #[utoipa::path(post, path = "/api/v1/lsp/sessions", operation_id = "post_lsp_sessions", tag = "lsp", request_body = CreateLspSessionBody, responses((status = 200, description = "LSP session ensured", body = crate::envelope::ApiEnvelope<LspSession>)), security(("api_key" = [])))]
 pub(crate) async fn handle_create_lsp_session(
     State(_state): State<ApiState>,
@@ -215,8 +235,20 @@ pub(crate) async fn handle_create_lsp_session(
 }
 
 #[utoipa::path(get, path = "/api/v1/lsp/sessions", operation_id = "get_lsp_sessions", tag = "lsp", responses((status = 200, description = "All LSP sessions", body = crate::envelope::ApiEnvelope<Vec<LspSession>>)), security(("api_key" = [])))]
-pub(crate) async fn handle_list_lsp_sessions(State(_state): State<ApiState>) -> impl IntoResponse {
-    let sessions: Vec<LspSession> = manager().list().into_iter().map(Into::into).collect();
+pub(crate) async fn handle_list_lsp_sessions(
+    State(_state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+) -> impl IntoResponse {
+    let project_id = scope.as_ref().map(|scope| scope.project_id.clone());
+    let sessions: Vec<LspSession> = manager()
+        .list()
+        .into_iter()
+        .filter(|view| match &project_id {
+            Some(project_id) => view.project_id == *project_id,
+            None => false,
+        })
+        .map(Into::into)
+        .collect();
     ok(sessions).into_response()
 }
 
@@ -230,9 +262,18 @@ pub(crate) async fn handle_lsp_status(
 ) -> impl IntoResponse {
     let project_root = scope.as_ref().map(|s| s.project.clone());
     let view = manager().status_view(project_root.as_deref());
+    let sessions: Vec<LspSession> = view
+        .sessions
+        .into_iter()
+        .filter(|session| match scope.as_ref() {
+            Some(scope) => session.project_id == scope.project_id,
+            None => false,
+        })
+        .map(Into::into)
+        .collect();
     ok(LspStatus {
         servers: view.servers.into_iter().map(Into::into).collect(),
-        sessions: view.sessions.into_iter().map(Into::into).collect(),
+        sessions,
     })
     .into_response()
 }
@@ -240,10 +281,18 @@ pub(crate) async fn handle_lsp_status(
 #[utoipa::path(get, path = "/api/v1/lsp/sessions/{id}", operation_id = "get_lsp_session", tag = "lsp", params(IdPath), responses((status = 200, description = "LSP session", body = crate::envelope::ApiEnvelope<LspSession>)), security(("api_key" = [])))]
 pub(crate) async fn handle_get_lsp_session(
     State(_state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    if let Err(message) = session_in_scope(scope.as_ref(), &id) {
+        return error_response(wf_api::ApiError::Validation(message));
+    }
     match manager().status(&id) {
-        Ok(view) => ok(LspSession::from(view)).into_response(),
+        Ok(view) => {
+            let mut session = LspSession::from(view);
+            session.stderr_tail = manager().stderr_tail(&id).await.ok();
+            ok(session).into_response()
+        }
         Err(err) => error_response(err.into()),
     }
 }
@@ -251,8 +300,12 @@ pub(crate) async fn handle_get_lsp_session(
 #[utoipa::path(get, path = "/api/v1/lsp/sessions/{id}/diagnostics", operation_id = "get_lsp_diagnostics", tag = "lsp", params(IdPath), responses((status = 200, description = "LSP diagnostics snapshot", body = crate::envelope::ApiEnvelope<Vec<LspDiagnosticsFile>>)), security(("api_key" = [])))]
 pub(crate) async fn handle_lsp_diagnostics(
     State(_state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    if let Err(message) = session_in_scope(scope.as_ref(), &id) {
+        return error_response(wf_api::ApiError::Validation(message));
+    }
     match manager().diagnostics(&id) {
         Ok(files) => {
             let files: Vec<LspDiagnosticsFile> = files
@@ -271,8 +324,12 @@ pub(crate) async fn handle_lsp_diagnostics(
 #[utoipa::path(post, path = "/api/v1/lsp/sessions/{id}/restart", operation_id = "post_lsp_restart", tag = "lsp", params(IdPath), responses((status = 200, description = "LSP session restarted", body = crate::envelope::ApiEnvelope<LspSession>)), security(("api_key" = [])))]
 pub(crate) async fn handle_restart_lsp_session(
     State(_state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(id): Path<String>,
 ) -> impl IntoResponse {
+    if let Err(message) = session_in_scope(scope.as_ref(), &id) {
+        return error_response(wf_api::ApiError::Validation(message));
+    }
     match manager().restart(&id).await {
         Ok(view) => ok(LspSession::from(view)).into_response(),
         Err(err) => error_response(err.into()),
@@ -282,11 +339,15 @@ pub(crate) async fn handle_restart_lsp_session(
 #[utoipa::path(post, path = "/api/v1/lsp/sessions/{id}/connect-token", operation_id = "post_lsp_connect_token", tag = "lsp", params(IdPath), responses((status = 200, description = "WebSocket connect ticket", body = crate::envelope::ApiEnvelope<crate::api::ticket::StreamTicket>), (status = 403, description = "Origin or marker check failed", body = crate::envelope::ErrorResponse), (status = 404, description = "LSP session not found", body = crate::envelope::ErrorResponse)), security(("api_key" = [])))]
 pub(crate) async fn handle_lsp_connect_token(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(id): Path<String>,
     headers: HeaderMap,
 ) -> impl IntoResponse {
     if !crate::api::ticket::ticket_request_authorized(&headers, &state.config.cors) {
         return crate::envelope::ticket_invalid("invalid LSP connect-token request");
+    }
+    if let Err(message) = session_in_scope(scope.as_ref(), &id) {
+        return crate::envelope::ticket_invalid(&message);
     }
     if let Err(err) = manager().status(&id) {
         return error_response(err.into());
@@ -303,11 +364,22 @@ pub(crate) async fn handle_lsp_connect_token(
 #[utoipa::path(get, path = "/api/v1/lsp/sessions/{id}/connect", operation_id = "get_lsp_connect", tag = "lsp", params(IdPath, ConnectQuery), responses((status = 200, description = "LSP websocket JSON-RPC stream", body = serde_json::Value)), security(("api_key" = [])))]
 pub(crate) async fn handle_connect_lsp(
     State(state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
     Path(id): Path<String>,
     Query(query): Query<ConnectQuery>,
     ws: WebSocketUpgrade,
     request: Request<Body>,
 ) -> axum::response::Response {
+    // When the upgrade carries a directory it must name the
+    // session's own project; ticket-only upgrades were already
+    // scoped when the ticket was issued.
+    if let Some(scope) = scope.as_ref() {
+        if session_in_scope(Some(scope), &id).is_err() {
+            return error_response(wf_api::ApiError::Validation(
+                "LSP session belongs to another project".to_string(),
+            ));
+        }
+    }
     if let Err(err) = manager().status(&id) {
         return error_response(err.into());
     }
@@ -336,8 +408,12 @@ fn authorize_lsp_handshake(
         }
         return Err((4003, "invalid LSP connect ticket".to_string()));
     }
-    crate::api::pty::authenticate_connection(&state.config.auth, &state.config.cors, request)
-        .map_err(|msg| (4001, msg))
+    crate::middleware::authenticate_socket_connection(
+        &state.config.auth,
+        &state.config.cors,
+        request,
+    )
+    .map_err(|msg| (4001, msg))
 }
 
 async fn handle_lsp_socket(
@@ -416,8 +492,14 @@ async fn handle_lsp_socket(
     });
 
     // Server-to-client requests are answered by the most recently
-    // attached client.
-    mgr.attach_client(&id, out_tx.clone()).await;
+    // attached client; the per-socket id stops a closing stale
+    // socket from detaching its successor.
+    static CLIENT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let client_id = format!(
+        "ws-{}",
+        CLIENT_SEQ.fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+    );
+    mgr.attach_client(&id, &client_id, out_tx.clone()).await;
 
     while let Some(Ok(message)) = receiver.next().await {
         let Message::Text(text) = message else {
@@ -432,7 +514,7 @@ async fn handle_lsp_socket(
         dispatch_client_message(&id, value, out_tx.clone()).await;
     }
 
-    mgr.detach_client(&id).await;
+    mgr.detach_client(&id, &client_id).await;
     forward_task.abort();
     send_task.abort();
 }
@@ -503,6 +585,14 @@ async fn dispatch_client_message(session_id: &str, value: Value, out_tx: mpsc::S
         }
         (Some(method), None) => {
             if method == "initialized" {
+                return;
+            }
+            if method == "$/cancelRequest" {
+                if let Some(id_value) = params.get("id") {
+                    if let Ok(request_id) = wf_lsp::jsonrpc::RequestId::from_value(id_value) {
+                        manager().cancel_request(session_id, &request_id).await;
+                    }
+                }
                 return;
             }
             if let Err(err) = manager().notify(session_id, &method, &params).await {

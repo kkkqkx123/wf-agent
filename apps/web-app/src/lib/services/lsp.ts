@@ -14,6 +14,8 @@ export interface LspSessionInfo {
 	root: string;
 	status: 'starting' | 'ready' | 'exited';
 	pid?: number | null;
+	/** Bounded server stderr tail; present on single-session reads. */
+	stderr_tail?: string | null;
 }
 
 export interface LspDiagnosticEntry {
@@ -112,6 +114,7 @@ export async function restartLspSession(
 export interface LspServerProbeInfo {
 	server_id: string;
 	command: string;
+	language_ids: string[];
 	found: boolean;
 	resolved?: string;
 	enabled: boolean;

@@ -147,12 +147,15 @@ impl DiagnosticsStore {
         self.entries.get(uri).map(|e| e.1.clone())
     }
 
-    /// Every URI with a non-empty set, sorted by URI for stable reads.
+    /// Every tracked URI including cleared (empty) sets, sorted by
+    /// URI for stable reads. Empty sets are retained deliberately:
+    /// a resyncing client replays the snapshot through
+    /// publishDiagnostics and needs the empty entries to clear
+    /// markers it may still display for fixed files.
     pub fn snapshot(&self) -> Vec<(String, Vec<DiagnosticEntry>)> {
         let mut all: Vec<(String, Vec<DiagnosticEntry>)> = self
             .entries
             .iter()
-            .filter(|e| !e.value().1.is_empty())
             .map(|e| (e.key().clone(), e.value().1.clone()))
             .collect();
         all.sort_by(|a, b| a.0.cmp(&b.0));
@@ -228,11 +231,14 @@ mod tests {
     }
 
     #[test]
-    fn empty_sets_clear_the_uri_from_the_snapshot() {
+    fn empty_sets_remain_in_the_snapshot_to_clear_stale_markers() {
         let store = DiagnosticsStore::new();
         assert!(store.apply("file:///tmp/a.rs", None, vec![entry("x")], None));
         assert_eq!(store.snapshot().len(), 1);
         assert!(store.apply("file:///tmp/a.rs", None, vec![], None));
-        assert!(store.snapshot().is_empty());
+        let snapshot = store.snapshot();
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].0, "file:///tmp/a.rs");
+        assert!(snapshot[0].1.is_empty());
     }
 }

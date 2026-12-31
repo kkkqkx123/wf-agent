@@ -43,17 +43,107 @@ fn load_settings_warn(path: &Path) -> Option<LspSettings> {
     }
 }
 
-/// Merge global and project settings by server id; the project layer
-/// wins for ids it declares, new project ids append in order.
-pub fn merge_settings(global: LspSettings, project: LspSettings) -> LspSettings {
-    let mut merged = global;
-    for server in project.servers {
-        match merged.servers.iter_mut().find(|s| s.id == server.id) {
-            Some(existing) => *existing = server,
-            None => merged.servers.push(server),
+/// Deep-merge two JSON values: objects merge key by key
+/// recursively, every other overlay value replaces the base.
+pub(crate) fn deep_merge_value(
+    base: serde_json::Value,
+    overlay: serde_json::Value,
+) -> serde_json::Value {
+    match (base, overlay) {
+        (serde_json::Value::Object(mut base_map), serde_json::Value::Object(overlay_map)) => {
+            for (key, overlay_value) in overlay_map {
+                let merged = match base_map.remove(&key) {
+                    Some(base_value) => deep_merge_value(base_value, overlay_value),
+                    None => overlay_value,
+                };
+                base_map.insert(key, merged);
+            }
+            serde_json::Value::Object(base_map)
+        }
+        (_, overlay) => overlay,
+    }
+}
+
+/// Field-level merge of two entries for the same server id. A
+/// field the overlay left at its serde default inherits the base
+/// value; a field the overlay set (differing from the default)
+/// wins. Settings objects merge recursively instead. This is the
+/// struct-level equivalent of the raw-JSON deep merge: absence in
+/// a settings file surfaces here as the field default.
+pub(crate) fn merge_server_entry(base: &ServerConfig, overlay: &ServerConfig) -> ServerConfig {
+    use crate::servers::RootPick;
+    let mut merged = overlay.clone();
+    if merged.language_ids.is_empty() {
+        merged.language_ids = base.language_ids.clone();
+    }
+    if merged.command.is_empty() {
+        merged.command = base.command.clone();
+    }
+    if merged.args.is_empty() {
+        merged.args = base.args.clone();
+    }
+    if merged.env.is_empty() {
+        merged.env = base.env.clone();
+    }
+    if merged.root_markers.is_empty() {
+        merged.root_markers = base.root_markers.clone();
+    }
+    if merged.connect_timeout_secs == crate::servers::default_connect_timeout_secs() {
+        merged.connect_timeout_secs = base.connect_timeout_secs;
+    }
+    if merged.position_encodings.is_empty() {
+        merged.position_encodings = base.position_encodings.clone();
+    }
+    if merged.sandbox_profile.is_none() {
+        merged.sandbox_profile = base.sandbox_profile.clone();
+    }
+    if merged.idle_timeout_secs.is_none() {
+        merged.idle_timeout_secs = base.idle_timeout_secs;
+    }
+    if merged.max_diagnostics_per_uri == crate::servers::default_max_diagnostics_per_uri() {
+        merged.max_diagnostics_per_uri = base.max_diagnostics_per_uri;
+    }
+    merged.settings = match (&base.settings, &overlay.settings) {
+        (Some(base_settings), Some(overlay_settings)) => Some(deep_merge_value(
+            base_settings.clone(),
+            overlay_settings.clone(),
+        )),
+        (Some(base_settings), None) => Some(base_settings.clone()),
+        (_, overlay_settings) => overlay_settings.clone(),
+    };
+    if merged.initialization_options.is_none() {
+        merged.initialization_options = base.initialization_options.clone();
+    }
+    if merged.root_pick == RootPick::Nearest {
+        merged.root_pick = base.root_pick;
+    }
+    merged
+}
+
+/// Merge overlay entries into a base list by server id: matching
+/// ids deep-merge in place, new overlay ids append in order.
+pub(crate) fn merge_server_lists(
+    base: Vec<ServerConfig>,
+    overlay: Vec<ServerConfig>,
+) -> Vec<ServerConfig> {
+    let mut merged = base;
+    for server in overlay {
+        match merged.iter_mut().find(|existing| existing.id == server.id) {
+            Some(existing) => *existing = merge_server_entry(existing, &server),
+            None => merged.push(server),
         }
     }
     merged
+}
+
+/// Merge global and project settings by server id. Entries merge
+/// field by field (project wins per present field) so a project
+/// layer can override one knob without restating the whole entry;
+/// new project ids append in order.
+pub fn merge_settings(global: LspSettings, project: LspSettings) -> LspSettings {
+    LspSettings {
+        servers: merge_server_lists(global.servers, project.servers),
+    }
 }
 
 /// Load and merge both layers. A `None` global dir runs project-only.
@@ -86,6 +176,9 @@ mod tests {
             sandbox_profile: None,
             idle_timeout_secs: None,
             max_diagnostics_per_uri: 500,
+            settings: None,
+            initialization_options: None,
+            root_pick: crate::servers::RootPick::Nearest,
         }
     }
 
@@ -101,6 +194,35 @@ mod tests {
         assert_eq!(merged.servers.len(), 2);
         assert_eq!(merged.servers[0].command, "project-ra");
         assert_eq!(merged.servers[1].command, "gopls");
+    }
+
+    #[test]
+    fn project_layer_merges_fields_without_restating_the_entry() {
+        let global = LspSettings {
+            servers: vec![server("rust", "global-ra")],
+        };
+        let mut project_entry = server("rust", "global-ra");
+        project_entry.args = vec!["--stdio".to_string()];
+        // A project entry that only sets args (all other fields at
+        // their serde defaults) inherits the global command.
+        let mut sparse = server("rust", "");
+        sparse.command = String::new();
+        sparse.args = vec!["--stdio".to_string()];
+        sparse.language_ids = Vec::new();
+        sparse.root_markers = Vec::new();
+        sparse.connect_timeout_secs = 30;
+        sparse.position_encodings = Vec::new();
+        sparse.max_diagnostics_per_uri = 500;
+        let merged = merge_settings(
+            global,
+            LspSettings {
+                servers: vec![sparse],
+            },
+        );
+        assert_eq!(merged.servers.len(), 1);
+        assert_eq!(merged.servers[0].command, "global-ra");
+        assert_eq!(merged.servers[0].args, vec!["--stdio".to_string()]);
+        let _ = project_entry;
     }
 
     #[test]

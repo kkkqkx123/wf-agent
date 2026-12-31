@@ -12,6 +12,7 @@
 //! initialize parameters and requests are forwarded with URI rewriting
 //! applied by the application layer, so `wf-lsp` stays protocol-generic.
 
+pub mod capabilities;
 pub mod connection;
 pub mod diagnostics;
 pub mod document;
@@ -23,7 +24,8 @@ pub mod process;
 pub mod servers;
 pub mod settings;
 
+pub use capabilities::{ServerCapabilities, SyncKind};
 pub use connection::{LspConnection, ServerRequestHandler};
 pub use error::{LspError, LspResult};
-pub use servers::ServerConfig;
+pub use servers::{RootPick, ServerConfig};
 pub use settings::LspSettings;

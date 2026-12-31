@@ -779,6 +779,52 @@ pub(crate) fn password_authorized(auth: &AuthConfig, headers: &HeaderMap) -> boo
 /// Whether a socket upgrade (WebSocket/EventSource) may proceed for its
 /// `Origin`. Missing origins read as same-origin; otherwise the origin
 /// must match the request host or be explicitly trusted.
+/// Socket-upgrade authentication shared by the realtime, PTY and
+/// LSP websocket handlers: origin check, password session, then
+/// the configured API key (header, or query parameter when the
+/// auth config explicitly allows it). Single-use ticket
+/// consumption stays with each handler because ticket scopes
+/// differ per surface; callers run their ticket check first (or
+/// between the password and key checks where ordering matters)
+/// and delegate here for the remaining credential checks.
+pub(crate) fn authenticate_socket_connection(
+    auth: &AuthConfig,
+    cors: &CorsConfig,
+    request: &Request<Body>,
+) -> Result<(), String> {
+    if !auth.enabled {
+        return Ok(());
+    }
+    if !socket_origin_allowed(request, cors) {
+        return Err("Invalid request origin.".to_string());
+    }
+    if password_authorized(auth, request.headers()) {
+        return Ok(());
+    }
+    let key = request
+        .headers()
+        .get(&auth.header_name)
+        .and_then(|v| v.to_str().ok())
+        .map(ToOwned::to_owned)
+        .or_else(|| {
+            if auth.allow_query_param {
+                query_param(request.uri(), &auth.query_param_name)
+            } else {
+                None
+            }
+        });
+    match key {
+        None => Err(format!(
+            "Authentication required. Provide API key via {} header.",
+            auth.header_name
+        )),
+        Some(key) if !auth.api_keys.iter().any(|k| k == &key) => {
+            Err("Invalid API key.".to_string())
+        }
+        Some(_) => Ok(()),
+    }
+}
+
 pub(crate) fn socket_origin_allowed(request: &Request<Body>, cors: &CorsConfig) -> bool {
     let origin = request
         .headers()

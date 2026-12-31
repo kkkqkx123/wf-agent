@@ -61629,6 +61629,13 @@
               },
               "status": {
                 "$ref": "#/components/schemas/LspSessionStatus"
+              },
+              "stderr_tail": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Bounded stderr tail of the server process; populated only\non single-session reads, where it diagnoses start failures."
               }
             }
           },
@@ -65484,6 +65491,13 @@
                 },
                 "status": {
                   "$ref": "#/components/schemas/LspSessionStatus"
+                },
+                "stderr_tail": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Bounded stderr tail of the server process; populated only\non single-session reads, where it diagnoses start failures."
                 }
               }
             }
@@ -72169,6 +72183,7 @@
         "required": [
           "server_id",
           "command",
+          "language_ids",
           "found",
           "enabled"
         ],
@@ -72181,6 +72196,12 @@
           },
           "found": {
             "type": "boolean"
+          },
+          "language_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           },
           "resolved": {
             "type": [
@@ -72225,6 +72246,13 @@
           },
           "status": {
             "$ref": "#/components/schemas/LspSessionStatus"
+          },
+          "stderr_tail": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Bounded stderr tail of the server process; populated only\non single-session reads, where it diagnoses start failures."
           }
         }
       },

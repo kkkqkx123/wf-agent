@@ -6,11 +6,12 @@ import {
 	resolveLspClient,
 	SEMANTIC_TOKEN_MODIFIERS,
 	SEMANTIC_TOKEN_TYPES,
+	type LspCancellationToken,
 	type LspClient,
 } from './lsp-client';
 import { collectWorkspaceEdits, type CollectedLspEdit } from './lsp-apply-edit';
 import { relPathFromWfUri, wfUriForRelPath } from './lsp-uri';
-import { getLspDiagnostics } from '#lib/services/lsp';
+import { getLspDiagnostics, getLspStatus } from '#lib/services/lsp';
 import { ide } from '#lib/stores/ide.svelte';
 import type { ProblemEntry } from '#lib/ide/file-decorations';
 
@@ -57,7 +58,8 @@ interface LspLocationLink {
 	targetRange: LspRange;
 }
 
-const providersRegistered = new WeakSet<object>();
+const registeredLanguages = new WeakMap<object, Set<string>>();
+const commandRegistered = new WeakSet<object>();
 let releaseHookInstalled = false;
 const clientsWithHandlers = new WeakSet<LspClient>();
 
@@ -276,6 +278,33 @@ function installReleaseHook(): void {
 	});
 }
 
+const discoveredLanguages = new Set<string>();
+const statusLanguagePromises = new Map<string, Promise<ReadonlySet<string> | null>>();
+
+/** Languages the backend's effective server table declares, fetched
+ * once per connection. Custom servers' languages join the
+ * built-in supported set instead of editing it in two places. */
+function fetchStatusLanguages(conn: string): Promise<ReadonlySet<string> | null> {
+	let pending = statusLanguagePromises.get(conn);
+	if (!pending) {
+		pending = getLspStatus(conn || undefined)
+			.then((status) => {
+				if (!status) return null;
+				const ids = new Set<string>();
+				for (const probe of status.servers) {
+					for (const id of probe.language_ids ?? []) {
+						ids.add(id);
+						discoveredLanguages.add(id);
+					}
+				}
+				return ids;
+			})
+			.catch(() => null);
+		statusLanguagePromises.set(conn, pending);
+	}
+	return pending;
+}
+
 /**
  * Start (or reuse) the language client for a model and sync the model
  * as open once the handshake completes. Safe to call on every attach:
@@ -285,8 +314,16 @@ export function ensureLspForModel(monaco: Monaco, model: MonacoModel): void {
 	const location = modelLocation(model);
 	if (!location) return;
 	const languageId = model.getLanguageId();
-	if (!LSP_SUPPORTED_LANGUAGES.has(languageId)) return;
+	if (!LSP_SUPPORTED_LANGUAGES.has(languageId) && !discoveredLanguages.has(languageId)) {
+		void fetchStatusLanguages(location.conn).then((ids) => {
+			if (ids?.has(languageId)) ensureLspForModel(monaco, model);
+		});
+		return;
+	}
 	registerMonacoLspProviders(monaco);
+	void fetchStatusLanguages(location.conn).then((ids) => {
+		if (ids) registerMonacoLspProviders(monaco, ids);
+	});
 	installReleaseHook();
 	const uri = wfUriForRelPath(location.path);
 	// The backend resolves the pooled session root from this file's
@@ -464,10 +501,22 @@ interface RawCompletionItem {
 	sortText?: string;
 }
 
-/** Register every Monaco language provider backed by the LSP clients. */
-export function registerMonacoLspProviders(monaco: Monaco): void {
-	if (providersRegistered.has(monaco)) return;
-	providersRegistered.add(monaco);
+/** Register Monaco language providers backed by the LSP clients
+ * for every language not yet registered on this Monaco runtime.
+ * The built-in supported set is the default; languages reported
+ * by backend probes can be registered additionally. */
+export function registerMonacoLspProviders(
+	monaco: Monaco,
+	languages: Iterable<string> = LSP_SUPPORTED_LANGUAGES,
+): void {
+	let registered = registeredLanguages.get(monaco);
+	if (!registered) {
+		registered = new Set();
+		registeredLanguages.set(monaco, registered);
+	}
+	const pending = [...languages].filter((id) => !registered.has(id));
+	for (const id of pending) registered.add(id);
+	if (pending.length === 0) return;
 
 	const rawCompletionItems = new WeakMap<object, RawCompletionItem>();
 	const rawCodeActions = new WeakMap<object, unknown>();
@@ -476,7 +525,9 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 	// command: the action carries the LSP command as its argument and
 	// the handler forwards `workspace/executeCommand` to the owning
 	// client, landing any returned edit on open models.
-	monaco.editor.registerCommand(
+	if (!commandRegistered.has(monaco)) {
+		commandRegistered.add(monaco);
+		monaco.editor.registerCommand(
 		'wf-lsp.executeCommand',
 		(_accessor, payload: unknown) => {
 			const data = payload as {
@@ -488,6 +539,7 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 			if (!data?.conn || !data.languageId || !data.path || !data.command) return;
 			const client = findLspClient(data.conn, data.languageId, data.path);
 			if (!client) return;
+			if (!client.allowsCommand(data.command.command)) return;
 			void client
 				.sendRequest('workspace/executeCommand', data.command)
 				.then((result) => {
@@ -497,18 +549,16 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 				})
 				.catch(() => undefined);
 		},
-	);
-	const languages = [...LSP_SUPPORTED_LANGUAGES].filter((id) =>
-		id === 'rust' || id === 'go' || id === 'python' || id === 'typescript' || id === 'javascript',
-	);
+		);
+	}
 
-	for (const languageId of languages) {
+	for (const languageId of pending) {
 		monaco.languages.registerHoverProvider(languageId, {
-			async provideHover(model, position) {
+			async provideHover(model, position, token) {
 				const client = clientFor(model);
-				if (!client) return null;
+				if (!client || !client.hasCapability('hoverProvider')) return null;
 				const result = (await client
-					.sendRequest('textDocument/hover', positionParams(model, position))
+					.sendRequest('textDocument/hover', positionParams(model, position), token)
 					.catch(() => null)) as { contents?: unknown; range?: LspRange } | null;
 				if (!result) return null;
 				const contents = result.contents;
@@ -529,11 +579,12 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 
 		monaco.languages.registerCompletionItemProvider(languageId, {
 			triggerCharacters: ['.'],
-			async provideCompletionItems(model, position) {
+			async provideCompletionItems(model, position, _context, token) {
 				const client = clientFor(model);
-				if (!client) return { suggestions: [] };
+				if (!client || !client.hasCapability('completionProvider'))
+					return { suggestions: [] };
 				const result = (await client
-					.sendRequest('textDocument/completion', positionParams(model, position))
+					.sendRequest('textDocument/completion', positionParams(model, position), token)
 					.catch(() => null)) as
 					| RawCompletionItem[]
 					| { isIncomplete?: boolean; items: RawCompletionItem[] }
@@ -588,41 +639,49 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 		});
 
 		monaco.languages.registerDefinitionProvider(languageId, {
-			async provideDefinition(model, position) {
+			async provideDefinition(model, position, token) {
 				const client = clientFor(model);
 				const location = modelLocation(model);
-				if (!client || !location) return null;
+				if (!client || !location || !client.hasCapability('definitionProvider')) return null;
 				const result = await client
-					.sendRequest('textDocument/definition', positionParams(model, position))
+					.sendRequest('textDocument/definition', positionParams(model, position), token)
 					.catch(() => null);
 				return toMonacoLocations(monaco, location.conn, result);
 			},
 		});
 
 		monaco.languages.registerReferenceProvider(languageId, {
-			async provideReferences(model, position, context) {
+			async provideReferences(model, position, context, token) {
 				const client = clientFor(model);
 				const location = modelLocation(model);
-				if (!client || !location) return null;
+				if (!client || !location || !client.hasCapability('referencesProvider')) return null;
 				const result = await client
-					.sendRequest('textDocument/references', {
-						...(positionParams(model, position) as object),
-						context: { includeDeclaration: context.includeDeclaration },
-					})
+					.sendRequest(
+						'textDocument/references',
+						{
+							...(positionParams(model, position) as object),
+							context: { includeDeclaration: context.includeDeclaration },
+						},
+						token,
+					)
 					.catch(() => null);
 				return toMonacoLocations(monaco, location.conn, result);
 			},
 		});
 
 		monaco.languages.registerDocumentSymbolProvider(languageId, {
-			async provideDocumentSymbols(model) {
+			async provideDocumentSymbols(model, token) {
 				const client = clientFor(model);
 				const location = modelLocation(model);
-				if (!client || !location) return null;
+				if (!client || !location || !client.hasCapability('documentSymbolProvider')) return null;
 				const result = (await client
-					.sendRequest('textDocument/documentSymbol', {
-						textDocument: { uri: wfUriForModel(model) },
-					})
+					.sendRequest(
+						'textDocument/documentSymbol',
+						{
+							textDocument: { uri: wfUriForModel(model) },
+						},
+						token,
+					)
 					.catch(() => null)) as unknown[] | null;
 				if (!result || result.length === 0) return null;
 				type RawSymbol = {
@@ -671,15 +730,19 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 		});
 
 		monaco.languages.registerDocumentFormattingEditProvider(languageId, {
-			async provideDocumentFormattingEdits(model) {
+			async provideDocumentFormattingEdits(model, _formattingOptions, token) {
 				const client = clientFor(model);
-				if (!client) return null;
+				if (!client || !client.hasCapability('documentFormattingProvider')) return null;
 				const options = model.getOptions();
 				const result = (await client
-					.sendRequest('textDocument/formatting', {
-						textDocument: { uri: wfUriForModel(model) },
-						options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces },
-					})
+					.sendRequest(
+						'textDocument/formatting',
+						{
+							textDocument: { uri: wfUriForModel(model) },
+							options: { tabSize: options.tabSize, insertSpaces: options.insertSpaces },
+						},
+						token,
+					)
 					.catch(() => null)) as Array<{ range: LspRange; newText: string }> | null;
 				if (!result) return null;
 				return result.map((edit) => ({
@@ -690,15 +753,19 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 		});
 
 		monaco.languages.registerRenameProvider(languageId, {
-			async provideRenameEdits(model, position, newName) {
+			async provideRenameEdits(model, position, newName, token) {
 				const client = clientFor(model);
 				const location = modelLocation(model);
-				if (!client || !location) return null;
+				if (!client || !location || !client.hasCapability('renameProvider')) return null;
 				const result = await client
-					.sendRequest('textDocument/rename', {
-						...(positionParams(model, position) as object),
-						newName,
-					})
+					.sendRequest(
+						'textDocument/rename',
+						{
+							...(positionParams(model, position) as object),
+							newName,
+						},
+						token,
+					)
 					.catch(() => null);
 				if (!result) return null;
 				return workspaceEditToMonaco(monaco, location.conn, result);
@@ -708,11 +775,11 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 		monaco.languages.registerSignatureHelpProvider(languageId, {
 			signatureHelpTriggerCharacters: ['(', ','],
 			signatureHelpRetriggerCharacters: ['(', ','],
-			async provideSignatureHelp(model, position) {
+			async provideSignatureHelp(model, position, token, _context) {
 				const client = clientFor(model);
-				if (!client) return null;
+				if (!client || !client.hasCapability('signatureHelpProvider')) return null;
 				const result = (await client
-					.sendRequest('textDocument/signatureHelp', positionParams(model, position))
+					.sendRequest('textDocument/signatureHelp', positionParams(model, position), token)
 					.catch(() => null)) as {
 					signatures?: Array<{
 						label: string | Array<{ label: string }>;
@@ -804,10 +871,11 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 		monaco.languages.registerCodeActionProvider(
 			languageId,
 			{
-				async provideCodeActions(model, range, context) {
+				async provideCodeActions(model, range, context, token) {
 					const client = clientFor(model);
 					const location = modelLocation(model);
-					if (!client || !location) return { actions: [], dispose() {} };
+					if (!client || !location || !client.hasCapability('codeActionProvider'))
+						return { actions: [], dispose() {} };
 					const severityToLsp = (severity: number): number => {
 						// Monaco MarkerSeverity: Hint 1, Info 2, Warning 4, Error 8.
 						if (severity === 8) return 1;
@@ -838,7 +906,9 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 								...(context.only ? { only: context.only } : {}),
 								triggerKind: 1,
 							},
-						})
+						},
+						token,
+					)
 						.catch(() => null)) as unknown[] | null;
 					if (!result) return { actions: [], dispose() {} };
 					const actions = result
@@ -879,14 +949,19 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 			model: MonacoModel,
 			method: string,
 			extra: Record<string, unknown>,
+			token?: LspCancellationToken | null,
 		): Promise<{ data: Uint32Array } | null> => {
 			const client = clientFor(model);
-			if (!client) return null;
+			if (!client || !client.hasCapability('semanticTokensProvider')) return null;
 			const result = (await client
-				.sendRequest(method, {
-					textDocument: { uri: wfUriForModel(model) },
-					...extra,
-				})
+				.sendRequest(
+					method,
+					{
+						textDocument: { uri: wfUriForModel(model) },
+						...extra,
+					},
+					token,
+				)
 				.catch(() => null)) as { data?: number[] } | null;
 			if (!result || !Array.isArray(result.data) || result.data.length === 0) return null;
 			return { data: new Uint32Array(result.data) };
@@ -899,8 +974,8 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 					tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
 				};
 			},
-			async provideDocumentSemanticTokens(model) {
-				return fetchSemanticTokens(model, 'textDocument/semanticTokens/full', {});
+			async provideDocumentSemanticTokens(model, _lastResult, token) {
+				return fetchSemanticTokens(model, 'textDocument/semanticTokens/full', {}, token);
 			},
 			releaseDocumentSemanticTokens() {},
 		});
@@ -912,22 +987,32 @@ export function registerMonacoLspProviders(monaco: Monaco): void {
 					tokenModifiers: [...SEMANTIC_TOKEN_MODIFIERS],
 				};
 			},
-			async provideDocumentRangeSemanticTokens(model, range) {
-				return fetchSemanticTokens(model, 'textDocument/semanticTokens/range', {
-					range: toLspRange(range),
-				});
+			async provideDocumentRangeSemanticTokens(model, range, token) {
+				return fetchSemanticTokens(
+					model,
+					'textDocument/semanticTokens/range',
+					{
+						range: toLspRange(range),
+					},
+					token,
+				);
 			},
 		});
 
 		monaco.languages.registerInlayHintsProvider(languageId, {
-			async provideInlayHints(model, range) {
+			async provideInlayHints(model, range, token) {
 				const client = clientFor(model);
-				if (!client) return { hints: [], dispose() {} };
+				if (!client || !client.hasCapability('inlayHintProvider'))
+					return { hints: [], dispose() {} };
 				const result = (await client
-					.sendRequest('textDocument/inlayHint', {
-						textDocument: { uri: wfUriForModel(model) },
-						range: toLspRange(range),
-					})
+					.sendRequest(
+						'textDocument/inlayHint',
+						{
+							textDocument: { uri: wfUriForModel(model) },
+							range: toLspRange(range),
+						},
+						token,
+					)
 					.catch(() => null)) as Array<{
 					position: { line: number; character: number };
 					label: string | Array<{ label: string }>;

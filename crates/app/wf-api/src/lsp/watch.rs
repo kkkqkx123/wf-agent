@@ -88,12 +88,101 @@ pub struct RootWatcher {
     task: tokio::task::JoinHandle<()>,
 }
 
+/// Parse `client/registerCapability` params for
+/// `workspace/didChangeWatchedFiles` registrations into
+/// `(registration id, watcher glob patterns)`. Patterns are
+/// returned verbatim (absolute `file://` bases already expanded
+/// by the caller against the server side); relative-pattern
+/// objects contribute their `pattern` member.
+pub fn parse_watch_registrations(params: &serde_json::Value) -> Vec<(String, Vec<String>)> {
+    let Some(registrations) = params
+        .get("registrations")
+        .and_then(serde_json::Value::as_array)
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for registration in registrations {
+        if registration
+            .get("method")
+            .and_then(serde_json::Value::as_str)
+            != Some("workspace/didChangeWatchedFiles")
+        {
+            continue;
+        }
+        let id = registration
+            .get("id")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let mut patterns = Vec::new();
+        if let Some(watchers) = registration
+            .get("registerOptions")
+            .and_then(|options| options.get("watchers"))
+            .and_then(serde_json::Value::as_array)
+        {
+            for watcher in watchers {
+                let glob = watcher.get("globPattern");
+                let pattern = match glob {
+                    Some(serde_json::Value::String(text)) => Some(text.clone()),
+                    Some(pattern_object) => pattern_object
+                        .get("pattern")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_string),
+                    None => None,
+                };
+                if let Some(pattern) = pattern {
+                    patterns.push(pattern);
+                }
+            }
+        }
+        out.push((id, patterns));
+    }
+    out
+}
+
+/// Parse `client/unregisterCapability` params into registration
+/// ids to drop.
+pub fn parse_unregister_ids(params: &serde_json::Value) -> Vec<String> {
+    params
+        .get("unregisterIds")
+        .and_then(serde_json::Value::as_array)
+        .map(|ids| {
+            ids.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Whether an absolute filesystem path matches any registered
+/// glob pattern. Patterns may be absolute globs or plain suffix
+/// globs (`**/*.rs`); matching tries the full path first, then
+/// the path with its leading separator trimmed so suffix globs
+/// match under any root.
+pub fn matches_any_pattern(patterns: &[String], path: &Path) -> bool {
+    let path_text = path.to_string_lossy();
+    patterns.iter().any(|pattern| {
+        let Ok(compiled) = glob::Pattern::new(pattern) else {
+            return false;
+        };
+        compiled.matches(&path_text)
+            || compiled.matches(path_text.trim_start_matches('/'))
+            || compiled.matches_path(path)
+    })
+}
+
 impl RootWatcher {
-    /// Start watching `root` recursively. The returned watcher feeds
-    /// coalesced browser-facing changes into `sink` (the session's
-    /// watched-files entry point). Errors are returned so the caller
-    /// can log and continue without watching.
-    pub fn start<F>(root: &Path, sink: F) -> Result<Self, String>
+    /// Start watching `root` recursively and report changes
+    /// relative to `report_root` (the connection directory the
+    /// browser anchors paths at; files outside it are dropped
+    /// because the frontend cannot open them). The returned
+    /// watcher feeds coalesced browser-facing changes into `sink`
+    /// (the session's watched-files entry point). Errors are
+    /// returned so the caller can log and continue without
+    /// watching.
+    pub fn start<F>(root: &Path, report_root: &Path, sink: F) -> Result<Self, String>
     where
         F: Fn(Vec<(String, u32)>) + Send + Sync + 'static,
     {
@@ -115,7 +204,7 @@ impl RootWatcher {
             .watch(root, RecursiveMode::Recursive)
             .map_err(|e| format!("failed to watch LSP root '{}': {e}", root.display()))?;
 
-        let root_owned = root.to_path_buf();
+        let report_root = report_root.to_path_buf();
         let task = tokio::spawn(async move {
             let sink = std::sync::Arc::new(sink);
             loop {
@@ -124,11 +213,14 @@ impl RootWatcher {
                 };
                 let mut batch = vec![first];
                 // Coalesce the burst: drain everything that arrives
-                // within the debounce window, under the batch cap.
+                // within the debounce window. The channel bound
+                // (1024 events) caps memory; overflow beyond it is
+                // dropped at the source with the next event on the
+                // same path re-reporting the change.
                 let deadline = tokio::time::Instant::now() + DEBOUNCE;
                 loop {
                     let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-                    if remaining.is_zero() || batch.len() >= MAX_BATCH {
+                    if remaining.is_zero() {
                         break;
                     }
                     match tokio::time::timeout(remaining, rx.recv()).await {
@@ -136,9 +228,13 @@ impl RootWatcher {
                         _ => break,
                     }
                 }
-                let changes = to_browser_changes(&root_owned, &batch);
-                if !changes.is_empty() {
-                    sink(changes);
+                // Emit in capped batches without dropping the tail
+                // of a large burst (e.g. a checkout storm).
+                for chunk in batch.chunks(MAX_BATCH) {
+                    let changes = to_browser_changes(&report_root, chunk);
+                    if !changes.is_empty() {
+                        sink(changes);
+                    }
                 }
             }
         });
@@ -185,6 +281,39 @@ mod tests {
         assert!(is_ignored(Path::new("node_modules/pkg/index.js")));
         assert!(!is_ignored(Path::new("src/target.rs")));
         assert!(!is_ignored(Path::new("src/main.rs")));
+    }
+
+    #[test]
+    fn watch_registrations_parse_glob_and_relative_patterns() {
+        let params = serde_json::json!({
+            "registrations": [
+                {"id": "w1", "method": "workspace/didChangeWatchedFiles",
+                 "registerOptions": {"watchers": [
+                     {"globPattern": "**/*.rs"},
+                     {"globPattern": {"baseUri": {"uri": "file:///repo"}, "pattern": "**/*.toml"}}
+                 ]}},
+                {"id": "x", "method": "textDocument/didSave", "registerOptions": {}}
+            ]
+        });
+        let parsed = parse_watch_registrations(&params);
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].0, "w1");
+        assert_eq!(parsed[0].1, vec!["**/*.rs", "**/*.toml"]);
+        let unregistered = serde_json::json!({"unregisterIds": ["w1", "w2"]});
+        assert_eq!(parse_unregister_ids(&unregistered), vec!["w1", "w2"]);
+    }
+
+    #[test]
+    fn pattern_matching_covers_suffix_globs_and_rejects_others() {
+        let patterns = vec!["**/*.rs".to_string()];
+        assert!(matches_any_pattern(
+            &patterns,
+            Path::new("/repo/src/main.rs")
+        ));
+        assert!(!matches_any_pattern(
+            &patterns,
+            Path::new("/repo/src/main.py")
+        ));
     }
 
     #[test]

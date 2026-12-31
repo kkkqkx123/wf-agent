@@ -132,6 +132,7 @@ pub struct Runtime {
     /// Manual change service: watches the workspace root and routes
     /// human/external file edits into the manual partition. Started when
     /// file checkpointing is enabled with a workspace root and `manual_watch`.
+    #[cfg(feature = "file-checkpoint")]
     pub(super) manual_change_service: Option<crate::bootstrap::ManualWatcherHandle>,
     /// Forwarder task from the file-checkpoint event bus onto the shared
     /// event bus (CheckpointFileChanged / CheckpointMergeConflicted with the

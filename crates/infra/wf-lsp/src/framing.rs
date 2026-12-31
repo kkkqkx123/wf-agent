@@ -46,11 +46,6 @@ fn parse_content_length(header: &[u8]) -> LspResult<usize> {
             let len: usize = raw
                 .parse()
                 .map_err(|_| LspError::protocol(format!("invalid Content-Length: {raw}")))?;
-            if len > MAX_BODY_BYTES {
-                return Err(LspError::protocol(format!(
-                    "LSP message body {len} bytes exceeds limit {MAX_BODY_BYTES}"
-                )));
-            }
             return Ok(len);
         }
     }
@@ -61,7 +56,29 @@ fn parse_content_length(header: &[u8]) -> LspResult<usize> {
 
 /// Read one framed message. `Ok(None)` means a clean EOF at a message
 /// boundary (the language server exited); EOF mid-message is an error.
+/// A body over [`MAX_BODY_BYTES`] is streamed to the sink and skipped:
+/// one pathological response must not end the session when every
+/// following frame is still well-formed.
 pub async fn read_message<R>(reader: &mut R) -> LspResult<Option<Value>>
+where
+    R: AsyncRead + Unpin,
+{
+    loop {
+        match read_one_frame(reader).await? {
+            FrameOutcome::Message(value) => return Ok(Some(value)),
+            FrameOutcome::Skipped => continue,
+            FrameOutcome::End => return Ok(None),
+        }
+    }
+}
+
+enum FrameOutcome {
+    Message(Value),
+    Skipped,
+    End,
+}
+
+async fn read_one_frame<R>(reader: &mut R) -> LspResult<FrameOutcome>
 where
     R: AsyncRead + Unpin,
 {
@@ -77,7 +94,7 @@ where
             .map_err(|e| LspError::connection(format!("failed reading LSP header: {e}")))?;
         if read == 0 {
             if header.is_empty() {
-                return Ok(None);
+                return Ok(FrameOutcome::End);
             }
             return Err(LspError::protocol(
                 "LSP stream ended in the middle of a header block",
@@ -101,6 +118,23 @@ where
             "LSP body bytes arrived before the header terminator",
         ));
     }
+    if body_len > MAX_BODY_BYTES {
+        tracing::warn!(
+            body_len,
+            limit = MAX_BODY_BYTES,
+            "skipping oversized language-server message"
+        );
+        let mut remaining = body_len - buffered;
+        let mut scratch = [0u8; 8192];
+        while remaining > 0 {
+            let step = remaining.min(scratch.len());
+            reader.read_exact(&mut scratch[..step]).await.map_err(|e| {
+                LspError::connection(format!("failed discarding oversized LSP body: {e}"))
+            })?;
+            remaining -= step;
+        }
+        return Ok(FrameOutcome::Skipped);
+    }
     let mut body = header.split_off(header_end);
     body.resize(body_len, 0);
     reader
@@ -109,7 +143,7 @@ where
         .map_err(|e| LspError::connection(format!("failed reading LSP body: {e}")))?;
     let value: Value = serde_json::from_slice(&body)
         .map_err(|e| LspError::protocol(format!("LSP body is not valid JSON: {e}")))?;
-    Ok(Some(value))
+    Ok(FrameOutcome::Message(value))
 }
 
 /// Write one framed message and flush.
@@ -187,13 +221,32 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn oversized_body_length_is_rejected() {
-        let (mut client, mut peer) = duplex(1024);
-        let header = format!("Content-Length: {}\r\n\r\n", MAX_BODY_BYTES + 1);
-        peer.write_all(header.as_bytes())
+    async fn oversized_body_is_skipped_and_next_frame_survives() {
+        let (mut client, mut peer) = duplex(8192);
+        let writer = tokio::spawn(async move {
+            let oversized = MAX_BODY_BYTES + 1;
+            peer.write_all(format!("Content-Length: {oversized}\r\n\r\n").as_bytes())
+                .await
+                .expect("write oversized header");
+            let filler = [b'x'; 8192];
+            let mut sent = 0usize;
+            while sent < oversized {
+                let step = filler.len().min(oversized - sent);
+                peer.write_all(&filler[..step]).await.expect("write filler");
+                sent += step;
+            }
+            let body = br#"{"jsonrpc":"2.0","result":42}"#;
+            peer.write_all(format!("Content-Length: {}\r\n\r\n", body.len()).as_bytes())
+                .await
+                .expect("write next header");
+            peer.write_all(body).await.expect("write next body");
+            peer
+        });
+        let value = read_message(&mut client)
             .await
-            .expect("write header");
-        let err = read_message(&mut client).await.expect_err("must reject");
-        assert!(matches!(err, LspError::Protocol(_)), "got {err:?}");
+            .expect("skip oversized then read")
+            .expect("next frame present");
+        assert_eq!(value["result"], serde_json::json!(42));
+        let _ = writer.await.expect("writer task");
     }
 }

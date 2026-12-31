@@ -44,6 +44,7 @@ pub(crate) fn routes() -> Router<ApiState> {
             "/lsp/sessions/{id}/restart",
             post(handle_restart_lsp_session),
         )
+        .route("/lsp/trust", post(handle_lsp_trust))
         .route("/lsp/sessions/{id}/connect", get(handle_connect_lsp))
         .route(
             "/lsp/sessions/{id}/connect-token",
@@ -82,6 +83,9 @@ pub(crate) struct LspSession {
     /// on single-session reads, where it diagnoses start failures.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stderr_tail: Option<String>,
+    /// Companion pairing failure reason code, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion_reason: Option<String>,
 }
 
 impl From<wf_api::lsp::LspSessionInfo> for LspSession {
@@ -94,8 +98,29 @@ impl From<wf_api::lsp::LspSessionInfo> for LspSession {
             status: LspSessionStatus::from(view.status),
             pid: view.pid,
             stderr_tail: None,
+            companion_reason: view.companion_reason.clone(),
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct LspInstallPlan {
+    pub via: String,
+    pub command: String,
+    /// `available`, `missingTool` or `needsFile`.
+    pub status: String,
+    pub source: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_package: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub(crate) struct LspTrustProbe {
+    pub state: String,
+    pub digest: String,
+    pub project_originated: bool,
+    pub args: Vec<String>,
+    pub env: std::collections::HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
@@ -107,6 +132,10 @@ pub(crate) struct LspServerProbe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<String>,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<LspInstallPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<LspTrustProbe>,
 }
 
 impl From<wf_lsp::servers::ServerProbe> for LspServerProbe {
@@ -118,6 +147,24 @@ impl From<wf_lsp::servers::ServerProbe> for LspServerProbe {
             found: probe.found,
             resolved: probe.resolved,
             enabled: probe.enabled,
+            install: probe.install.map(|plan| LspInstallPlan {
+                via: plan.via,
+                command: plan.command,
+                status: match plan.status {
+                    wf_lsp::servers::InstallStatus::Available => "available".to_string(),
+                    wf_lsp::servers::InstallStatus::MissingTool => "missingTool".to_string(),
+                    wf_lsp::servers::InstallStatus::NeedsFile => "needsFile".to_string(),
+                },
+                source: plan.source,
+                needs_package: plan.needs_package,
+            }),
+            trust: probe.trust.map(|trust| LspTrustProbe {
+                state: trust.state,
+                digest: trust.digest,
+                project_originated: trust.project_originated,
+                args: trust.args,
+                env: trust.env,
+            }),
         }
     }
 }
@@ -297,7 +344,10 @@ pub(crate) async fn handle_lsp_status(
     Extension(scope): Extension<Option<DirectoryScope>>,
 ) -> impl IntoResponse {
     let project_root = scope.as_ref().map(|s| s.project.clone());
-    let view = manager().status_view(project_root.as_deref());
+    let view = manager().status_view(
+        project_root.as_deref(),
+        scope.as_ref().map(|s| s.project_id.as_str()),
+    );
     let sessions: Vec<LspSession> = view
         .sessions
         .into_iter()
@@ -312,6 +362,56 @@ pub(crate) async fn handle_lsp_status(
         sessions,
     })
     .into_response()
+}
+
+#[derive(Debug, Deserialize, ToSchema)]
+pub(crate) struct LspTrustBody {
+    pub server_id: String,
+    /// `approve`, `ignore`, `disable` or `enable`.
+    pub action: String,
+}
+
+/// Record a user trust decision for one server in the scoped
+/// project. The digest and resolved program are recomputed
+/// server-side from the current effective entry; clients never
+/// supply them.
+#[utoipa::path(post, path = "/api/v1/lsp/trust", operation_id = "post_lsp_trust", tag = "lsp", request_body = LspTrustBody, responses((status = 200, description = "Trust decision recorded", body = crate::envelope::ApiEnvelope<serde_json::Value>)), security(("api_key" = [])))]
+pub(crate) async fn handle_lsp_trust(
+    State(_state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    body: Option<axum::Json<LspTrustBody>>,
+) -> impl IntoResponse {
+    let scope = match scope.as_ref() {
+        Some(scope) => scope,
+        None => {
+            return error_response(wf_api::ApiError::Validation(
+                "request directory is required".to_string(),
+            ));
+        }
+    };
+    let Some(axum::Json(body)) = body else {
+        return error_response(wf_api::ApiError::Validation(
+            "missing trust action body".to_string(),
+        ));
+    };
+    let action = match body.action.as_str() {
+        "approve" => wf_api::lsp::TrustAction::Approve,
+        "ignore" => wf_api::lsp::TrustAction::Ignore,
+        "disable" => wf_api::lsp::TrustAction::Disable,
+        "enable" => wf_api::lsp::TrustAction::Enable,
+        other => {
+            return error_response(wf_api::ApiError::Validation(format!(
+                "unknown trust action '{other}'"
+            )));
+        }
+    };
+    match manager()
+        .trust_action(&scope.project_id, &scope.project, &body.server_id, action)
+        .await
+    {
+        Ok(()) => ok(json!({})).into_response(),
+        Err(err) => error_response(err.into()),
+    }
 }
 
 #[utoipa::path(get, path = "/api/v1/lsp/sessions/{id}", operation_id = "get_lsp_session", tag = "lsp", params(IdPath), responses((status = 200, description = "LSP session", body = crate::envelope::ApiEnvelope<LspSession>)), security(("api_key" = [])))]

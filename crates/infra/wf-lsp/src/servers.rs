@@ -35,6 +35,72 @@ fn is_default_max_diagnostics(value: &usize) -> bool {
     *value == default_max_diagnostics_per_uri()
 }
 
+/// One way to install this server on a host: the tool that must
+/// exist (`via`, resolved through `PATH`) and the command a user
+/// runs in a terminal to install it. Recipes are hints for humans;
+/// nothing executes them automatically.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallRecipe {
+    pub via: String,
+    pub command: String,
+}
+
+/// A file the installed server needs its project to provide (for
+/// example the TypeScript compiler files a TS server loads). When
+/// the project lacks it, installing the server binary alone does
+/// not make the server usable.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PackageLoads {
+    /// npm package providing the file.
+    pub package: String,
+    /// File path inside the package directory.
+    pub file: String,
+}
+
+/// Minimum version of an npm package another server needs its
+/// project to provide before a companion pairing may load.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PeerRequirement {
+    pub package: String,
+    /// Lowest acceptable `major.minor`, dotted.
+    pub minimum: String,
+    /// Dotted path inside the target server's initialization
+    /// options; when the user set it to a non-empty value the
+    /// version check is skipped (custom path override).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unless: Option<String>,
+}
+
+/// Pairing declaration: this server delegates part of its work to
+/// another server in the same table (the canonical case is a Vue
+/// server delegating to a plugin-loaded TypeScript server). The
+/// target process receives extra initialization options (the
+/// template with `${server:package}` filled by this server's npm
+/// package directory) and executes delegated commands on the
+/// source server's behalf.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CompanionConfig {
+    /// `id` of the target server entry in the same table.
+    pub server: String,
+    /// Initialization options the target must receive, with
+    /// `${server:package}` standing for this server's package dir.
+    #[serde(default, rename = "initializationOptions")]
+    pub initialization_options: Value,
+    /// When the project depends on this npm package, documents of
+    /// the target's own languages also get the plugin options, so
+    /// one target process serves both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub dependency: Option<String>,
+    /// npm package this server ships in; located from the resolved
+    /// program path at pairing time. Defaults to the entry id.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub package: Option<String>,
+    /// Lowest project-provided version of a peer package the
+    /// pairing tolerates.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer: Option<PeerRequirement>,
+}
+
 /// One configured language server. All fields beyond `id`/`command` are
 /// optional so settings files stay terse; the defaults match the
 /// built-in table.
@@ -110,6 +176,16 @@ pub struct ServerConfig {
         skip_serializing_if = "is_default_max_diagnostics"
     )]
     pub max_diagnostics_per_uri: usize,
+    /// Installation recipes shown when the binary is missing.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub install: Vec<InstallRecipe>,
+    /// Project-provided file the server loads at runtime, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loads: Option<PackageLoads>,
+    /// Companion pairing declaration, if this server delegates to
+    /// another entry in the same table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion: Option<CompanionConfig>,
 }
 
 /// Which marked ancestor a workspace root resolves to when
@@ -185,6 +261,13 @@ fn markers(list: &[&str]) -> Vec<String> {
 /// Built-in server table. rust-analyzer is the reference target for the
 /// first end-to-end slice: it needs no project-local toolchain shim and
 /// its workspace root (the Cargo workspace) is unambiguous.
+fn recipe(via: &str, command: &str) -> InstallRecipe {
+    InstallRecipe {
+        via: via.to_string(),
+        command: command.to_string(),
+    }
+}
+
 pub fn builtin_servers() -> Vec<ServerConfig> {
     vec![
         ServerConfig {
@@ -203,6 +286,9 @@ pub fn builtin_servers() -> Vec<ServerConfig> {
             settings: None,
             initialization_options: None,
             root_pick: RootPick::CargoWorkspace,
+            install: vec![recipe("rustup", "rustup component add rust-analyzer")],
+            loads: None,
+            companion: None,
         },
         ServerConfig {
             id: "go".to_string(),
@@ -220,6 +306,9 @@ pub fn builtin_servers() -> Vec<ServerConfig> {
             settings: None,
             initialization_options: None,
             root_pick: RootPick::Nearest,
+            install: vec![recipe("go", "go install golang.org/x/tools/gopls@latest")],
+            loads: None,
+            companion: None,
         },
         ServerConfig {
             id: "python".to_string(),
@@ -237,6 +326,9 @@ pub fn builtin_servers() -> Vec<ServerConfig> {
             settings: None,
             initialization_options: None,
             root_pick: RootPick::Nearest,
+            install: vec![recipe("npm", "npm install -g pyright")],
+            loads: None,
+            companion: None,
         },
         ServerConfig {
             id: "typescript".to_string(),
@@ -259,6 +351,48 @@ pub fn builtin_servers() -> Vec<ServerConfig> {
             settings: None,
             initialization_options: None,
             root_pick: RootPick::Nearest,
+            install: vec![recipe("npm", "npm install -g typescript-language-server")],
+            loads: Some(PackageLoads {
+                package: "typescript".to_string(),
+                file: "lib/tsserver.js".to_string(),
+            }),
+            companion: None,
+        },
+        ServerConfig {
+            id: "vue".to_string(),
+            language_ids: markers(&["vue"]),
+            command: "vue-language-server".to_string(),
+            args: markers(&["--stdio"]),
+            env: HashMap::new(),
+            root_markers: markers(&["package.json"]),
+            connect_timeout_secs: default_connect_timeout_secs(),
+            enabled: true,
+            position_encodings: default_position_encodings(),
+            sandbox_profile: None,
+            idle_timeout_secs: None,
+            max_diagnostics_per_uri: default_max_diagnostics_per_uri(),
+            settings: None,
+            initialization_options: None,
+            root_pick: RootPick::Nearest,
+            install: vec![recipe("npm", "npm install -g @vue/language-server")],
+            loads: None,
+            companion: Some(CompanionConfig {
+                server: "typescript".to_string(),
+                initialization_options: serde_json::json!({
+                    "plugins": [{
+                        "name": "@vue/typescript-plugin",
+                        "location": "${server:package}",
+                        "languages": ["vue"],
+                    }],
+                }),
+                dependency: Some("vue".to_string()),
+                package: Some("@vue/language-server".to_string()),
+                peer: Some(PeerRequirement {
+                    package: "typescript".to_string(),
+                    minimum: "5.0".to_string(),
+                    unless: None,
+                }),
+            }),
         },
     ]
 }
@@ -296,6 +430,7 @@ pub fn language_id_for_path(path: &Path) -> Option<&'static str> {
         Some("tsx") => Some("typescriptreact"),
         Some("js") | Some("mjs") | Some("cjs") => Some("javascript"),
         Some("jsx") => Some("javascriptreact"),
+        Some("vue") => Some("vue"),
         _ => None,
     }
 }
@@ -462,6 +597,47 @@ pub fn resolve_command(command: &str, path_env: Option<&str>) -> Option<PathBuf>
     None
 }
 
+/// Whether an install recipe can run on this host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum InstallStatus {
+    /// The recipe's tool exists on this host.
+    Available,
+    /// The recipe's tool is missing; only instructions are shown.
+    MissingTool,
+    /// The project does not provide the file the server loads.
+    NeedsFile,
+}
+
+/// The first install recipe worth offering for a missing binary.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct InstallPlan {
+    pub via: String,
+    pub command: String,
+    pub status: InstallStatus,
+    /// Settings layer the recipe came from (`builtin`, `global` or
+    /// `project`); filled by the layer that knows the merge.
+    #[serde(default)]
+    pub source: String,
+    /// Package the project must provide first, when the plan
+    /// status is `needsFile`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub needs_package: Option<String>,
+}
+
+/// Per-project trust view for one server entry, filled by the
+/// session layer (which owns the trust store); `None` outside a
+/// project scope. `state` is one of `not_required`, `approved`,
+/// `approval_required`, `ignored`, `disabled`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrustProbe {
+    pub state: String,
+    pub digest: String,
+    pub project_originated: bool,
+    pub args: Vec<String>,
+    pub env: HashMap<String, String>,
+}
+
 /// Availability probe for one configured server, for status surfaces.
 /// `found` distinguishes "binary ready on this host" from "the server
 /// will fail to spawn", without starting anything.
@@ -474,25 +650,98 @@ pub struct ServerProbe {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub resolved: Option<String>,
     pub enabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install: Option<InstallPlan>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trust: Option<TrustProbe>,
+}
+
+/// Whether `project_root` (or a monorepo ancestor below the
+/// filesystem root) provides `loads` under `node_modules`.
+#[must_use]
+pub fn project_provides(project_root: &Path, loads: &PackageLoads) -> bool {
+    project_root.ancestors().any(|dir| {
+        dir.join("node_modules")
+            .join(&loads.package)
+            .join(&loads.file)
+            .exists()
+    })
+}
+
+/// Pick the install recipe to offer for a missing binary: the
+/// first whose tool exists on this host, else the first recipe
+/// annotated with why it cannot run yet.
+#[must_use]
+pub fn install_plan(config: &ServerConfig, project_root: Option<&Path>) -> Option<InstallPlan> {
+    let first = config.install.first()?;
+    let needs_file = config.loads.as_ref().is_some_and(|loads| {
+        project_root.is_some_and(|root| !project_provides(root, loads))
+    });
+    if !needs_file {
+        if let Some(ready) = config
+            .install
+            .iter()
+            .find(|entry| resolve_command(&entry.via, None).is_some())
+        {
+            return Some(InstallPlan {
+                via: ready.via.clone(),
+                command: ready.command.clone(),
+                status: InstallStatus::Available,
+                source: "builtin".to_string(),
+                needs_package: None,
+            });
+        }
+    }
+    Some(InstallPlan {
+        via: first.via.clone(),
+        command: first.command.clone(),
+        status: if needs_file {
+            InstallStatus::NeedsFile
+        } else {
+            InstallStatus::MissingTool
+        },
+        source: "builtin".to_string(),
+        needs_package: needs_file
+            .then(|| config.loads.as_ref().map(|loads| loads.package.clone()))
+            .flatten(),
+    })
 }
 
 pub fn probe_server(config: &ServerConfig) -> ServerProbe {
+    probe_server_at(config, None)
+}
+
+/// Probe one entry, optionally against a project root so the
+/// project-provided-file check for install recipes can run.
+pub fn probe_server_at(config: &ServerConfig, project_root: Option<&Path>) -> ServerProbe {
     let resolved = resolve_command(&config.command, None);
+    let found = resolved.is_some();
     ServerProbe {
         server_id: config.id.clone(),
         command: config.command.clone(),
         language_ids: config.language_ids.clone(),
-        found: resolved.is_some(),
+        found,
         resolved: resolved.map(|p| p.to_string_lossy().into_owned()),
         enabled: config.enabled,
+        install: if found {
+            None
+        } else {
+            install_plan(config, project_root)
+        },
+        trust: None,
     }
 }
 
 /// Probe a whole effective server table (built-ins plus settings).
 pub fn probe_servers(settings: &LspSettings) -> Vec<ServerProbe> {
+    probe_servers_at(settings, None)
+}
+
+/// Probe a whole effective table against an optional project root.
+pub fn probe_servers_at(settings: &LspSettings, project_root: Option<&Path>) -> Vec<ServerProbe> {
     effective_servers(settings)
         .iter()
-        .map(probe_server)
+        .map(|config| probe_server_at(config, project_root))
         .collect()
 }
 
@@ -648,6 +897,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    fn install_test_config() -> ServerConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": "typescript",
+            "language_ids": ["typescript"],
+            "command": "definitely-missing-lsp-tool",
+            "install": [{"via": "definitely-missing-install-tool", "command": "install-it"}],
+            "loads": {"package": "typescript", "file": "lib/tsserver.js"},
+        }))
+        .expect("config parses")
+    }
+
+    #[test]
+    fn install_plan_reports_needs_file_until_project_provides() {
+        let base = std::env::temp_dir().join(format!("wf-lsp-install-{}", std::process::id()));
+        std::fs::create_dir_all(&base).expect("project dir");
+        let config = install_test_config();
+        let plan = install_plan(&config, Some(&base)).expect("plan");
+        assert_eq!(plan.status, InstallStatus::NeedsFile);
+        let lib = base.join("node_modules/typescript/lib");
+        std::fs::create_dir_all(&lib).expect("lib dir");
+        std::fs::write(lib.join("tsserver.js"), "").expect("tsserver stub");
+        let plan = install_plan(&config, Some(&base)).expect("plan");
+        assert_eq!(plan.status, InstallStatus::MissingTool);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn install_plan_prefers_recipe_whose_tool_exists() {
+        let base = std::env::temp_dir().join(format!("wf-lsp-install-tool-{}", std::process::id()));
+        std::fs::create_dir_all(&base).expect("dir");
+        let tool = base.join("my-npm");
+        std::fs::write(&tool, "#!/bin/sh\n").expect("tool stub");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755))
+                .expect("chmod tool");
+        }
+        let mut config = install_test_config();
+        config.loads = None;
+        config.install[0].via = tool.to_string_lossy().into_owned();
+        let plan = install_plan(&config, None).expect("plan");
+        assert_eq!(plan.status, InstallStatus::Available);
+        assert_eq!(plan.command, "install-it");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn settings_entry_replaces_builtin_with_same_id() {
         let mut settings = LspSettings::default();
@@ -667,6 +963,9 @@ mod tests {
             settings: None,
             initialization_options: None,
             root_pick: RootPick::Nearest,
+            install: Vec::new(),
+            loads: None,
+            companion: None,
         });
         let effective = effective_servers(&settings);
         let rust = effective

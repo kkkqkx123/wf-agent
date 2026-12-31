@@ -35702,6 +35702,57 @@
         ]
       }
     },
+    "/api/v1/lsp/trust": {
+      "post": {
+        "tags": [
+          "lsp"
+        ],
+        "summary": "Record a user trust decision for one server in the scoped\nproject. The digest and resolved program are recomputed\nserver-side from the current effective entry; clients never\nsupply them.",
+        "operationId": "post_lsp_trust",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LspTrustBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Trust decision recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized: missing or invalid API key"
+          },
+          "403": {
+            "description": "Forbidden: API key lacks access"
+          },
+          "429": {
+            "description": "Too many requests: rate limit exceeded (see Retry-After)"
+          },
+          "503": {
+            "description": "Service unavailable: resource limit reached"
+          },
+          "504": {
+            "description": "Gateway timeout: upstream operation timed out"
+          }
+        },
+        "security": [
+          {
+            "api_key": []
+          }
+        ]
+      }
+    },
     "/api/v1/mentions/search": {
       "get": {
         "tags": [
@@ -61657,6 +61708,13 @@
               "status"
             ],
             "properties": {
+              "companion_reason": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "Companion pairing failure reason code, when known."
+              },
               "id": {
                 "type": "string"
               },
@@ -65519,6 +65577,13 @@
                 "status"
               ],
               "properties": {
+                "companion_reason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "description": "Companion pairing failure reason code, when known."
+                },
                 "id": {
                   "type": "string"
                 },
@@ -72228,6 +72293,36 @@
           }
         }
       },
+      "LspInstallPlan": {
+        "type": "object",
+        "required": [
+          "via",
+          "command",
+          "status",
+          "source"
+        ],
+        "properties": {
+          "command": {
+            "type": "string"
+          },
+          "needs_package": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "`available`, `missingTool` or `needsFile`."
+          },
+          "via": {
+            "type": "string"
+          }
+        }
+      },
       "LspServerProbe": {
         "type": "object",
         "required": [
@@ -72247,6 +72342,16 @@
           "found": {
             "type": "boolean"
           },
+          "install": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LspInstallPlan"
+              }
+            ]
+          },
           "language_ids": {
             "type": "array",
             "items": {
@@ -72261,6 +72366,16 @@
           },
           "server_id": {
             "type": "string"
+          },
+          "trust": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/LspTrustProbe"
+              }
+            ]
           }
         }
       },
@@ -72274,6 +72389,13 @@
           "status"
         ],
         "properties": {
+          "companion_reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Companion pairing failure reason code, when known."
+          },
           "id": {
             "type": "string"
           },
@@ -72332,6 +72454,58 @@
             "items": {
               "$ref": "#/components/schemas/LspSession"
             }
+          }
+        }
+      },
+      "LspTrustBody": {
+        "type": "object",
+        "required": [
+          "server_id",
+          "action"
+        ],
+        "properties": {
+          "action": {
+            "type": "string",
+            "description": "`approve`, `ignore`, `disable` or `enable`."
+          },
+          "server_id": {
+            "type": "string"
+          }
+        }
+      },
+      "LspTrustProbe": {
+        "type": "object",
+        "required": [
+          "state",
+          "digest",
+          "project_originated",
+          "args",
+          "env"
+        ],
+        "properties": {
+          "args": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "digest": {
+            "type": "string"
+          },
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
+          },
+          "project_originated": {
+            "type": "boolean"
+          },
+          "state": {
+            "type": "string"
           }
         }
       },

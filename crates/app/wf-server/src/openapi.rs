@@ -455,6 +455,7 @@ use utoipa::OpenApi;
         crate::api::lsp::handle_resolve_lsp_sessions,
         crate::api::lsp::handle_list_lsp_sessions,
         crate::api::lsp::handle_lsp_status,
+        crate::api::lsp::handle_lsp_trust,
         crate::api::lsp::handle_get_lsp_session,
         crate::api::lsp::handle_lsp_diagnostics,
         crate::api::lsp::handle_restart_lsp_session,

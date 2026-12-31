@@ -117,6 +117,17 @@ pub(crate) fn merge_server_entry(base: &ServerConfig, overlay: &ServerConfig) ->
     if merged.root_pick == RootPick::Nearest {
         merged.root_pick = base.root_pick;
     }
+    if merged.install.is_empty() {
+        merged.install = base.install.clone();
+    }
+    if merged.loads.is_none() {
+        merged.loads = base.loads.clone();
+    }
+    // Companion declarations replace wholesale: a field-level mix
+    // of two pairings would produce a declaration nobody wrote.
+    if merged.companion.is_none() {
+        merged.companion = base.companion.clone();
+    }
     merged
 }
 
@@ -179,6 +190,9 @@ mod tests {
             settings: None,
             initialization_options: None,
             root_pick: crate::servers::RootPick::Nearest,
+            install: Vec::new(),
+            loads: None,
+            companion: None,
         }
     }
 

@@ -66,6 +66,60 @@ const commandRegistered = new WeakSet<object>();
 let releaseHookInstalled = false;
 const clientsWithHandlers = new WeakSet<LspClient>();
 
+/**
+ * Refresh invalidation channels for Monaco providers that expose an
+ * `onDidChange` event (semantic tokens, inlay hints). Servers ask
+ * for a refetch with `workspace/semanticTokens/refresh` /
+ * `workspace/inlayHint/refresh`; firing the channel makes Monaco
+ * re-query every model of the language, and each model still
+ * resolves its own owning client, so results stay on the session
+ * that produced them. Bursts coalesce into one firing per window.
+ */
+interface RefreshChannel {
+	listeners: Set<(arg: void) => void>;
+	timer: ReturnType<typeof setTimeout> | null;
+	onDidChange: (listener: (arg: void) => void) => { dispose: () => void };
+}
+
+const refreshChannels = new WeakMap<object, Map<string, RefreshChannel>>();
+const REFRESH_COALESCE_MS = 100;
+
+function refreshChannel(monaco: Monaco, kind: string, languageId: string): RefreshChannel {
+	let byKey = refreshChannels.get(monaco);
+	if (!byKey) {
+		byKey = new Map();
+		refreshChannels.set(monaco, byKey);
+	}
+	const key = `${kind}:${languageId}`;
+	let channel = byKey.get(key);
+	if (!channel) {
+		const listeners = new Set<(arg: void) => void>();
+		channel = {
+			listeners,
+			timer: null,
+			onDidChange: (listener) => {
+				listeners.add(listener);
+				return {
+					dispose: () => {
+						listeners.delete(listener);
+					},
+				};
+			},
+		};
+		byKey.set(key, channel);
+	}
+	return channel;
+}
+
+function scheduleProviderRefresh(monaco: Monaco, kind: string, languageId: string): void {
+	const channel = refreshChannel(monaco, kind, languageId);
+	if (channel.timer !== null) return;
+	channel.timer = setTimeout(() => {
+		channel.timer = null;
+		for (const listener of [...channel.listeners]) listener(undefined as void);
+	}, REFRESH_COALESCE_MS);
+}
+
 export function modelLocation(model: MonacoModel): { conn: string; path: string } | null {
 	return connPathFromFileUri(model.uri);
 }
@@ -383,6 +437,12 @@ function registerClientHandlers(monaco: Monaco, client: LspClient): void {
 			}
 		});
 	});
+	client.onNotification('workspace/semanticTokens/refresh', () => {
+		scheduleProviderRefresh(monaco, 'semantic', client.languageId);
+	});
+	client.onNotification('workspace/inlayHint/refresh', () => {
+		scheduleProviderRefresh(monaco, 'inlay', client.languageId);
+	});
 	client.onNotification('workspace/diagnostic/refresh', () => {
 		for (const model of monaco.editor.getModels()) {
 			const location = modelLocation(model);
@@ -473,6 +533,21 @@ export function ensureLspForModel(monaco: Monaco, model: MonacoModel): void {
 			});
 		});
 	});
+}
+
+/** Re-run session resolution for one already-open model (for
+ * example after a trust approval unblocked its language server).
+ * Resolves through the most recent Monaco runtime. */
+export function retryLspForPath(conn: string, languageId: string, path: string): void {
+	if (!lastMonaco) return;
+	for (const model of lastMonaco.editor.getModels()) {
+		if (model.getLanguageId() !== languageId) continue;
+		const location = modelLocation(model);
+		if (location && location.conn === conn && location.path === path) {
+			ensureLspForModel(lastMonaco, model);
+			return;
+		}
+	}
 }
 
 /** Forward one Monaco content change to every language server
@@ -1435,6 +1510,7 @@ export function registerMonacoLspProviders(
 		};
 
 		monaco.languages.registerDocumentSemanticTokensProvider(languageId, {
+			onDidChange: refreshChannel(monaco, 'semantic', languageId).onDidChange,
 			getLegend() {
 				return {
 					tokenTypes: [...SEMANTIC_TOKEN_TYPES],
@@ -1447,6 +1523,9 @@ export function registerMonacoLspProviders(
 			releaseDocumentSemanticTokens() {},
 		});
 
+		// The range provider has no change event in Monaco 0.52; the
+		// full provider's event above drives re-tokenization, which
+		// re-queries ranges through this provider.
 		monaco.languages.registerDocumentRangeSemanticTokensProvider(languageId, {
 			getLegend() {
 				return {
@@ -1467,6 +1546,7 @@ export function registerMonacoLspProviders(
 		});
 
 		monaco.languages.registerInlayHintsProvider(languageId, {
+			onDidChangeInlayHints: refreshChannel(monaco, 'inlay', languageId).onDidChange,
 			async provideInlayHints(model, range, token) {
 				const client = clientFor(model);
 				if (!client || !client.hasCapability('inlayHintProvider'))

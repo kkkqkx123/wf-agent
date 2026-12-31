@@ -5,10 +5,13 @@
 	import {
 		getLspSession,
 		getLspStatus,
+		postLspTrust,
 		restartLspSession,
 		type LspServerProbeInfo,
 		type LspSessionInfo,
+		type LspTrustAction,
 	} from '#lib/services/lsp';
+	import { retryLspForPath } from '#lib/ide/lsp-providers';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -73,44 +76,88 @@
 	let lspSession = $state<LspSessionInfo | null>(null);
 	let lspStderr = $state<string | null>(null);
 	let lspRestarting = $state(false);
+	let trustPanelOpen = $state(false);
+	let trustBusy = $state(false);
+	let statusEpoch = 0;
 
-	$effect(() => {
+	const trustState = $derived(
+		lspProbe?.trust && !lspProbe.found
+			? null
+			: (lspProbe?.trust?.state ?? null),
+	);
+	const trustBlocked = $derived(
+		trustState === 'approval_required' || trustState === 'ignored' || trustState === 'disabled',
+	);
+
+	async function refreshLspStatus(): Promise<void> {
 		const current = active;
+		const epoch = ++statusEpoch;
 		if (!current) {
 			lspProbe = null;
 			lspSession = null;
 			lspStderr = null;
+			trustPanelOpen = false;
 			return;
 		}
-		let cancelled = false;
-		void getLspStatus(current.conn || undefined)
-			.then((status) => {
-				if (cancelled || !status) return;
-				const probe =
-					status.servers.find(
-						(server) => server.enabled && server.language_ids.includes(current.language),
-					) ??
-					status.servers.find((server) => server.language_ids.includes(current.language)) ??
-					null;
-				lspProbe = probe;
-				const session = probe
-					? (status.sessions.find((candidate) => candidate.server_id === probe.server_id) ?? null)
-					: null;
-				lspSession = session;
-				lspStderr = null;
-				if (session) {
-					void getLspSession(session.id, current.conn || undefined)
-						.then((detail) => {
-							if (!cancelled) lspStderr = detail.stderr_tail ?? null;
-						})
-						.catch(() => undefined);
-				}
-			})
-			.catch(() => undefined);
-		return () => {
-			cancelled = true;
-		};
+		const status = await getLspStatus(current.conn || undefined).catch(() => null);
+		if (epoch !== statusEpoch || !status) return;
+		const probe =
+			status.servers.find(
+				(server) => server.enabled && server.language_ids.includes(current.language),
+			) ??
+			status.servers.find((server) => server.language_ids.includes(current.language)) ??
+			null;
+		lspProbe = probe;
+		const session = probe
+			? (status.sessions.find((candidate) => candidate.server_id === probe.server_id) ?? null)
+			: null;
+		lspSession = session;
+		lspStderr = null;
+		trustPanelOpen = false;
+		if (session) {
+			const detail = await getLspSession(session.id, current.conn || undefined).catch(
+				() => null,
+			);
+			if (epoch === statusEpoch && detail) lspStderr = detail.stderr_tail ?? null;
+		}
+	}
+
+	$effect(() => {
+		void refreshLspStatus();
 	});
+
+	async function applyTrust(action: LspTrustAction): Promise<void> {
+		const probe = lspProbe;
+		const current = active;
+		if (!probe || !current || trustBusy) return;
+		trustBusy = true;
+		try {
+			const ok = await postLspTrust(probe.server_id, action, current.conn || undefined);
+			if (ok) {
+				trustPanelOpen = false;
+				await refreshLspStatus();
+				if (action === 'approve' || action === 'enable') {
+					retryLspForPath(current.conn, current.language, current.path);
+				}
+			}
+		} catch {
+			// Status surfaces stay quiet; the next file switch refreshes.
+		} finally {
+			trustBusy = false;
+		}
+	}
+
+	async function copyInstallCommand(): Promise<void> {
+		const plan = lspProbe?.install;
+		if (!plan) return;
+		try {
+			await navigator.clipboard.writeText(plan.command);
+		} catch {
+			// The command stays visible in the hint text when clipboard
+			// access is unavailable.
+		}
+		ide.setTerminalOpen(true);
+	}
 
 	async function restartLsp(): Promise<void> {
 		const session = lspSession;
@@ -198,20 +245,138 @@
 	{#if lspProbe && !lspProbe.found}
 		<span
 			class="flex h-full items-center gap-1 px-1.5 text-destructive"
-			title={t('page.ide.statusLspMissing', { command: lspProbe.command })}
+			title={lspProbe.install?.status === 'needsFile'
+				? t('page.ide.statusLspInstallNeedsFile', {
+						package: lspProbe.install.needs_package ?? '',
+					})
+				: lspProbe.install?.status === 'missingTool'
+					? t('page.ide.statusLspInstallMissingTool', { via: lspProbe.install.via })
+					: lspProbe.install
+						? t('page.ide.statusLspInstallHint', { command: lspProbe.install.command })
+						: t('page.ide.statusLspMissing', { command: lspProbe.command })}
 		>
-			<Icon name="alert-circle" size={12} />
+			<Icon name="alert-circle" size="xs" />
 			<span class="hidden truncate md:inline">{lspProbe.server_id}</span>
+			{#if lspProbe.install?.status === 'available'}
+				<button
+					type="button"
+					class="flex items-center rounded hover:text-foreground"
+					title={t('page.ide.statusLspInstallRun')}
+					onclick={() => void copyInstallCommand()}
+				>
+					<Icon name="terminal" size="xs" />
+				</button>
+			{/if}
+			<button
+				type="button"
+				class="flex items-center rounded hover:text-foreground"
+				title={t('page.ide.statusLspRecheck')}
+				onclick={() => void refreshLspStatus()}
+			>
+				<Icon name="refresh" size="xs" />
+			</button>
+		</span>
+	{:else if lspProbe && trustBlocked}
+		<span class="relative flex h-full items-center gap-1 px-1.5 text-warning">
+			<button
+				type="button"
+				class="flex items-center gap-1 rounded hover:text-foreground"
+				title={trustState === 'disabled'
+					? t('page.ide.statusLspTrustDisabled')
+					: trustState === 'ignored'
+						? t('page.ide.statusLspTrustIgnored')
+						: t('page.ide.statusLspTrustApproval', { server: lspProbe.server_id })}
+				aria-expanded={trustPanelOpen}
+				onclick={() => (trustPanelOpen = !trustPanelOpen)}
+			>
+				<Icon name="alert-triangle" size="xs" />
+				<span class="hidden truncate md:inline">{lspProbe.server_id}</span>
+			</button>
+			{#if trustPanelOpen}
+				<div
+					class="absolute right-0 bottom-full z-tooltip mb-1 w-72 rounded-md border border-border bg-popover p-2 text-left shadow-popover"
+					role="dialog"
+				>
+					<p class="text-foreground">
+						{trustState === 'disabled'
+							? t('page.ide.statusLspTrustDisabled')
+							: t('page.ide.statusLspTrustProject')}
+					</p>
+					{#if lspProbe.trust?.project_originated}
+						<p class="mt-1 font-mono break-all">
+							{lspProbe.command}
+							{lspProbe.trust.args.join(' ')}
+						</p>
+						{#each Object.entries(lspProbe.trust.env) as [key, value] (key)}
+							<p class="font-mono break-all">{key}={value}</p>
+						{/each}
+						<p class="mt-1 opacity-70">digest {lspProbe.trust.digest.slice(0, 12)}</p>
+					{/if}
+					<div class="mt-2 flex flex-wrap gap-1">
+						{#if trustState === 'disabled'}
+							<button
+								type="button"
+								class="rounded bg-primary px-1.5 py-0.5 text-primary-foreground disabled:opacity-50"
+								disabled={trustBusy}
+								onclick={() => void applyTrust('enable')}
+							>
+								{t('page.ide.statusLspTrustEnable')}
+							</button>
+						{:else}
+							<button
+								type="button"
+								class="rounded bg-primary px-1.5 py-0.5 text-primary-foreground disabled:opacity-50"
+								disabled={trustBusy}
+								onclick={() => void applyTrust('approve')}
+							>
+								{t('page.ide.statusLspTrustApprove')}
+							</button>
+							<button
+								type="button"
+								class="rounded px-1.5 py-0.5 hover:bg-[hsl(var(--state-hover))] disabled:opacity-50"
+								disabled={trustBusy}
+								onclick={() => (trustPanelOpen = false)}
+							>
+								{t('page.ide.statusLspTrustNotNow')}
+							</button>
+							<button
+								type="button"
+								class="rounded px-1.5 py-0.5 hover:bg-[hsl(var(--state-hover))] disabled:opacity-50"
+								disabled={trustBusy}
+								onclick={() => void applyTrust('ignore')}
+							>
+								{t('page.ide.statusLspTrustIgnore')}
+							</button>
+							<button
+								type="button"
+								class="rounded px-1.5 py-0.5 text-destructive hover:bg-[hsl(var(--state-hover))] disabled:opacity-50"
+								disabled={trustBusy}
+								onclick={() => void applyTrust('disable')}
+							>
+								{t('page.ide.statusLspTrustDisable')}
+							</button>
+						{/if}
+					</div>
+				</div>
+			{/if}
 		</span>
 	{:else if lspProbe && lspSession}
 		<span
 			class="flex h-full items-center gap-1 px-1.5"
-			title={lspStderr ??
-				t('page.ide.statusLspReady', { server: lspProbe.server_id, status: lspSession.status })}
+			title={[
+				lspStderr,
+				t('page.ide.statusLspReady', {
+					server: lspProbe.server_id,
+					status: lspSession.status,
+				}),
+				lspSession.companion_reason ?? undefined,
+			]
+				.filter(Boolean)
+				.join(' · ')}
 		>
 			<Icon
 				name={lspSession.status === 'ready' ? 'check' : 'loader'}
-				size={12}
+				size="xs"
 				class={lspSession.status === 'starting' ? 'animate-spin' : ''}
 			/>
 			<span class="hidden truncate md:inline">{lspSession.server_id}</span>
@@ -222,7 +387,7 @@
 				disabled={lspRestarting}
 				onclick={() => void restartLsp()}
 			>
-				<Icon name="refresh" size={12} class={lspRestarting ? 'animate-spin' : ''} />
+				<Icon name="refresh" size="xs" class={lspRestarting ? 'animate-spin' : ''} />
 			</button>
 		</span>
 	{/if}
@@ -237,7 +402,7 @@
 		>
 			<Icon
 				name={problems.errors > 0 ? 'alert-circle' : 'alert-triangle'}
-				size={12}
+				size="xs"
 				class={problems.errors > 0 ? 'text-destructive' : 'text-warning'}
 			/>
 			<span class="tabular-nums">{problems.errors + problems.warnings}</span>

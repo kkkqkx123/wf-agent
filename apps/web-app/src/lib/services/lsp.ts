@@ -16,6 +16,8 @@ export interface LspSessionInfo {
 	pid?: number | null;
 	/** Bounded server stderr tail; present on single-session reads. */
 	stderr_tail?: string | null;
+	/** Companion pairing failure reason code, when known. */
+	companion_reason?: string | null;
 }
 
 export interface LspDiagnosticEntry {
@@ -135,6 +137,24 @@ export async function restartLspSession(id: string, directory?: string): Promise
 	return envelopeData(data) as LspSessionInfo;
 }
 
+export interface LspInstallPlanInfo {
+	via: string;
+	command: string;
+	/** `available`, `missingTool` or `needsFile`. */
+	status: string;
+	source: string;
+	needs_package?: string | null;
+}
+
+export interface LspTrustProbeInfo {
+	/** `not_required`, `approved`, `approval_required`, `ignored` or `disabled`. */
+	state: string;
+	digest: string;
+	project_originated: boolean;
+	args: string[];
+	env: Record<string, string>;
+}
+
 export interface LspServerProbeInfo {
 	server_id: string;
 	command: string;
@@ -142,6 +162,24 @@ export interface LspServerProbeInfo {
 	found: boolean;
 	resolved?: string;
 	enabled: boolean;
+	install?: LspInstallPlanInfo | null;
+	trust?: LspTrustProbeInfo | null;
+}
+
+export type LspTrustAction = 'approve' | 'ignore' | 'disable' | 'enable';
+
+/** Record a user trust decision for one server in the scoped
+ * project. The server recomputes the launch digest itself. */
+export async function postLspTrust(
+	serverId: string,
+	action: LspTrustAction,
+	directory?: string,
+): Promise<boolean> {
+	const { error, status } = await request('POST', '/api/v1/lsp/trust', {
+		body: { server_id: serverId, action },
+		directory: directory || undefined,
+	});
+	return error === undefined && status < 400;
 }
 
 export interface LspStatusInfo {

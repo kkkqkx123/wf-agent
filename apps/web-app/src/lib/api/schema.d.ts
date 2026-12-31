@@ -7220,6 +7220,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lsp/trust": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record a user trust decision for one server in the scoped
+         *     project. The digest and resolved program are recomputed
+         *     server-side from the current effective entry; clients never
+         *     supply them.
+         */
+        post: operations["post_lsp_trust"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/mentions/search": {
         parameters: {
             query?: never;
@@ -12595,6 +12617,8 @@ export interface components {
         };
         ApiEnvelope_LspSession: {
             data?: {
+                /** @description Companion pairing failure reason code, when known. */
+                companion_reason?: string | null;
                 id: string;
                 language_id: string;
                 /** Format: int32 */
@@ -13563,6 +13587,8 @@ export interface components {
         };
         ApiEnvelope_Vec_LspSession: {
             data?: {
+                /** @description Companion pairing failure reason code, when known. */
+                companion_reason?: string | null;
                 id: string;
                 language_id: string;
                 /** Format: int32 */
@@ -15845,15 +15871,27 @@ export interface components {
             /** @description Browser-facing `wf://` document URI. */
             uri: string;
         };
+        LspInstallPlan: {
+            command: string;
+            needs_package?: string | null;
+            source: string;
+            /** @description `available`, `missingTool` or `needsFile`. */
+            status: string;
+            via: string;
+        };
         LspServerProbe: {
             command: string;
             enabled: boolean;
             found: boolean;
+            install?: null | components["schemas"]["LspInstallPlan"];
             language_ids: string[];
             resolved?: string | null;
             server_id: string;
+            trust?: null | components["schemas"]["LspTrustProbe"];
         };
         LspSession: {
+            /** @description Companion pairing failure reason code, when known. */
+            companion_reason?: string | null;
             id: string;
             language_id: string;
             /** Format: int32 */
@@ -15872,6 +15910,20 @@ export interface components {
         LspStatus: {
             servers: components["schemas"]["LspServerProbe"][];
             sessions: components["schemas"]["LspSession"][];
+        };
+        LspTrustBody: {
+            /** @description `approve`, `ignore`, `disable` or `enable`. */
+            action: string;
+            server_id: string;
+        };
+        LspTrustProbe: {
+            args: string[];
+            digest: string;
+            env: {
+                [key: string]: string;
+            };
+            project_originated: boolean;
+            state: string;
         };
         /**
          * @description Result of merging features into main, one merge commit per feature
@@ -53542,6 +53594,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_LspStatus"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_lsp_trust: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LspTrustBody"];
+            };
+        };
+        responses: {
+            /** @description Trust decision recorded */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Value"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */

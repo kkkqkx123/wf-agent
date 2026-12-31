@@ -26,12 +26,14 @@ use wf_lsp::document::DocumentRegistry;
 use wf_lsp::error::LspError;
 use wf_lsp::jsonrpc::RequestId;
 use wf_lsp::servers::{
-    effective_servers, language_id_for_path, probe_servers, resolve_servers, ServerConfig,
-    ServerProbe,
+    effective_servers, language_id_for_path, probe_servers_at, resolve_command, resolve_servers,
+    ServerConfig, ServerProbe, TrustProbe,
 };
 use wf_lsp::settings::{load_and_merge, LspSettings};
 
+use super::companion;
 use super::encoding;
+use super::trust::{self, TrustStore};
 use super::uri;
 use super::watch::RootWatcher;
 use crate::infra::error::ApiErrorCategory;
@@ -51,6 +53,10 @@ pub enum LspApiError {
     Conflict(String),
     #[error("language server unavailable: {0}")]
     Unavailable(String),
+    #[error("project launch options need trust approval: {0}")]
+    ApprovalRequired(String),
+    #[error("language servers are disabled for this project: {0}")]
+    TrustDisabled(String),
 }
 
 impl From<LspApiError> for ApiError {
@@ -70,6 +76,8 @@ impl From<LspApiError> for ApiError {
             LspApiError::Unavailable(msg) => {
                 ApiError::execution_categorized(msg, ApiErrorCategory::ServiceUnavailable)
             }
+            LspApiError::ApprovalRequired(msg) => ApiError::Validation(msg),
+            LspApiError::TrustDisabled(msg) => ApiError::Validation(msg),
         }
     }
 }
@@ -106,6 +114,10 @@ pub struct LspSessionInfo {
     pub status: LspSessionStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
+    /// Companion pairing failure reason code, when this session's
+    /// server declares a companion that could not be paired.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub companion_reason: Option<String>,
 }
 
 /// Aggregate status for health surfaces: every configured server's
@@ -114,6 +126,16 @@ pub struct LspSessionInfo {
 pub struct LspStatusView {
     pub servers: Vec<ServerProbe>,
     pub sessions: Vec<LspSessionInfo>,
+}
+
+/// A user trust decision for one project, applied through the
+/// trust endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustAction {
+    Approve,
+    Ignore,
+    Disable,
+    Enable,
 }
 
 #[derive(Debug, Clone)]
@@ -152,6 +174,21 @@ struct LspSession {
     /// Live server entry. Replaced in place by configuration reload;
     /// readers snapshot it so no lock is held across awaits.
     config: std::sync::RwLock<ServerConfig>,
+    /// Initialization options imposed by companion pairing, when
+    /// this session hosts a companion plugin. Reload re-applies
+    /// them over the settings-derived entry so a reload cannot
+    /// silently drop the pairing.
+    desired_init_options: std::sync::RwLock<Option<Value>>,
+    /// Whether the running process was spawned with companion
+    /// plugin options (the bridge only routes to such targets).
+    companion_plugin: AtomicBool,
+    /// Last companion pairing failure reason code, surfaced in
+    /// session status.
+    companion_reason: std::sync::RwLock<Option<String>>,
+    /// Shared session indexes so a session can find its companion
+    /// target without a back-reference to the manager.
+    peers: Arc<DashMap<SessionKey, String>>,
+    peer_sessions: Arc<DashMap<String, Arc<LspSession>>>, 
     connection: TokioMutex<Option<Arc<LspConnection>>>,
     initialized: AtomicBool,
     /// The frontend's original initialize parameters, kept so a
@@ -207,6 +244,34 @@ impl LspSession {
         match self.config.write() {
             Ok(mut guard) => *guard = config,
             Err(poisoned) => *poisoned.into_inner() = config,
+        }
+    }
+
+    fn desired_init_options(&self) -> Option<Value> {
+        match self.desired_init_options.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    fn set_desired_init_options(&self, options: Option<Value>) {
+        match self.desired_init_options.write() {
+            Ok(mut guard) => *guard = options,
+            Err(poisoned) => *poisoned.into_inner() = options,
+        }
+    }
+
+    fn set_companion_reason(&self, reason: Option<String>) {
+        match self.companion_reason.write() {
+            Ok(mut guard) => *guard = reason,
+            Err(poisoned) => *poisoned.into_inner() = reason,
+        }
+    }
+
+    fn companion_reason(&self) -> Option<String> {
+        match self.companion_reason.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
         }
     }
 
@@ -285,6 +350,7 @@ impl LspSession {
             root: self.root.to_string_lossy().into_owned(),
             status,
             pid,
+            companion_reason: self.companion_reason(),
         }
     }
 
@@ -353,8 +419,9 @@ impl LspSession {
 
 pub struct LspManager {
     ensure_locks: DashMap<String, Arc<TokioMutex<()>>>,
-    sessions: DashMap<String, Arc<LspSession>>,
-    by_key: DashMap<SessionKey, String>,
+    sessions: Arc<DashMap<String, Arc<LspSession>>>,
+    by_key: Arc<DashMap<SessionKey, String>>,
+    trust_store: std::sync::RwLock<Option<Arc<TrustStore>>>,
     settings_dir: std::sync::RwLock<Option<PathBuf>>,
     event_bus: std::sync::RwLock<Option<Arc<wf_core::EventBus>>>,
     /// Global live-session budget; zero means unlimited.
@@ -439,8 +506,9 @@ impl LspManager {
     pub fn new() -> Self {
         Self {
             ensure_locks: DashMap::new(),
-            sessions: DashMap::new(),
-            by_key: DashMap::new(),
+            sessions: Arc::new(DashMap::new()),
+            by_key: Arc::new(DashMap::new()),
+            trust_store: std::sync::RwLock::new(None),
             settings_dir: std::sync::RwLock::new(None),
             event_bus: std::sync::RwLock::new(None),
             max_sessions: AtomicUsize::new(0),
@@ -455,6 +523,153 @@ impl LspManager {
             Ok(mut guard) => *guard = dir,
             Err(poisoned) => *poisoned.into_inner() = dir,
         }
+        match self.trust_store.write() {
+            Ok(mut guard) => *guard = None,
+            Err(poisoned) => *poisoned.into_inner() = None,
+        }
+    }
+
+    fn settings_dir_path(&self) -> Option<PathBuf> {
+        match self.settings_dir.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    /// Trust store for the current settings directory, loaded
+    /// lazily and cached until the directory changes.
+    fn trust_store(&self) -> Arc<TrustStore> {
+        if let Ok(guard) = self.trust_store.read() {
+            if let Some(store) = guard.as_ref() {
+                return Arc::clone(store);
+            }
+        }
+        let store = Arc::new(TrustStore::load(self.settings_dir_path().as_deref()));
+        let mut guard = match self.trust_store.write() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if guard.is_none() {
+            *guard = Some(Arc::clone(&store));
+        }
+        guard.clone().unwrap_or(store)
+    }
+
+    /// The entry for `server_id` as merged from built-ins and the
+    /// global layer only — the baseline for project-origination.
+    fn global_entry_for(&self, server_id: &str) -> Option<ServerConfig> {
+        let global = load_and_merge(self.settings_dir_path().as_deref(), None);
+        effective_servers(&global)
+            .into_iter()
+            .find(|entry| entry.id == server_id)
+    }
+
+    /// Gate a launch against the trust store: disabled projects
+    /// never launch; project-originated launch faces need a
+    /// matching approval. `gate_config` is the settings-derived
+    /// entry (companion plugin options are system-imposed and do
+    /// not participate in the digest).
+    fn trust_gate(
+        &self,
+        project_id: &str,
+        gate_config: &ServerConfig,
+    ) -> LspApiResult<()> {
+        let store = self.trust_store();
+        if store.is_disabled(project_id) {
+            return Err(LspApiError::TrustDisabled(format!(
+                "server '{}' in project '{project_id}'",
+                gate_config.id
+            )));
+        }
+        let global = self.global_entry_for(&gate_config.id);
+        if !trust::project_originated(gate_config, global.as_ref()) {
+            return Ok(());
+        }
+        let resolved = resolve_command(&gate_config.command, None)
+            .map(|path| path.to_string_lossy().into_owned());
+        if store.is_approved(project_id, gate_config, resolved.as_deref()) {
+            return Ok(());
+        }
+        let digest = trust::launch_digest(gate_config);
+        Err(LspApiError::ApprovalRequired(format!(
+            "server '{}' (digest {})",
+            gate_config.id,
+            &digest[..digest.len().min(12)]
+        )))
+    }
+
+    /// Trust view for one probe entry in a project scope.
+    fn trust_probe_for(
+        &self,
+        project_id: &str,
+        config: &ServerConfig,
+    ) -> TrustProbe {
+        let store = self.trust_store();
+        let global = self.global_entry_for(&config.id);
+        let originated = trust::project_originated(config, global.as_ref());
+        let resolved = resolve_command(&config.command, None)
+            .map(|path| path.to_string_lossy().into_owned());
+        let state = if store.is_disabled(project_id) {
+            "disabled"
+        } else if !originated {
+            "not_required"
+        } else if store.is_approved(project_id, config, resolved.as_deref()) {
+            "approved"
+        } else if store.is_ignored(project_id) {
+            "ignored"
+        } else {
+            "approval_required"
+        };
+        TrustProbe {
+            state: state.to_string(),
+            digest: trust::launch_digest(config),
+            project_originated: originated,
+            args: if originated { config.args.clone() } else { Vec::new() },
+            env: if originated { config.env.clone() } else { Default::default() },
+        }
+    }
+
+    /// Apply a user trust decision for one server in one project.
+    /// Disabling also stops the project's running sessions.
+    pub async fn trust_action(
+        &self,
+        project_id: &str,
+        project_root: &Path,
+        server_id: &str,
+        action: TrustAction,
+    ) -> LspApiResult<()> {
+        let store = self.trust_store();
+        match action {
+            TrustAction::Approve => {
+                let settings = self.settings_for(project_root);
+                let config = effective_servers(&settings)
+                    .into_iter()
+                    .find(|entry| entry.id == server_id)
+                    .ok_or_else(|| {
+                        LspApiError::NotConfigured(format!(
+                            "no language server configured with id '{server_id}'"
+                        ))
+                    })?;
+                let resolved = resolve_command(&config.command, None)
+                    .map(|path| path.to_string_lossy().into_owned());
+                store.approve(project_id, &config, resolved.as_deref());
+            }
+            TrustAction::Ignore => store.ignore(project_id),
+            TrustAction::Enable => store.enable(project_id),
+            TrustAction::Disable => {
+                store.disable(project_id);
+                let victims: Vec<String> = self
+                    .sessions
+                    .iter()
+                    .filter(|entry| entry.value().project_id == project_id)
+                    .map(|entry| entry.key().clone())
+                    .collect();
+                for id in &victims {
+                    self.shutdown_session(id).await;
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Inject the shared event bus used for lifecycle and diagnostics
@@ -545,11 +760,135 @@ impl LspManager {
                 "no language server configured for language '{language_id}'"
             )));
         }
+        let effective = effective_servers(&settings);
         let mut sessions = Vec::with_capacity(resolved.len());
         for (config, root) in resolved {
-            sessions.push(self.ensure_one(&params, &language_id, config, root).await?);
+            // Forward pairing: a server declaring a companion gets
+            // its target ensured (with plugin options) before its
+            // own session starts serving documents. A pairing
+            // failure degrades to an unpaired session with a
+            // reason code instead of blocking the source server.
+            let mut companion_reason: Option<String> = None;
+            if let Some(companion_decl) = &config.companion {
+                if let Err(reason) = self
+                    .ensure_companion_target(&params, &effective, &config, companion_decl, &root)
+                    .await
+                {
+                    tracing::warn!(
+                        server = %config.id,
+                        reason = %reason,
+                        "companion pairing unavailable; delegating server runs unpaired"
+                    );
+                    companion_reason = Some(reason);
+                }
+            }
+            // Reverse pairing: when this entry is some other
+            // server's companion target and the project meets the
+            // dependency trigger, its own documents carry the
+            // plugin options too (one target process for both).
+            let (desired, plugin_options) = self.reverse_plugin_options(&effective, &config, &root);
+            let gate_config = config.clone();
+            let mut info = self
+                .ensure_one(&params, &language_id, desired, root, gate_config, plugin_options)
+                .await?;
+            if let Some(reason) = companion_reason {
+                if let Ok(session) = self.session(&info.id) {
+                    session.set_companion_reason(Some(reason));
+                    info = session.info();
+                }
+            }
+            sessions.push(info);
         }
         Ok(sessions)
+    }
+
+    /// Ensure the companion target session for `source` at the same
+    /// root, with plugin initialization options applied. Failures
+    /// map to stable reason codes for session status.
+    async fn ensure_companion_target(
+        &self,
+        params: &EnsureLspSession,
+        effective: &[ServerConfig],
+        source: &ServerConfig,
+        companion_decl: &wf_lsp::servers::CompanionConfig,
+        root: &Path,
+    ) -> Result<(), String> {
+        let target_entry = effective
+            .iter()
+            .find(|entry| entry.id == companion_decl.server)
+            .ok_or_else(|| "missing".to_string())?;
+        let plugin = companion::resolve_plugin_options(source, companion_decl, target_entry, root)
+            .map_err(str::to_string)?;
+        let mut desired = target_entry.clone();
+        desired.initialization_options = Some(companion::merge_plugin_options(
+            target_entry.initialization_options.clone(),
+            plugin.clone(),
+        ));
+        let target_language = target_entry
+            .language_ids
+            .first()
+            .cloned()
+            .unwrap_or_default();
+        self.ensure_one(
+            params,
+            &target_language,
+            desired,
+            root.to_path_buf(),
+            target_entry.clone(),
+            Some(plugin),
+        )
+        .await
+        .map_err(|err| match err {
+            LspApiError::ApprovalRequired(_) | LspApiError::TrustDisabled(_) => {
+                "approval_required".to_string()
+            }
+            _ => "target_unavailable".to_string(),
+        })?;
+        Ok(())
+    }
+
+    /// When `config` is the declared companion target of another
+    /// entry and the project meets that entry's dependency
+    /// trigger, fold the plugin options into its desired entry.
+    /// Returns the desired entry and the plugin options to record
+    /// on the session (both `None`/plain when no pairing applies).
+    fn reverse_plugin_options(
+        &self,
+        effective: &[ServerConfig],
+        config: &ServerConfig,
+        root: &Path,
+    ) -> (ServerConfig, Option<Value>) {
+        for entry in effective {
+            let Some(companion_decl) = &entry.companion else {
+                continue;
+            };
+            if companion_decl.server != config.id {
+                continue;
+            }
+            if let Some(dependency) = &companion_decl.dependency {
+                if !companion::depends_on(root, dependency) {
+                    continue;
+                }
+            }
+            match companion::resolve_plugin_options(entry, companion_decl, config, root) {
+                Ok(plugin) => {
+                    let mut desired = config.clone();
+                    desired.initialization_options = Some(companion::merge_plugin_options(
+                        config.initialization_options.clone(),
+                        plugin.clone(),
+                    ));
+                    return (desired, Some(plugin));
+                }
+                Err(reason) => {
+                    tracing::debug!(
+                        server = %entry.id,
+                        reason = %reason,
+                        "reverse companion pairing skipped"
+                    );
+                }
+            }
+        }
+        (config.clone(), None)
     }
 
     async fn ensure_one(
@@ -558,6 +897,8 @@ impl LspManager {
         language_id: &str,
         config: ServerConfig,
         root: PathBuf,
+        gate_config: ServerConfig,
+        plugin_options: Option<Value>,
     ) -> LspApiResult<LspSessionInfo> {
         let key = SessionKey {
             project_id: params.project_id.clone(),
@@ -579,9 +920,19 @@ impl LspManager {
             .or_insert_with(|| Arc::new(TokioMutex::new(())))
             .clone();
         let _key_guard = key_lock.lock().await;
+        if self.trust_store().is_disabled(&params.project_id) {
+            return Err(LspApiError::TrustDisabled(format!(
+                "server '{}' in project '{}'",
+                gate_config.id, params.project_id
+            )));
+        }
         if let Some(existing_id) = self.by_key.get(&key).map(|e| e.value().clone()) {
             if let Ok(session) = self.session(&existing_id) {
+                session.set_desired_init_options(plugin_options.clone());
                 let (reloaded, change) = self.reload_config_for(&session);
+                if change == ConfigChange::Relaunch {
+                    self.trust_gate(&params.project_id, &gate_config)?;
+                }
                 self.apply_config(&session, &reloaded);
                 let info = session.info();
                 if info.status != LspSessionStatus::Exited {
@@ -606,6 +957,7 @@ impl LspManager {
             self.by_key.remove(&key);
         }
 
+        self.trust_gate(&params.project_id, &gate_config)?;
         let budget = self.max_sessions.load(Ordering::SeqCst);
         if budget > 0 && self.sessions.len() >= budget {
             return Err(LspApiError::Conflict(format!(
@@ -623,6 +975,11 @@ impl LspManager {
             doc_base: params.directory.clone(),
             project_root: params.project_root.clone(),
             config: std::sync::RwLock::new(config.clone()),
+            desired_init_options: std::sync::RwLock::new(plugin_options.clone()),
+            companion_plugin: AtomicBool::new(plugin_options.is_some()),
+            companion_reason: std::sync::RwLock::new(None),
+            peers: Arc::clone(&self.by_key),
+            peer_sessions: Arc::clone(&self.sessions),
             connection: TokioMutex::new(None),
             initialized: AtomicBool::new(false),
             init_params: TokioMutex::new(None),
@@ -657,13 +1014,26 @@ impl LspManager {
     /// classify the drift against the live entry.
     fn reload_config_for(&self, session: &LspSession) -> (ServerConfig, ConfigChange) {
         let old = session.config();
-        let settings = self.settings_for(&session.project_root);
-        let new = effective_servers(&settings)
-            .into_iter()
-            .find(|candidate| candidate.id == old.id)
-            .unwrap_or_else(|| old.clone());
+        let mut new = self.settings_entry_for(session);
+        // Companion plugin options are system-imposed on top of
+        // the settings entry; re-apply them so drift is classified
+        // against the entry the process actually runs.
+        if let Some(options) = session.desired_init_options() {
+            new.initialization_options = Some(options);
+        }
         let change = classify_config_change(&old, &new);
         (new, change)
+    }
+
+    /// The settings-derived entry for a live session (no companion
+    /// plugin options applied) — the trust-gate baseline.
+    fn settings_entry_for(&self, session: &LspSession) -> ServerConfig {
+        let old = session.config();
+        let settings = self.settings_for(&session.project_root);
+        effective_servers(&settings)
+            .into_iter()
+            .find(|candidate| candidate.id == old.id)
+            .unwrap_or(old)
     }
 
     fn apply_config(&self, session: &LspSession, config: &ServerConfig) {
@@ -723,6 +1093,9 @@ impl LspManager {
             Err(poisoned) => *poisoned.into_inner() = self.event_bus(),
         }
         let config = session.config();
+        session
+            .companion_plugin
+            .store(session.desired_init_options().is_some(), Ordering::SeqCst);
         let sandbox_hook =
             sandbox_hook_for(&config).map_err(|message| LspApiError::Unavailable(message))?;
         // A fresh process has no negotiated state and no dynamic
@@ -760,7 +1133,7 @@ impl LspManager {
             loop {
                 match receiver.recv().await {
                     Ok(message) => {
-                        pump_session.handle_server_notification(&message, &root);
+                        pump_session.handle_server_notification(&message, &root).await;
                     }
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
                         tracing::warn!(skipped, "LSP notification subscriber lagged behind");
@@ -1137,20 +1510,53 @@ impl LspManager {
 
     /// Aggregate health view: binary probes for the effective server
     /// table serving `project_root` (global settings only when `None`)
-    /// plus every live pooled session.
-    pub fn status_view(&self, project_root: Option<&Path>) -> LspStatusView {
+    /// plus every live pooled session. With a project scope, probes
+    /// also carry install-plan sources and trust views.
+    pub fn status_view(
+        &self,
+        project_root: Option<&Path>,
+        project_id: Option<&str>,
+    ) -> LspStatusView {
+        let dir = self.settings_dir_path();
         let settings = match project_root {
             Some(root) => self.settings_for(root),
-            None => {
-                let dir = match self.settings_dir.read() {
-                    Ok(guard) => guard.clone(),
-                    Err(poisoned) => poisoned.into_inner().clone(),
-                };
-                load_and_merge(dir.as_deref(), None)
-            }
+            None => load_and_merge(dir.as_deref(), None),
         };
+        let mut servers = probe_servers_at(&settings, project_root);
+        // Annotate install-plan sources and trust views per probe.
+        let project_install_ids: std::collections::HashSet<String> = match project_root {
+            Some(root) => load_and_merge(None, Some(root))
+                .servers
+                .iter()
+                .filter(|entry| !entry.install.is_empty())
+                .map(|entry| entry.id.clone())
+                .collect(),
+            None => Default::default(),
+        };
+        let global_install_ids: std::collections::HashSet<String> =
+            load_and_merge(dir.as_deref(), None)
+                .servers
+                .iter()
+                .filter(|entry| !entry.install.is_empty())
+                .map(|entry| entry.id.clone())
+                .collect();
+        let effective = effective_servers(&settings);
+        for probe in &mut servers {
+            if let Some(plan) = &mut probe.install {
+                if project_install_ids.contains(probe.server_id.as_str()) {
+                    plan.source = "project".to_string();
+                } else if global_install_ids.contains(probe.server_id.as_str()) {
+                    plan.source = "global".to_string();
+                }
+            }
+            if let (Some(_root), Some(pid)) = (project_root, project_id) {
+                if let Some(config) = effective.iter().find(|e| e.id == probe.server_id) {
+                    probe.trust = Some(self.trust_probe_for(pid, config));
+                }
+            }
+        }
         LspStatusView {
-            servers: probe_servers(&settings),
+            servers,
             sessions: self.list(),
         }
     }
@@ -1254,7 +1660,11 @@ impl LspManager {
     /// parameters and replay open documents.
     pub async fn restart(&self, session_id: &str) -> LspApiResult<LspSessionInfo> {
         let session = self.session(session_id)?;
-        let (reloaded, _change) = self.reload_config_for(&session);
+        let (reloaded, change) = self.reload_config_for(&session);
+        if change == ConfigChange::Relaunch {
+            let gate_config = self.settings_entry_for(&session);
+            self.trust_gate(&session.project_id, &gate_config)?;
+        }
         self.apply_config(&session, &reloaded);
         self.restart_process(&session).await?;
         Ok(session.info())
@@ -1389,7 +1799,22 @@ impl LspSession {
     /// On utf-8 sessions positions are converted back to the editor's
     /// UTF-16 columns before storing or broadcasting, so snapshots
     /// and pushes share one encoding.
-    fn handle_server_notification(&self, message: &Value, doc_base: &Path) {
+    async fn handle_server_notification(&self, message: &Value, doc_base: &Path) {
+        // Companion delegation never reaches browsers: a server
+        // that declared a companion expects the bridge inside this
+        // process to execute its tsserver commands on the paired
+        // target and answer with `tsserver/response`. Unparseable
+        // delegations get an empty answer so the source server
+        // cannot block forever on one.
+        if message.get("method").and_then(Value::as_str) == Some("tsserver/request")
+            && self.config().companion.is_some()
+        {
+            match message.get("params") {
+                Some(params) => self.bridge_tsserver(params).await,
+                None => tracing::warn!(server = %self.server_id, "tsserver/request without params dropped"),
+            }
+            return;
+        }
         let rewritten = uri::rewrite_to_client(message, doc_base);
         let method_name = rewritten
             .get("method")
@@ -1432,6 +1857,103 @@ impl LspSession {
             _ => {}
         }
         let _ = self.client_notifications.send(message);
+    }
+
+    /// Execute one delegated tsserver command on the companion
+    /// target (same project and root, plugin-loaded) and answer
+    /// the source server. Every failure path answers with a null
+    /// body: the source waits for the reply before continuing, so
+    /// a missing or busy target must fail fast, never hang.
+    async fn bridge_tsserver(&self, params: &Value) {
+        let Some(request) = companion::parse_tsserver_request(params) else {
+            tracing::warn!(server = %self.server_id, "unparseable tsserver/request dropped");
+            return;
+        };
+        let body = self.bridged_body(&request.command, &request.args).await;
+        let reply = companion::tsserver_response_params(&request.seq, &body, request.nested);
+        match self.connection().await {
+            Ok(connection) => {
+                if let Err(err) = connection.notify("tsserver/response", &reply).await {
+                    tracing::debug!(error = %err, server = %self.server_id, "tsserver/response failed");
+                }
+            }
+            Err(err) => {
+                tracing::debug!(error = %err, server = %self.server_id, "no live connection to answer tsserver/request");
+            }
+        }
+    }
+
+    /// Run `command` on the paired target and extract the response
+    /// body; `null` whenever the target cannot run it.
+    async fn bridged_body(&self, command: &str, args: &Value) -> Value {
+        let Some(companion_decl) = self.config().companion else {
+            return Value::Null;
+        };
+        let target_id = self
+            .peers
+            .iter()
+            .find(|entry| {
+                let key = entry.key();
+                key.project_id == self.project_id
+                    && key.root == self.root
+                    && key.server_id == companion_decl.server
+            })
+            .map(|entry| entry.value().clone());
+        let Some(target_id) = target_id else {
+            return Value::Null;
+        };
+        let Some(target) = self
+            .peer_sessions
+            .get(&target_id)
+            .map(|entry| entry.value().clone())
+        else {
+            return Value::Null;
+        };
+        if !target.companion_plugin.load(Ordering::SeqCst) {
+            return Value::Null;
+        }
+        // The target may still be handshaking when the first
+        // delegation arrives; wait (bounded) for initialization
+        // instead of failing work the target is about to serve.
+        let deadline = tokio::time::Instant::now() + SERVER_REQUEST_TIMEOUT;
+        while !target.initialized.load(Ordering::SeqCst) {
+            if tokio::time::Instant::now() >= deadline {
+                return Value::Null;
+            }
+            match target.connection.try_lock() {
+                Ok(guard) if guard.is_none() => return Value::Null,
+                Ok(guard) => {
+                    if guard.as_ref().is_some_and(|conn| conn.is_exited()) {
+                        return Value::Null;
+                    }
+                }
+                Err(_) => {}
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let Ok(connection) = target.connection().await else {
+            return Value::Null;
+        };
+        let caps = connection.server_capabilities();
+        if caps.has("executeCommandProvider")
+            && !caps.allows_command("typescript.tsserverRequest")
+        {
+            return Value::Null;
+        }
+        let params = json!({
+            "command": "typescript.tsserverRequest",
+            "arguments": [command, args, {"isAsync": true, "lowPriority": true}],
+        });
+        match connection
+            .request("workspace/executeCommand", &params, SERVER_REQUEST_TIMEOUT)
+            .await
+        {
+            Ok(result) => result.get("body").cloned().unwrap_or(result),
+            Err(err) => {
+                tracing::debug!(error = %err, command = %command, "bridged tsserver command failed");
+                Value::Null
+            }
+        }
     }
 
     /// Answer a `workspace/configuration` request from the entry's
@@ -1654,6 +2176,65 @@ mod tests {
         let mut uris = Vec::new();
         collect_document_uris(&value, &mut uris);
         assert_eq!(uris, vec!["wf://work/a.rs", "wf://work/b.rs"]);
+    }
+
+    #[tokio::test]
+    async fn trust_gate_blocks_project_command_until_approved() {
+        let project = tempfile::tempdir().expect("project dir");
+        let settings_dir = tempfile::tempdir().expect("settings dir");
+        std::fs::create_dir_all(project.path().join(".wf")).expect("wf dir");
+        let write_entry = |body: &str| {
+            std::fs::write(project.path().join(".wf/lsp.json"), body).expect("write entry")
+        };
+        write_entry(r#"{"servers":[{"id":"rust","command":"probe-ls","args":["--x"]}]}"#);
+        let manager = LspManager::new();
+        manager.set_settings_dir(Some(settings_dir.path().to_path_buf()));
+        let entry = |manager: &LspManager| {
+            effective_servers(&manager.settings_for(project.path()))
+                .into_iter()
+                .find(|candidate| candidate.id == "rust")
+                .expect("rust entry")
+        };
+        let config = entry(&manager);
+        assert!(matches!(
+            manager.trust_gate("proj", &config),
+            Err(LspApiError::ApprovalRequired(_))
+        ));
+        assert_eq!(
+            manager.trust_probe_for("proj", &config).state,
+            "approval_required"
+        );
+        manager
+            .trust_action("proj", project.path(), "rust", TrustAction::Approve)
+            .await
+            .expect("approve");
+        assert!(manager.trust_gate("proj", &config).is_ok());
+        assert_eq!(
+            manager.trust_probe_for("proj", &config).state,
+            "approved"
+        );
+        // Settings-only drift does not re-ask.
+        write_entry(
+            r#"{"servers":[{"id":"rust","command":"probe-ls","args":["--x"],"settings":{"rust-analyzer":{"check":{}}}}]}"#,
+        );
+        let config = entry(&manager);
+        assert!(manager.trust_gate("proj", &config).is_ok());
+        // Launch drift re-asks.
+        write_entry(r#"{"servers":[{"id":"rust","command":"probe-ls","args":["--y"]}]}"#);
+        let config = entry(&manager);
+        assert!(matches!(
+            manager.trust_gate("proj", &config),
+            Err(LspApiError::ApprovalRequired(_))
+        ));
+        // Disable wins over everything until explicitly enabled.
+        manager
+            .trust_action("proj", project.path(), "rust", TrustAction::Disable)
+            .await
+            .expect("disable");
+        assert!(matches!(
+            manager.trust_gate("proj", &config),
+            Err(LspApiError::TrustDisabled(_))
+        ));
     }
 
     #[test]

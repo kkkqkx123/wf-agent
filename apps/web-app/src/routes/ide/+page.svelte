@@ -35,6 +35,7 @@
 	import { parseIdeQuery } from '#lib/utils/ide-url';
 	import { preloadIdeEditor } from '#lib/ide/editor-models';
 	import { registerIdeShortcuts } from '#lib/ide/ide-shortcuts';
+	import { lspSavedForPath } from '#lib/ide/lsp-providers';
 	import { t } from '#lib/i18n';
 	import { gitPrefs } from '#lib/stores/git-prefs.svelte';
 	import { runAutoFetchTick } from '#lib/git/auto-fetch';
@@ -391,7 +392,9 @@
 			saveFile: () => {
 				const current = ide.active();
 				if (current && !current.isBinary && !current.saving) {
-					void ide.saveFile(current.path, false, current.conn);
+					void ide.saveFile(current.path, false, current.conn).then((ok) => {
+						if (ok) lspSavedForPath(current.conn, current.path);
+					});
 				}
 			},
 			saveAll: () => {
@@ -512,7 +515,9 @@
 				break;
 			case 'saveFile':
 				if (current && !current.isBinary && !current.saving) {
-					void ide.saveFile(current.path, false, current.conn);
+					void ide.saveFile(current.path, false, current.conn).then((ok) => {
+						if (ok) lspSavedForPath(current.conn, current.path);
+					});
 				}
 				break;
 			case 'saveAll':

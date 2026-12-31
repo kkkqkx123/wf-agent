@@ -7,6 +7,8 @@
 //! never send the field. The snapshot feeds the Problems panel and the
 //! diagnostics REST read, including files that were never opened.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use dashmap::DashMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -89,7 +91,7 @@ pub const DEFAULT_MAX_PER_URI: usize = 500;
 pub struct DiagnosticsStore {
     // uri -> (stamp version the accepted set was computed against, entries)
     entries: DashMap<String, (Option<i64>, Vec<DiagnosticEntry>)>,
-    max_per_uri: usize,
+    max_per_uri: AtomicUsize,
 }
 
 impl DiagnosticsStore {
@@ -100,11 +102,11 @@ impl DiagnosticsStore {
     pub fn with_limit(max_per_uri: usize) -> Self {
         Self {
             entries: DashMap::new(),
-            max_per_uri: if max_per_uri == 0 {
+            max_per_uri: AtomicUsize::new(if max_per_uri == 0 {
                 DEFAULT_MAX_PER_URI
             } else {
                 max_per_uri
-            },
+            }),
         }
     }
 
@@ -129,18 +131,32 @@ impl DiagnosticsStore {
                 return false;
             }
         }
+        let limit = self.max_per_uri.load(Ordering::Relaxed);
         let mut diagnostics = diagnostics;
-        if diagnostics.len() > self.max_per_uri {
+        if diagnostics.len() > limit {
             tracing::warn!(
                 uri = %uri,
                 reported = diagnostics.len(),
-                kept = self.max_per_uri,
+                kept = limit,
                 "truncating diagnostics to the per-document cap"
             );
-            diagnostics.truncate(self.max_per_uri);
+            diagnostics.truncate(limit);
         }
         self.entries.insert(uri.to_string(), (version, diagnostics));
         true
+    }
+
+    /// Replace the per-document cap at runtime (configuration reload).
+    /// A zero limit restores the default cap, matching construction.
+    pub fn set_limit(&self, max_per_uri: usize) {
+        self.max_per_uri.store(
+            if max_per_uri == 0 {
+                DEFAULT_MAX_PER_URI
+            } else {
+                max_per_uri
+            },
+            Ordering::Relaxed,
+        );
     }
 
     pub fn get(&self, uri: &str) -> Option<Vec<DiagnosticEntry>> {

@@ -65,10 +65,37 @@ export async function createLspSession(
 	return envelopeData(data) as LspSessionInfo;
 }
 
-export async function getLspSession(
-	id: string,
+/**
+ * Ensure every pooled session serving one file (all server entries
+ * matching its language, preferred first). Uses a raw fetch like
+ * the connect ticket because the resolve endpoint is deliberately
+ * outside the generated OpenAPI client. Returns null when the
+ * endpoint is unavailable so callers can fall back to the single
+ * session create.
+ */
+export async function resolveLspSessions(
+	input: { languageId?: string; path?: string },
 	directory?: string,
-): Promise<LspSessionInfo> {
+): Promise<LspSessionInfo[] | null> {
+	try {
+		const response = await fetch(`${API_BASE_URL}/api/v1/lsp/sessions/resolve`, {
+			method: 'POST',
+			headers: {
+				...authHeaders(directory || undefined),
+				'content-type': 'application/json',
+			},
+			body: JSON.stringify({ language_id: input.languageId, path: input.path }),
+		});
+		if (!response.ok) return null;
+		const body: unknown = await response.json().catch(() => null);
+		const rows = envelopeData(body);
+		return Array.isArray(rows) ? (rows as LspSessionInfo[]) : null;
+	} catch {
+		return null;
+	}
+}
+
+export async function getLspSession(id: string, directory?: string): Promise<LspSessionInfo> {
 	const { data, error, status } = await request(
 		'GET',
 		`/api/v1/lsp/sessions/${encodeURIComponent(id)}`,
@@ -96,10 +123,7 @@ export async function getLspDiagnostics(
 	return Array.isArray(rows) ? (rows as LspDiagnosticsFile[]) : [];
 }
 
-export async function restartLspSession(
-	id: string,
-	directory?: string,
-): Promise<LspSessionInfo> {
+export async function restartLspSession(id: string, directory?: string): Promise<LspSessionInfo> {
 	const { data, error, status } = await request(
 		'POST',
 		`/api/v1/lsp/sessions/${encodeURIComponent(id)}/restart`,

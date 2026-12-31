@@ -52,7 +52,7 @@
 		 * undoable edit so the normal undo stack keeps working. */
 		replaceRequest?: { nonce: number; text: string } | null;
 		onChange?: (value: string) => void;
-		onSave?: () => void;
+		onSave?: () => void | boolean | Promise<void | boolean>;
 		onCursor?: (line: number, col: number) => void;
 		onGutterClick?: (line: number) => void;
 	}
@@ -158,10 +158,15 @@
 		}
 		try {
 			instance.addCommand(monacoNs.KeyMod.CtrlCmd | monacoNs.KeyCode.KeyS, () => {
-				onSave?.();
-				savedNonce += 1;
-				const model = instance.getModel();
-				if (model) lspModelSaved(model);
+				// Notify servers only after the write landed; a
+				// failed save (false) must not reach didSave.
+				void (async () => {
+					savedNonce += 1;
+					const ok = await onSave?.();
+					if (ok === false) return;
+					const model = instance.getModel();
+					if (model) lspModelSaved(model);
+				})();
 			});
 		} catch {
 			// Save shortcut inside the editor is best-effort.

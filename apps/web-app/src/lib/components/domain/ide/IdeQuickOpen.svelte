@@ -7,6 +7,7 @@
 	import type { IconName } from '#lib/ui/icons/paths';
 	import { ide } from '#lib/stores/ide.svelte';
 	import { getFsTreeIndex, filterFsTree, type FsTreeIndex } from '#lib/utils/fs-tree-index';
+	import { searchWorkspaceSymbols, type LspSymbolHit } from '#lib/ide/lsp-providers';
 	import { shortWorkspaceName } from '#lib/api/client';
 	import { t } from '#lib/i18n';
 
@@ -34,6 +35,30 @@
 	let loadedKey = $state('');
 
 	const commandMode = $derived(query.trimStart().startsWith('>'));
+	const symbolMode = $derived(query.trimStart().startsWith('#'));
+	const symbolNeedle = $derived(symbolMode ? query.trimStart().slice(1).trim() : '');
+	let symbolHits = $state<Array<LspSymbolHit & { conn: string }>>([]);
+
+	$effect(() => {
+		if (!symbolMode || symbolNeedle.length < 1) {
+			symbolHits = [];
+			return;
+		}
+		const current = ide.active();
+		const conn = current?.conn ?? '';
+		const languageId = current?.language ?? '';
+		const needle = symbolNeedle;
+		let cancelled = false;
+		const timer = setTimeout(() => {
+			void searchWorkspaceSymbols(conn, languageId, needle).then((hits) => {
+				if (!cancelled) symbolHits = hits.map((hit) => ({ ...hit, conn }));
+			});
+		}, 250);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
+	});
 	const needle = $derived(commandMode ? query.trimStart().slice(1).trim() : query.trim());
 
 	/** Split a `path:line:col` target without treating Windows-like colons
@@ -178,6 +203,15 @@
 	]);
 
 	const items = $derived.by<QuickItem[]>(() => {
+		if (symbolMode) {
+			return symbolHits.slice(0, 14).map((hit) => ({
+				id: `sym:${hit.conn}\n${hit.path}:${hit.line}:${hit.name}`,
+				label: hit.name,
+				hint: `${hit.path}:${hit.line}`,
+				icon: 'file' as IconName,
+				run: () => openTarget(`${hit.path}:${hit.line}:${hit.column}`, hit.conn),
+			}));
+		}
 		if (commandMode) {
 			const filtered = needle
 				? commands.filter(

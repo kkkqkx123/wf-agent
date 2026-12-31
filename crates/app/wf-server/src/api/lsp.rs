@@ -32,6 +32,7 @@ use crate::router::ApiState;
 pub(crate) fn routes() -> Router<ApiState> {
     Router::new()
         .route("/lsp/sessions", post(handle_create_lsp_session))
+        .route("/lsp/sessions/resolve", post(handle_resolve_lsp_sessions))
         .route("/lsp/sessions", get(handle_list_lsp_sessions))
         .route("/lsp/status", get(handle_lsp_status))
         .route("/lsp/sessions/{id}", get(handle_get_lsp_session))
@@ -230,6 +231,41 @@ pub(crate) async fn handle_create_lsp_session(
     };
     match manager().ensure_session(params).await {
         Ok(view) => ok(LspSession::from(view)).into_response(),
+        Err(err) => error_response(err.into()),
+    }
+}
+
+#[utoipa::path(post, path = "/api/v1/lsp/sessions/resolve", operation_id = "post_lsp_sessions_resolve", tag = "lsp", request_body = CreateLspSessionBody, responses((status = 200, description = "All pooled sessions for the file, preferred first", body = crate::envelope::ApiEnvelope<Vec<LspSession>>)), security(("api_key" = [])))]
+pub(crate) async fn handle_resolve_lsp_sessions(
+    State(_state): State<ApiState>,
+    Extension(scope): Extension<Option<DirectoryScope>>,
+    body: Option<axum::Json<CreateLspSessionBody>>,
+) -> impl IntoResponse {
+    let body = body.map(|b| b.0).unwrap_or(CreateLspSessionBody {
+        language_id: None,
+        path: None,
+    });
+    let scope = match scope.as_ref() {
+        Some(scope) => scope,
+        None => {
+            return error_response(wf_api::ApiError::Validation(
+                "request directory is required".to_string(),
+            ));
+        }
+    };
+    let params = wf_api::lsp::EnsureLspSession {
+        project_id: scope.project_id.clone(),
+        directory: scope.directory.clone(),
+        project_root: scope.project.clone(),
+        trusted: scope.trusted,
+        language_id: body.language_id,
+        path: body.path,
+    };
+    match manager().ensure_sessions(params).await {
+        Ok(views) => {
+            let sessions: Vec<LspSession> = views.into_iter().map(Into::into).collect();
+            ok(sessions).into_response()
+        }
         Err(err) => error_response(err.into()),
     }
 }
@@ -511,7 +547,7 @@ async fn handle_lsp_socket(
         let Ok(value) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
-        dispatch_client_message(&id, value, out_tx.clone()).await;
+        dispatch_client_message(&id, &client_id, value, out_tx.clone()).await;
     }
 
     mgr.detach_client(&id, &client_id).await;
@@ -556,7 +592,12 @@ async fn resync_diagnostics(session_id: &str, out_tx: &mpsc::Sender<Value>) {
 /// order, and responses complete pending server-to-client requests.
 /// The `initialized` notification is dropped because the manager owns
 /// the handshake.
-async fn dispatch_client_message(session_id: &str, value: Value, out_tx: mpsc::Sender<Value>) {
+async fn dispatch_client_message(
+    session_id: &str,
+    client_id: &str,
+    value: Value,
+    out_tx: mpsc::Sender<Value>,
+) {
     let method = value
         .get("method")
         .and_then(Value::as_str)
@@ -595,7 +636,10 @@ async fn dispatch_client_message(session_id: &str, value: Value, out_tx: mpsc::S
                 }
                 return;
             }
-            if let Err(err) = manager().notify(session_id, &method, &params).await {
+            if let Err(err) = manager()
+                .notify_from_client(session_id, Some(client_id), &method, &params)
+                .await
+            {
                 tracing::debug!(error = %err, method = %method, "LSP notification forwarding failed");
             }
         }

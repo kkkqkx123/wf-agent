@@ -2,6 +2,13 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import { ide } from '#lib/stores/ide.svelte';
 	import { gitActions } from '#lib/git/action-channel.svelte';
+	import {
+		getLspSession,
+		getLspStatus,
+		restartLspSession,
+		type LspServerProbeInfo,
+		type LspSessionInfo,
+	} from '#lib/services/lsp';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -59,6 +66,65 @@
 	});
 
 	const lineEnding = $derived(active ? (active.content.includes('\r\n') ? 'CRLF' : 'LF') : null);
+
+	// Language-server health for the active file's language:
+	// binary probe plus pooled session, refreshed on file switch.
+	let lspProbe = $state<LspServerProbeInfo | null>(null);
+	let lspSession = $state<LspSessionInfo | null>(null);
+	let lspStderr = $state<string | null>(null);
+	let lspRestarting = $state(false);
+
+	$effect(() => {
+		const current = active;
+		if (!current) {
+			lspProbe = null;
+			lspSession = null;
+			lspStderr = null;
+			return;
+		}
+		let cancelled = false;
+		void getLspStatus(current.conn || undefined)
+			.then((status) => {
+				if (cancelled || !status) return;
+				const probe =
+					status.servers.find(
+						(server) => server.enabled && server.language_ids.includes(current.language),
+					) ??
+					status.servers.find((server) => server.language_ids.includes(current.language)) ??
+					null;
+				lspProbe = probe;
+				const session = probe
+					? (status.sessions.find((candidate) => candidate.server_id === probe.server_id) ?? null)
+					: null;
+				lspSession = session;
+				lspStderr = null;
+				if (session) {
+					void getLspSession(session.id, current.conn || undefined)
+						.then((detail) => {
+							if (!cancelled) lspStderr = detail.stderr_tail ?? null;
+						})
+						.catch(() => undefined);
+				}
+			})
+			.catch(() => undefined);
+		return () => {
+			cancelled = true;
+		};
+	});
+
+	async function restartLsp(): Promise<void> {
+		const session = lspSession;
+		const current = active;
+		if (!session || !current || lspRestarting) return;
+		lspRestarting = true;
+		try {
+			await restartLspSession(session.id, current.conn || undefined);
+		} catch {
+			// Status surfaces stay quiet; the next file switch refreshes.
+		} finally {
+			lspRestarting = false;
+		}
+	}
 
 	function openGit(): void {
 		ide.setSidebarOpen(true);
@@ -128,6 +194,38 @@
 	{/if}
 
 	<span class="flex-1"></span>
+
+	{#if lspProbe && !lspProbe.found}
+		<span
+			class="flex h-full items-center gap-1 px-1.5 text-destructive"
+			title={t('page.ide.statusLspMissing', { command: lspProbe.command })}
+		>
+			<Icon name="alert-circle" size={12} />
+			<span class="hidden truncate md:inline">{lspProbe.server_id}</span>
+		</span>
+	{:else if lspProbe && lspSession}
+		<span
+			class="flex h-full items-center gap-1 px-1.5"
+			title={lspStderr ??
+				t('page.ide.statusLspReady', { server: lspProbe.server_id, status: lspSession.status })}
+		>
+			<Icon
+				name={lspSession.status === 'ready' ? 'check' : 'loader'}
+				size={12}
+				class={lspSession.status === 'starting' ? 'animate-spin' : ''}
+			/>
+			<span class="hidden truncate md:inline">{lspSession.server_id}</span>
+			<button
+				type="button"
+				class="flex items-center rounded hover:text-foreground disabled:opacity-50"
+				title={t('page.ide.statusLspRestart')}
+				disabled={lspRestarting}
+				onclick={() => void restartLsp()}
+			>
+				<Icon name="refresh" size={12} class={lspRestarting ? 'animate-spin' : ''} />
+			</button>
+		</span>
+	{/if}
 
 	{#if problems.errors > 0 || problems.warnings > 0}
 		<span

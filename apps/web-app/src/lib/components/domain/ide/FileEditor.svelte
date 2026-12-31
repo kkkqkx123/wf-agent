@@ -4,6 +4,7 @@
 	import IconButton from '#lib/ui/components/IconButton.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import MonacoEditor from './MonacoEditor.svelte';
+	import { lspSavedForPath } from '#lib/ide/lsp-providers';
 	import FileDiffTab from './FileDiffTab.svelte';
 	import IdeImagePreview from './IdeImagePreview.svelte';
 	import IdeMarkdownPreview from './IdeMarkdownPreview.svelte';
@@ -304,7 +305,8 @@
 	}
 
 	async function forceSave(conn: IdeConn, path: string): Promise<void> {
-		await ide.saveFile(path, true, conn);
+		const ok = await ide.saveFile(path, true, conn);
+		if (ok) lspSavedForPath(conn, path);
 	}
 
 	function onDragStart(key: string, event: DragEvent): void {
@@ -640,9 +642,9 @@
 											? 1
 											: null}
 									onChange={(next) => ide.updateContent(active.path, next, active.conn)}
-									onSave={() => {
+									onSave={async () => {
 										if (!active.isBinary && !active.saving)
-											void ide.saveFile(active.path, false, active.conn);
+											return ide.saveFile(active.path, false, active.conn);
 									}}
 									{onGutterClick}
 									onCursor={(line, col) => {

@@ -2,6 +2,7 @@
 	import Icon from '#lib/ui/icons/Icon.svelte';
 	import type { IconName } from '#lib/ui/icons/paths';
 	import { ide } from '#lib/stores/ide.svelte';
+	import { fetchLspDocumentSymbols } from '#lib/ide/lsp-providers';
 	import { t } from '#lib/i18n';
 
 	interface SymbolItem {
@@ -12,9 +13,65 @@
 	}
 
 	const active = $derived(ide.active());
-	const symbols = $derived.by(() => {
+
+	type LspOutlineSymbol = {
+		name: string;
+		line: number;
+		endLine: number;
+		depth: number;
+		kind: string;
+	};
+	let lspSymbols = $state<LspOutlineSymbol[] | null>(null);
+	let lspSymbolKey = '';
+
+	function outlineKind(kind: string): SymbolItem['kind'] {
+		if (kind === 'function' || kind === 'method' || kind === 'constructor') return 'function';
+		if (kind === 'class' || kind === 'struct' || kind === 'enum' || kind === 'enumMember')
+			return 'class';
+		if (kind === 'module' || kind === 'namespace' || kind === 'package') return 'module';
+		return 'type';
+	}
+
+	const symbols = $derived.by<SymbolItem[]>(() => {
 		if (!active || active.isBinary) return [];
+		if (lspSymbols) {
+			return lspSymbols.map((symbol) => ({
+				line: symbol.line,
+				label: symbol.name,
+				depth: symbol.depth,
+				kind: outlineKind(symbol.kind),
+			}));
+		}
 		return extractSymbols(active.content, active.language, active.path);
+	});
+
+	// Prefer the language server's document symbols; the regex
+	// extraction above stays as the fallback until (and unless) a
+	// server answers. Debounced so typing does not flood queries.
+	$effect(() => {
+		const current = active;
+		if (!current || current.isBinary) {
+			lspSymbols = null;
+			lspSymbolKey = '';
+			return;
+		}
+		const { conn, path, language, content } = current;
+		void content;
+		const key = `${conn}\n${path}`;
+		if (key !== lspSymbolKey) {
+			lspSymbolKey = key;
+			lspSymbols = null;
+		}
+		let cancelled = false;
+		const timer = setTimeout(() => {
+			void fetchLspDocumentSymbols(conn, path, language).then((result) => {
+				if (!cancelled && result) lspSymbols = result;
+			});
+		}, 400);
+		return () => {
+			cancelled = true;
+			clearTimeout(timer);
+		};
 	});
 
 	function indentation(line: string): number {

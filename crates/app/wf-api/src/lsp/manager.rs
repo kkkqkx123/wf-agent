@@ -26,7 +26,8 @@ use wf_lsp::document::DocumentRegistry;
 use wf_lsp::error::LspError;
 use wf_lsp::jsonrpc::RequestId;
 use wf_lsp::servers::{
-    language_id_for_path, probe_servers, resolve_server, ServerConfig, ServerProbe,
+    effective_servers, language_id_for_path, probe_servers, resolve_servers, ServerConfig,
+    ServerProbe,
 };
 use wf_lsp::settings::{load_and_merge, LspSettings};
 
@@ -145,7 +146,12 @@ struct LspSession {
     /// at. Document URI translation uses this base; `root` is
     /// the marked workspace root pinned into initialize.
     doc_base: PathBuf,
-    config: ServerConfig,
+    /// Owning project root, retained so the server entry can be
+    /// reloaded from project settings at any time.
+    project_root: PathBuf,
+    /// Live server entry. Replaced in place by configuration reload;
+    /// readers snapshot it so no lock is held across awaits.
+    config: std::sync::RwLock<ServerConfig>,
     connection: TokioMutex<Option<Arc<LspConnection>>>,
     initialized: AtomicBool,
     /// The frontend's original initialize parameters, kept so a
@@ -156,8 +162,18 @@ struct LspSession {
     diagnostics: DiagnosticsStore,
     /// Client-facing (URI-rewritten) notifications for subscribers.
     client_notifications: broadcast::Sender<Value>,
-    /// The attached IDE client's request sink (server requests).
-    client_sink: TokioMutex<Option<(String, mpsc::Sender<Value>)>>,
+    /// Attached IDE clients by socket identity; every attached
+    /// socket receives server notifications, while server-to-client
+    /// requests prefer the document owner recorded here.
+    clients: DashMap<String, mpsc::Sender<Value>>,
+    /// Most recently attached client, the fallback sink when no
+    /// document owner matches a server request.
+    last_client: TokioMutex<Option<String>>,
+    /// Document URI to owning client id (browser-facing URIs).
+    doc_owners: DashMap<String, String>,
+    /// Editor-reported saves by document URI (millis), used to
+    /// suppress the filesystem watcher's echo of our own writes.
+    recent_saves: DashMap<String, i64>,
     /// Serializes initialize handshakes for this session.
     init_lock: TokioMutex<()>,
     /// Glob patterns the server registered for
@@ -180,6 +196,20 @@ struct LspSession {
 }
 
 impl LspSession {
+    fn config(&self) -> ServerConfig {
+        match self.config.read() {
+            Ok(guard) => guard.clone(),
+            Err(poisoned) => poisoned.into_inner().clone(),
+        }
+    }
+
+    fn set_config(&self, config: ServerConfig) {
+        match self.config.write() {
+            Ok(mut guard) => *guard = config,
+            Err(poisoned) => *poisoned.into_inner() = config,
+        }
+    }
+
     fn touch(&self) {
         self.last_activity.store(now(), Ordering::Relaxed);
     }
@@ -272,7 +302,7 @@ impl LspSession {
             };
             guard.values().flatten().cloned().collect()
         };
-        let changes: Vec<(String, u32)> = if patterns.is_empty() {
+        let mut changes: Vec<(String, u32)> = if patterns.is_empty() {
             changes.to_vec()
         } else {
             changes
@@ -284,6 +314,16 @@ impl LspSession {
                 .cloned()
                 .collect()
         };
+        // The editor already told the server about its own saves;
+        // the watcher echoing the same write would only make the
+        // server re-analyze a document it just synced.
+        let saved_at = now();
+        changes.retain(
+            |(changed_uri, _)| match self.recent_saves.get(changed_uri) {
+                Some(ts) => saved_at - *ts > RECENT_SAVE_SUPPRESS_MS,
+                None => true,
+            },
+        );
         if changes.is_empty() {
             return Ok(());
         }
@@ -323,6 +363,48 @@ pub struct LspManager {
 
 const CLIENT_NOTIFICATION_CAPACITY: usize = 256;
 const SERVER_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+/// Window in which a filesystem change matching an editor-reported
+/// save is treated as the watcher's echo of that save.
+const RECENT_SAVE_SUPPRESS_MS: i64 = 1500;
+
+/// How a reloaded server entry differs from the live one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ConfigChange {
+    Unchanged,
+    /// Only `settings`, idle horizon or diagnostic cap moved; the
+    /// live process can absorb the change without a restart.
+    SettingsOnly,
+    /// A field consumed at spawn or handshake changed; only a
+    /// process restart picks it up.
+    Relaunch,
+}
+
+/// Classify entry drift: fields read at spawn/handshake force a
+/// relaunch, settings-shaped fields update in place.
+fn classify_config_change(old: &ServerConfig, new: &ServerConfig) -> ConfigChange {
+    let launch_changed = old.id != new.id
+        || old.language_ids != new.language_ids
+        || old.command != new.command
+        || old.args != new.args
+        || old.env != new.env
+        || old.root_markers != new.root_markers
+        || old.connect_timeout_secs != new.connect_timeout_secs
+        || old.enabled != new.enabled
+        || old.position_encodings != new.position_encodings
+        || old.sandbox_profile != new.sandbox_profile
+        || old.initialization_options != new.initialization_options
+        || old.root_pick != new.root_pick;
+    if launch_changed {
+        return ConfigChange::Relaunch;
+    }
+    if old.settings != new.settings
+        || old.idle_timeout_secs != new.idle_timeout_secs
+        || old.max_diagnostics_per_uri != new.max_diagnostics_per_uri
+    {
+        return ConfigChange::SettingsOnly;
+    }
+    ConfigChange::Unchanged
+}
 
 /// Build the spawn-time sandbox hook for a server entry. Only the
 /// built-in language-server profile names are recognized. An
@@ -417,6 +499,22 @@ impl LspManager {
     /// the language server on first use. Existing live sessions are
     /// returned as-is; exited ones are restarted in place.
     pub async fn ensure_session(&self, params: EnsureLspSession) -> LspApiResult<LspSessionInfo> {
+        let sessions = self.ensure_sessions(params).await?;
+        sessions
+            .into_iter()
+            .next()
+            .ok_or_else(|| LspApiError::NotConfigured("no language server configured".to_string()))
+    }
+
+    /// Ensure one pooled session per server entry serving the file,
+    /// in effective-table order (first is the preferred server).
+    /// Existing sessions get their entry reloaded first: settings-only
+    /// drift is pushed to the live process, launch drift restarts it
+    /// under the same session id so attached sockets survive.
+    pub async fn ensure_sessions(
+        &self,
+        params: EnsureLspSession,
+    ) -> LspApiResult<Vec<LspSessionInfo>> {
         if !params.trusted {
             return Err(LspApiError::Untrusted(
                 "language servers execute project code and only start in trusted workspaces"
@@ -441,14 +539,26 @@ impl LspManager {
             _ => params.directory.clone(),
         };
         let settings = self.settings_for(&params.project_root);
-        let (config, root) =
-            resolve_server(&language_id, &file_path, &params.project_root, &settings).ok_or_else(
-                || {
-                    LspApiError::NotConfigured(format!(
-                        "no language server configured for language '{language_id}'"
-                    ))
-                },
-            )?;
+        let resolved = resolve_servers(&language_id, &file_path, &params.project_root, &settings);
+        if resolved.is_empty() {
+            return Err(LspApiError::NotConfigured(format!(
+                "no language server configured for language '{language_id}'"
+            )));
+        }
+        let mut sessions = Vec::with_capacity(resolved.len());
+        for (config, root) in resolved {
+            sessions.push(self.ensure_one(&params, &language_id, config, root).await?);
+        }
+        Ok(sessions)
+    }
+
+    async fn ensure_one(
+        &self,
+        params: &EnsureLspSession,
+        language_id: &str,
+        config: ServerConfig,
+        root: PathBuf,
+    ) -> LspApiResult<LspSessionInfo> {
         let key = SessionKey {
             project_id: params.project_id.clone(),
             server_id: config.id.clone(),
@@ -471,9 +581,22 @@ impl LspManager {
         let _key_guard = key_lock.lock().await;
         if let Some(existing_id) = self.by_key.get(&key).map(|e| e.value().clone()) {
             if let Ok(session) = self.session(&existing_id) {
+                let (reloaded, change) = self.reload_config_for(&session);
+                self.apply_config(&session, &reloaded);
                 let info = session.info();
                 if info.status != LspSessionStatus::Exited {
-                    return Ok(info);
+                    match change {
+                        ConfigChange::Relaunch => {
+                            self.restart_process(&session).await?;
+                        }
+                        ConfigChange::SettingsOnly => {
+                            if session.initialized.load(Ordering::SeqCst) {
+                                self.send_configuration(&session).await;
+                            }
+                        }
+                        ConfigChange::Unchanged => {}
+                    }
+                    return Ok(session.info());
                 }
                 // Dead process: respawn under the same session id so
                 // attached clients keep their websocket.
@@ -495,10 +618,11 @@ impl LspManager {
             id: id.clone(),
             project_id: params.project_id.clone(),
             server_id: config.id.clone(),
-            language_id: language_id.clone(),
+            language_id: language_id.to_string(),
             root: root.clone(),
             doc_base: params.directory.clone(),
-            config: config.clone(),
+            project_root: params.project_root.clone(),
+            config: std::sync::RwLock::new(config.clone()),
             connection: TokioMutex::new(None),
             initialized: AtomicBool::new(false),
             init_params: TokioMutex::new(None),
@@ -506,7 +630,10 @@ impl LspManager {
             documents: DocumentRegistry::new(),
             diagnostics: DiagnosticsStore::with_limit(config.max_diagnostics_per_uri),
             client_notifications,
-            client_sink: TokioMutex::new(None),
+            clients: DashMap::new(),
+            last_client: TokioMutex::new(None),
+            doc_owners: DashMap::new(),
+            recent_saves: DashMap::new(),
             init_lock: TokioMutex::new(()),
             watch_patterns: std::sync::RwLock::new(HashMap::new()),
             pending_client: DashMap::new(),
@@ -526,6 +653,60 @@ impl LspManager {
         Ok(session.info())
     }
 
+    /// Reload the session's server entry from project settings and
+    /// classify the drift against the live entry.
+    fn reload_config_for(&self, session: &LspSession) -> (ServerConfig, ConfigChange) {
+        let old = session.config();
+        let settings = self.settings_for(&session.project_root);
+        let new = effective_servers(&settings)
+            .into_iter()
+            .find(|candidate| candidate.id == old.id)
+            .unwrap_or_else(|| old.clone());
+        let change = classify_config_change(&old, &new);
+        (new, change)
+    }
+
+    fn apply_config(&self, session: &LspSession, config: &ServerConfig) {
+        session.set_config(config.clone());
+        session
+            .diagnostics
+            .set_limit(config.max_diagnostics_per_uri);
+    }
+
+    /// Push the session entry's settings to the live process.
+    async fn send_configuration(&self, session: &Arc<LspSession>) {
+        let settings = session.config().settings.unwrap_or_else(|| json!({}));
+        let params = uri::rewrite_to_server(
+            &json!({"settings": settings}),
+            &session.doc_base,
+            &session.root,
+        );
+        if let Ok(connection) = session.connection().await {
+            if let Err(err) = connection
+                .notify("workspace/didChangeConfiguration", &params)
+                .await
+            {
+                tracing::debug!(error = %err, server = %session.server_id, "LSP settings notification failed");
+            }
+        }
+    }
+
+    /// Restart the process behind one session: shutdown, respawn,
+    /// re-initialize from the cached client parameters (which also
+    /// replays tracked documents and the entry settings).
+    async fn restart_process(&self, session: &Arc<LspSession>) -> LspApiResult<()> {
+        if let Some(old) = session.connection.lock().await.take() {
+            old.shutdown(DEFAULT_REQUEST_TIMEOUT).await;
+        }
+        session.initialized.store(false, Ordering::SeqCst);
+        *session.init_result.lock().await = None;
+        self.spawn_into(session).await?;
+        if let Some(params) = session.init_params.lock().await.clone() {
+            self.initialize(&session.id, params).await?;
+        }
+        Ok(())
+    }
+
     /// Spawn (or respawn) the process behind a session and rewire the
     /// notification pump and server-request handler.
     async fn spawn_into(&self, session: &Arc<LspSession>) -> LspApiResult<()> {
@@ -541,8 +722,9 @@ impl LspManager {
             Ok(mut guard) => *guard = self.event_bus(),
             Err(poisoned) => *poisoned.into_inner() = self.event_bus(),
         }
-        let sandbox_hook = sandbox_hook_for(&session.config)
-            .map_err(|message| LspApiError::Unavailable(message))?;
+        let config = session.config();
+        let sandbox_hook =
+            sandbox_hook_for(&config).map_err(|message| LspApiError::Unavailable(message))?;
         // A fresh process has no negotiated state and no dynamic
         // watch registrations; the next initialize replays both.
         *session.init_result.lock().await = None;
@@ -551,9 +733,9 @@ impl LspManager {
             Err(poisoned) => poisoned.into_inner().clear(),
         }
         let connection = LspConnection::start(
-            &session.config.command,
-            &session.config.args,
-            &session.config.env,
+            &config.command,
+            &config.args,
+            &config.env,
             &session.root,
             sandbox_hook,
         )
@@ -649,14 +831,15 @@ impl LspManager {
             }
         }
         let connection = session.connection().await?;
+        let config = session.config();
         let mut params = uri::rewrite_to_server(&client_params, &session.doc_base, &session.root);
         if params.get("initializationOptions").is_none() {
-            if let Some(options) = &session.config.initialization_options {
+            if let Some(options) = &config.initialization_options {
                 params["initializationOptions"] = options.clone();
             }
         }
-        uri::apply_position_encodings(&mut params, &session.config.offered_position_encodings());
-        let timeout = Duration::from_secs(session.config.connect_timeout_secs.max(1));
+        uri::apply_position_encodings(&mut params, &config.offered_position_encodings());
+        let timeout = Duration::from_secs(config.connect_timeout_secs.max(1));
         let result = connection
             .initialize(&params, timeout)
             .await
@@ -675,7 +858,7 @@ impl LspManager {
         // Servers that read settings via didChangeConfiguration
         // (in addition to, or instead of, configuration queries)
         // get the entry's settings right after the handshake.
-        if let Some(settings) = &session.config.settings {
+        if let Some(settings) = &config.settings {
             let params = uri::rewrite_to_server(
                 &json!({"settings": settings}),
                 &session.doc_base,
@@ -762,6 +945,21 @@ impl LspManager {
     /// Forward one client notification, tracking document state for
     /// replay and diagnostics versioning.
     pub async fn notify(&self, session_id: &str, method: &str, params: &Value) -> LspApiResult<()> {
+        self.notify_from_client(session_id, None, method, params)
+            .await
+    }
+
+    /// Forward one socket-originated notification (or a server-side
+    /// replay when `client_id` is None), recording which attached
+    /// client owns each touched document so later server-to-client
+    /// requests can be routed to the socket that opened it.
+    pub async fn notify_from_client(
+        &self,
+        session_id: &str,
+        client_id: Option<&str>,
+        method: &str,
+        params: &Value,
+    ) -> LspApiResult<()> {
         let session = self.session(session_id)?;
         session.touch();
         let connection = session.connection().await?;
@@ -778,6 +976,30 @@ impl LspManager {
             None
         };
         self.track_document(&session, method, params);
+        if method == "textDocument/didSave" {
+            if let Some(uri) = &pre_change_uri {
+                session.recent_saves.insert(uri.clone(), now());
+            }
+        }
+        if let (Some(client), Some(uri)) = (client_id, pre_change_uri.as_deref()) {
+            match method {
+                "textDocument/didOpen" | "textDocument/didChange" => {
+                    session
+                        .doc_owners
+                        .insert(uri.to_string(), client.to_string());
+                }
+                "textDocument/didClose" => {
+                    let owned = session
+                        .doc_owners
+                        .get(uri)
+                        .is_some_and(|owner| owner.value() == client);
+                    if owned {
+                        session.doc_owners.remove(uri);
+                    }
+                }
+                _ => {}
+            }
+        }
         // Honor the negotiated sync kind: a server that declared
         // no sync gets no changes; a full-sync server receives
         // the tracked post-change text instead of ranged edits
@@ -870,10 +1092,24 @@ impl LspManager {
                     params.get("contentChanges").and_then(Value::as_array),
                 ) {
                     if let Err(err) = session.documents.change(&uri, version, changes) {
-                        // The editor stays authoritative; a registry
-                        // miss only loses crash-replay fidelity for
-                        // this document.
-                        tracing::warn!(error = %err, uri = %uri, "LSP document tracking diverged");
+                        // The editor stays authoritative. When the
+                        // batch carries a full-text entry, adopt it as
+                        // the mirrored text so one drift heals at the
+                        // next full sync instead of compounding.
+                        match full_text_of(changes) {
+                            Some(full) => {
+                                let language_id = session
+                                    .documents
+                                    .get(&uri)
+                                    .map(|state| state.language_id)
+                                    .unwrap_or_default();
+                                session.documents.open(&uri, &language_id, version, full);
+                                tracing::warn!(error = %err, uri = %uri, "LSP document tracking diverged; full text adopted");
+                            }
+                            None => {
+                                tracing::warn!(error = %err, uri = %uri, "LSP document tracking diverged");
+                            }
+                        }
                     }
                 }
             }
@@ -943,10 +1179,10 @@ impl LspManager {
             .collect()
     }
 
-    /// Attach the IDE websocket sink that receives server-to-client
-    /// requests for this session. The client id identifies the
-    /// owning socket: the most recent attach wins, and only that
-    /// socket's detach may clear the sink.
+    /// Attach one IDE websocket sink. Several sockets may attach to
+    /// the same pooled session (multiple tabs); document ownership
+    /// recorded through `notify_from_client` routes server requests,
+    /// and the most recent attach remains the fallback sink.
     pub async fn attach_client(
         &self,
         session_id: &str,
@@ -954,16 +1190,23 @@ impl LspManager {
         sink: mpsc::Sender<Value>,
     ) {
         if let Ok(session) = self.session(session_id) {
-            *session.client_sink.lock().await = Some((client_id.to_string(), sink));
+            session.touch();
+            session.clients.insert(client_id.to_string(), sink);
+            *session.last_client.lock().await = Some(client_id.to_string());
         }
     }
 
     pub async fn detach_client(&self, session_id: &str, client_id: &str) {
         if let Ok(session) = self.session(session_id) {
-            let mut guard = session.client_sink.lock().await;
-            let is_owner = matches!(guard.as_ref(), Some((owner, _)) if owner == client_id);
-            if is_owner {
-                *guard = None;
+            session.clients.remove(client_id);
+            session.doc_owners.retain(|_, owner| owner != client_id);
+            let mut guard = session.last_client.lock().await;
+            if guard.as_deref() == Some(client_id) {
+                *guard = session
+                    .clients
+                    .iter()
+                    .next()
+                    .map(|entry| entry.key().clone());
             }
         }
     }
@@ -1006,19 +1249,14 @@ impl LspManager {
         }
     }
 
-    /// Restart the session process: shutdown, respawn, re-initialize
-    /// from the cached client parameters and replay open documents.
+    /// Restart the session process with a freshly reloaded entry:
+    /// shutdown, respawn, re-initialize from the cached client
+    /// parameters and replay open documents.
     pub async fn restart(&self, session_id: &str) -> LspApiResult<LspSessionInfo> {
         let session = self.session(session_id)?;
-        if let Some(old) = session.connection.lock().await.take() {
-            old.shutdown(DEFAULT_REQUEST_TIMEOUT).await;
-        }
-        session.initialized.store(false, Ordering::SeqCst);
-        *session.init_result.lock().await = None;
-        self.spawn_into(&session).await?;
-        if let Some(params) = session.init_params.lock().await.clone() {
-            self.initialize(session_id, params).await?;
-        }
+        let (reloaded, _change) = self.reload_config_for(&session);
+        self.apply_config(&session, &reloaded);
+        self.restart_process(&session).await?;
         Ok(session.info())
     }
 
@@ -1064,19 +1302,16 @@ impl LspManager {
             let session = entry.value();
             // Per-server idle horizons refine the caller's default.
             let effective = session
-                .config
+                .config()
                 .idle_timeout_secs
                 .map(Duration::from_secs)
                 .unwrap_or(idle_timeout);
             let horizon = now_ms - effective.as_millis() as i64;
             let idle = session.last_activity.load(Ordering::Relaxed) < horizon;
-            // A contended sink lock means an attach/detach is in
-            // flight: treat it as attached rather than risk reaping a
-            // session a client is adopting right now.
-            let attached = match session.client_sink.try_lock() {
-                Ok(guard) => guard.is_some(),
-                Err(_) => true,
-            };
+            // Any attached socket keeps the session alive; attaches
+            // also stamp activity, so an adoption racing this sweep
+            // reads as recent activity rather than idle.
+            let attached = !session.clients.is_empty();
             if idle && !attached {
                 victims.push(entry.key().clone());
             }
@@ -1094,7 +1329,61 @@ pub fn global_manager() -> &'static LspManager {
     LSP_MANAGER.get_or_init(LspManager::new)
 }
 
+/// First range-free change text in a batch, if any. Used to heal
+/// the document mirror after a diverged incremental change.
+fn full_text_of(changes: &[Value]) -> Option<&str> {
+    changes
+        .iter()
+        .find(|change| change.get("range").is_none())
+        .and_then(|change| change.get("text"))
+        .and_then(Value::as_str)
+}
+
+/// Collect browser-facing document URIs referenced by a value:
+/// URI-valued fields and URI-shaped mapping keys (workspace edits).
+fn collect_document_uris(value: &Value, out: &mut Vec<String>) {
+    const URI_KEYS: &[&str] = &["uri", "targetUri", "oldUri", "newUri", "baseUri"];
+    match value {
+        Value::Object(map) => {
+            for (key, child) in map {
+                if key.starts_with(uri::WF_URI_PREFIX) {
+                    out.push(key.clone());
+                }
+                if URI_KEYS.contains(&key.as_str()) {
+                    if let Some(text) = child.as_str() {
+                        if text.starts_with(uri::WF_URI_PREFIX) && !out.iter().any(|u| u == text) {
+                            out.push(text.to_string());
+                        }
+                    }
+                }
+                collect_document_uris(child, out);
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                collect_document_uris(item, out);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl LspSession {
+    /// Sink for one server-to-client request: the owner of the
+    /// first referenced document still attached, else the most
+    /// recently attached client.
+    async fn pick_client_sink(&self, uris: &[String]) -> Option<mpsc::Sender<Value>> {
+        for uri in uris {
+            if let Some(owner) = self.doc_owners.get(uri) {
+                if let Some(sink) = self.clients.get(owner.value()) {
+                    return Some(sink.value().clone());
+                }
+            }
+        }
+        let last = self.last_client.lock().await.clone();
+        last.and_then(|id| self.clients.get(&id).map(|entry| entry.value().clone()))
+    }
+
     /// One notification from the server: fold diagnostics into the
     /// snapshot, rewrite URIs, and broadcast to attached clients.
     /// On utf-8 sessions positions are converted back to the editor's
@@ -1149,7 +1438,7 @@ impl LspSession {
     /// settings: one result per item, the section (dotted) walked
     /// into the settings object, null where the section is absent.
     fn configuration_answer(&self, params: &Value) -> Value {
-        let settings = self.config.settings.clone().unwrap_or(Value::Null);
+        let settings = self.config().settings.clone().unwrap_or(Value::Null);
         let section_of = |item: &Value| -> Value {
             let section = item.get("section").and_then(Value::as_str).unwrap_or("");
             if section.is_empty() {
@@ -1220,15 +1509,6 @@ impl LspSession {
             "window/workDoneProgress/create" => return Ok(Value::Null),
             _ => {}
         }
-        let sink = {
-            let guard = self.client_sink.lock().await;
-            guard.as_ref().map(|(_, sink)| sink.clone())
-        };
-        let Some(sink) = sink else {
-            return Err(LspError::CapabilityUnavailable(
-                "no IDE client attached to answer server requests".to_string(),
-            ));
-        };
         let raw = self.next_client_id.fetch_add(1, Ordering::SeqCst);
         let wire_id = format!("server-{raw}");
         let request_id = RequestId::Text(wire_id.clone());
@@ -1240,6 +1520,18 @@ impl LspSession {
             encoding::translate_to_client(&rewritten, None, &|uri: &str| documents.text_of(uri))
         } else {
             rewritten
+        };
+        // Route to the socket that opened the referenced document
+        // when several tabs share this session; fall back to the
+        // most recent attach for ownerless requests.
+        let mut uris = Vec::new();
+        collect_document_uris(&rewritten, &mut uris);
+        let sink = self.pick_client_sink(&uris).await;
+        let Some(sink) = sink else {
+            self.pending_client.remove(&request_id.key());
+            return Err(LspError::CapabilityUnavailable(
+                "no IDE client attached to answer server requests".to_string(),
+            ));
         };
         let message = json!({
             "jsonrpc": "2.0",
@@ -1312,7 +1604,66 @@ mod tests {
         assert!(sandbox_hook_for(&config_with_profile(Some(
             wf_sandbox::lsp_profile::LSP_CONFINED_PROFILE_NAME
         )))
-        .expect("confined profile ok")
+        .expect("known profile ok")
         .is_some());
+    }
+
+    #[test]
+    fn config_change_classification_splits_settings_from_launch() {
+        let base = config_with_profile(None);
+        assert_eq!(
+            classify_config_change(&base, &base.clone()),
+            ConfigChange::Unchanged
+        );
+        let mut settings_only = base.clone();
+        settings_only.settings = Some(json!({"rust-analyzer": {}}));
+        assert_eq!(
+            classify_config_change(&base, &settings_only),
+            ConfigChange::SettingsOnly
+        );
+        let mut capped = base.clone();
+        capped.max_diagnostics_per_uri = 10;
+        assert_eq!(
+            classify_config_change(&base, &capped),
+            ConfigChange::SettingsOnly
+        );
+        let mut relaunched = base.clone();
+        relaunched.command = "other-ls".to_string();
+        assert_eq!(
+            classify_config_change(&base, &relaunched),
+            ConfigChange::Relaunch
+        );
+        let mut options = base.clone();
+        options.initialization_options = Some(json!({"x": 1}));
+        assert_eq!(
+            classify_config_change(&base, &options),
+            ConfigChange::Relaunch
+        );
+    }
+
+    #[test]
+    fn document_uri_collection_covers_fields_and_edit_keys() {
+        let value = json!({
+            "edit": {
+                "changes": {"wf://work/a.rs": [{"newText": "x"}]},
+                "documentChanges": [{"targetUri": "wf://work/b.rs"}]
+            },
+            "textDocument": {"uri": "wf://work/a.rs"},
+            "other": "wf://work/not-a-uri-field.rs"
+        });
+        let mut uris = Vec::new();
+        collect_document_uris(&value, &mut uris);
+        assert_eq!(uris, vec!["wf://work/a.rs", "wf://work/b.rs"]);
+    }
+
+    #[test]
+    fn full_text_extraction_skips_ranged_changes() {
+        let changes = vec![
+            json!({"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}}, "text": "x"}),
+            json!({"text": "whole file"}),
+        ];
+        assert_eq!(full_text_of(&changes), Some("whole file"));
+        let ranged_only = vec![json!({"range": {}, "text": "x"})];
+        assert_eq!(full_text_of(&ranged_only), None);
     }
 }

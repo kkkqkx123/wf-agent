@@ -24,7 +24,25 @@ pub const DEBOUNCE: Duration = Duration::from_millis(300);
 /// Maximum changes in one `didChangeWatchedFiles` batch.
 pub const MAX_BATCH: usize = 256;
 /// Directory names never reported (noise and churn, not source).
-const IGNORED_DIRS: &[&str] = &[".git", ".hg", "target", "node_modules", ".wf"];
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    ".hg",
+    "target",
+    "node_modules",
+    ".wf",
+    ".venv",
+    "venv",
+    "__pycache__",
+    "dist",
+    "build",
+    ".next",
+    ".cache",
+    ".turbo",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    "coverage",
+];
 
 /// Map a notify event kind to an LSP file-change type, if reportable.
 pub fn file_change_type(kind: &EventKind) -> Option<u32> {

@@ -2,6 +2,7 @@ import { API_BASE_URL, resolveApiKey } from '#lib/api/client';
 import {
 	createLspSession,
 	fetchLspConnectTicket,
+	resolveLspSessions,
 	type LspSessionInfo,
 } from '#lib/services/lsp';
 import { parentDirOf, rootRelForSession, wfUriForRelPath } from './lsp-uri';
@@ -134,6 +135,11 @@ export class LspClient {
 		this.onRequest('workspace/applyEdit', () => ({ applied: false }));
 	}
 
+	/** Whether this client currently has the document open. */
+	hasDocument(uri: string): boolean {
+		return this.openDocs.has(uri);
+	}
+
 	/** Resolves true once the initialize handshake completed. */
 	ready(): Promise<boolean> {
 		return this.readyPromise;
@@ -233,9 +239,7 @@ export class LspClient {
 			);
 			const caps = initResult?.capabilities;
 			this.serverCaps =
-				caps !== null && typeof caps === 'object'
-					? (caps as Record<string, unknown>)
-					: null;
+				caps !== null && typeof caps === 'object' ? (caps as Record<string, unknown>) : null;
 			this.notify('initialized', {});
 			const wasInitialized = this.everInitialized;
 			this.initializedFlag = true;
@@ -262,9 +266,7 @@ export class LspClient {
 		return {
 			processId: null,
 			rootUri: wfUriForRelPath(''),
-			workspaceFolders: [
-				{ uri: wfUriForRelPath(''), name: rootName ?? 'workspace' },
-			],
+			workspaceFolders: [{ uri: wfUriForRelPath(''), name: rootName ?? 'workspace' }],
 			capabilities: {
 				general: { positionEncodings: ['utf-16'] },
 				textDocument: {
@@ -284,7 +286,16 @@ export class LspClient {
 						},
 					},
 					definition: { linkSupport: true },
+					declaration: { linkSupport: true },
+					implementation: { linkSupport: true },
+					typeDefinition: { linkSupport: true },
 					references: {},
+					foldingRange: { lineFoldingOnly: false },
+					selectionRange: {},
+					linkedEditingRange: {},
+					rangeFormatting: {},
+					onTypeFormatting: {},
+					diagnostic: {},
 					documentSymbol: { hierarchicalDocumentSymbolSupport: true },
 					formatting: {},
 					signatureHelp: {
@@ -293,7 +304,7 @@ export class LspClient {
 							parameterInformation: { labelOffsetSupport: true },
 						},
 					},
-					rename: { prepareSupport: false },
+					rename: { prepareSupport: true },
 					codeAction: {
 						codeActionLiteralSupport: {
 							codeActionKind: {
@@ -324,6 +335,10 @@ export class LspClient {
 					inlayHint: { resolveSupport: { properties: ['label'] } },
 				},
 				workspace: {
+					symbol: { resolveSupport: { properties: ['location'] } },
+					semanticTokens: { refreshSupport: true },
+					inlayHint: { refreshSupport: true },
+					diagnostic: { refreshSupport: true },
 					applyEdit: true,
 					configuration: true,
 					workspaceFolders: true,
@@ -355,7 +370,13 @@ export class LspClient {
 	}
 
 	private handleMessage(raw: string): void {
-		let message: { id?: unknown; method?: unknown; params?: unknown; result?: unknown; error?: unknown };
+		let message: {
+			id?: unknown;
+			method?: unknown;
+			params?: unknown;
+			result?: unknown;
+			error?: unknown;
+		};
 		try {
 			message = JSON.parse(raw) as typeof message;
 		} catch {
@@ -570,8 +591,7 @@ export class LspClient {
 		if (fullText !== undefined) this.docTexts.set(uri, fullText);
 		const sync = this.syncKind();
 		if (sync === 0) return;
-		const effective =
-			sync === 1 && fullText !== undefined ? [{ text: fullText }] : changes;
+		const effective = sync === 1 && fullText !== undefined ? [{ text: fullText }] : changes;
 		this.notify('textDocument/didChange', {
 			textDocument: { uri, version },
 			contentChanges: effective,
@@ -609,6 +629,11 @@ export class LspClient {
 		for (const [key, client] of clientByDir) {
 			if (client === this) clientByDir.delete(key);
 		}
+		for (const [key, list] of clientsByDirList) {
+			const remaining = list.filter((client) => client !== this);
+			if (remaining.length === 0) clientsByDirList.delete(key);
+			else if (remaining.length !== list.length) clientsByDirList.set(key, remaining);
+		}
 	}
 
 	dispose(): void {
@@ -641,51 +666,78 @@ export class LspClient {
 // that session id. Directory-level caches keep repeat lookups sync.
 const clientsBySession = new Map<string, LspClient>();
 const clientByDir = new Map<string, LspClient>();
-const pendingByDir = new Map<string, Promise<LspClient | null>>();
+const clientsByDirList = new Map<string, LspClient[]>();
+const pendingByDirList = new Map<string, Promise<LspClient[] | null>>();
 
 function dirKey(conn: string, languageId: string, relPath: string): string {
 	return `${conn}\n${languageId}\n${parentDirOf(relPath)}`;
 }
 
+function clientForSession(session: LspSessionInfo, conn: string, languageId: string): LspClient {
+	let client = clientsBySession.get(session.id);
+	if (!client) {
+		client = new LspClient(conn, languageId, session);
+		clientsBySession.set(session.id, client);
+	}
+	return client;
+}
+
 /**
- * Resolve the shared client for one file: ensure its pooled backend
- * session (root resolved server-side from the path), reuse or create
- * the client bound to that session, and start its connection.
+ * Resolve every client serving one file: ensure its pooled
+ * sessions (root resolved server-side from the path, one per
+ * matching server entry, preferred first), reuse or create the
+ * client bound to each session, and start their connections.
  * Returns null when the backend has no server for the language or
  * the workspace is untrusted.
+ */
+export async function resolveLspClients(
+	conn: string,
+	languageId: string,
+	relPath: string,
+): Promise<LspClient[] | null> {
+	const key = dirKey(conn, languageId, relPath);
+	const resolvedList = clientsByDirList.get(key);
+	if (resolvedList) return resolvedList;
+	const pending = pendingByDirList.get(key);
+	if (pending) return pending;
+	const promise = (async (): Promise<LspClient[] | null> => {
+		let sessions: LspSessionInfo[] | null = await resolveLspSessions(
+			{ languageId, path: relPath },
+			conn || undefined,
+		).catch(() => null);
+		if (!sessions || sessions.length === 0) {
+			try {
+				sessions = [await createLspSession({ languageId, path: relPath }, conn || undefined)];
+			} catch {
+				return null;
+			}
+		}
+		const clients = sessions.map((session) => clientForSession(session, conn, languageId));
+		clientsByDirList.set(key, clients);
+		if (clients[0]) clientByDir.set(key, clients[0]);
+		for (const client of clients) void client.connect(relPath);
+		return clients;
+	})();
+	pendingByDirList.set(key, promise);
+	try {
+		return await promise;
+	} finally {
+		pendingByDirList.delete(key);
+	}
+}
+
+/**
+ * Resolve the preferred shared client for one file (first of
+ * `resolveLspClients`). Returns null when the backend has no
+ * server for the language or the workspace is untrusted.
  */
 export async function resolveLspClient(
 	conn: string,
 	languageId: string,
 	relPath: string,
 ): Promise<LspClient | null> {
-	const key = dirKey(conn, languageId, relPath);
-	const resolved = clientByDir.get(key);
-	if (resolved) return resolved;
-	const pending = pendingByDir.get(key);
-	if (pending) return pending;
-	const promise = (async (): Promise<LspClient | null> => {
-		let session: LspSessionInfo;
-		try {
-			session = await createLspSession({ languageId, path: relPath }, conn || undefined);
-		} catch {
-			return null;
-		}
-		let client = clientsBySession.get(session.id);
-		if (!client) {
-			client = new LspClient(conn, languageId, session);
-			clientsBySession.set(session.id, client);
-		}
-		clientByDir.set(key, client);
-		void client.connect(relPath);
-		return client;
-		})();
-	pendingByDir.set(key, promise);
-	try {
-		return await promise;
-	} finally {
-		pendingByDir.delete(key);
-	}
+	const clients = await resolveLspClients(conn, languageId, relPath);
+	return clients?.[0] ?? null;
 }
 
 /**
@@ -708,11 +760,45 @@ export function findLspClient(
 	return undefined;
 }
 
+/**
+ * All resolved clients for one file's directory (multi-server
+ * files), preferred first. Empty when unresolved yet.
+ */
+export function findLspClients(conn: string, languageId: string, relPath?: string): LspClient[] {
+	if (relPath !== undefined) {
+		return clientsByDirList.get(dirKey(conn, languageId, relPath)) ?? [];
+	}
+	return [...clientsBySession.values()].filter(
+		(client) => client.conn === conn && client.languageId === languageId,
+	);
+}
+
+/** The client bound to a pooled session id, if any. */
+export function findLspClientBySession(sessionId: string): LspClient | undefined {
+	return clientsBySession.get(sessionId);
+}
+
+/**
+ * First initialized client matching the given connection and/or
+ * language, for model-less queries (workspace symbols). `conn`
+ * empty matches any connection.
+ */
+export function findAnyLspClient(conn: string, languageId: string): LspClient | undefined {
+	for (const client of clientsBySession.values()) {
+		if (!client.isInitialized()) continue;
+		if (conn && client.conn !== conn) continue;
+		if (client.languageId === languageId) return client;
+	}
+	for (const client of clientsBySession.values()) {
+		if (!client.isInitialized()) continue;
+		if (conn && client.conn !== conn) continue;
+		if (client.hasCapability('workspaceSymbolProvider')) return client;
+	}
+	return undefined;
+}
+
 /** Visit every client of one connection (used for document-close). */
-export function forEachLspClientOfConn(
-	conn: string,
-	visit: (client: LspClient) => void,
-): void {
+export function forEachLspClientOfConn(conn: string, visit: (client: LspClient) => void): void {
 	for (const client of clientsBySession.values()) {
 		if (client.conn === conn) visit(client);
 	}

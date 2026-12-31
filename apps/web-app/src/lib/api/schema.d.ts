@@ -7103,6 +7103,22 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/lsp/sessions/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: operations["post_lsp_sessions_resolve"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lsp/sessions/{id}": {
         parameters: {
             query?: never;
@@ -12586,6 +12602,11 @@ export interface components {
                 root: string;
                 server_id: string;
                 status: components["schemas"]["LspSessionStatus"];
+                /**
+                 * @description Bounded stderr tail of the server process; populated only
+                 *     on single-session reads, where it diagnoses start failures.
+                 */
+                stderr_tail?: string | null;
             };
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
@@ -13549,6 +13570,11 @@ export interface components {
                 root: string;
                 server_id: string;
                 status: components["schemas"]["LspSessionStatus"];
+                /**
+                 * @description Bounded stderr tail of the server process; populated only
+                 *     on single-session reads, where it diagnoses start failures.
+                 */
+                stderr_tail?: string | null;
             }[];
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
@@ -15823,6 +15849,7 @@ export interface components {
             command: string;
             enabled: boolean;
             found: boolean;
+            language_ids: string[];
             resolved?: string | null;
             server_id: string;
         };
@@ -15834,6 +15861,11 @@ export interface components {
             root: string;
             server_id: string;
             status: components["schemas"]["LspSessionStatus"];
+            /**
+             * @description Bounded stderr tail of the server process; populated only
+             *     on single-session reads, where it diagnoses start failures.
+             */
+            stderr_tail?: string | null;
         };
         /** @enum {string} */
         LspSessionStatus: "starting" | "ready" | "exited";
@@ -53094,6 +53126,65 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ApiEnvelope_LspSession"];
+                };
+            };
+            /** @description Unauthorized: missing or invalid API key */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Forbidden: API key lacks access */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many requests: rate limit exceeded (see Retry-After) */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Service unavailable: resource limit reached */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Gateway timeout: upstream operation timed out */
+            504: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    post_lsp_sessions_resolve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateLspSessionBody"];
+            };
+        };
+        responses: {
+            /** @description All pooled sessions for the file, preferred first */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiEnvelope_Vec_LspSession"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */

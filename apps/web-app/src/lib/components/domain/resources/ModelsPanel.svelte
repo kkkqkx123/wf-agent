@@ -2,7 +2,6 @@
 	import Card from '#lib/ui/components/Card.svelte';
 	import { ROW_LIST } from '#lib/ui/components/variants';
 	import Badge from '#lib/ui/components/Badge.svelte';
-	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import DataTable from '#lib/ui/components/DataTable.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
@@ -38,32 +37,6 @@
 			header: t('page.resources.models.columnModel'),
 			text: (profile) => profile.model,
 			cellClass: 'font-mono text-caption',
-		},
-		{
-			key: 'status',
-			header: t('page.resources.models.columnStatus'),
-			cell: profileStatusCell,
-		},
-		{
-			key: 'requests',
-			header: t('page.resources.models.columnRequests'),
-			align: 'right',
-			text: (profile) => formatNumber(profile.requests),
-			cellClass: 'tabular-nums text-caption',
-		},
-		{
-			key: 'tokens',
-			header: t('page.resources.models.columnTokens'),
-			align: 'right',
-			text: (profile) => formatNumber(profile.tokens),
-			cellClass: 'tabular-nums text-caption text-muted-foreground',
-		},
-		{
-			key: 'cost',
-			header: t('page.resources.models.columnCost'),
-			align: 'right',
-			text: (profile) => (profile.cost === null ? '—' : `$${profile.cost.toFixed(2)}`),
-			cellClass: 'tabular-nums text-caption',
 		},
 	];
 
@@ -117,6 +90,9 @@
 	let loadingModels = $state(false);
 	let modelsError = $state<string | null>(null);
 	let refreshing = $state(false);
+	// Monotonic request token: a slow response for an earlier provider
+	// never overwrites the models of the provider selected later.
+	let modelsRequestSeq = 0;
 	let selectedProvider = $derived(providers.find((p) => p.id === selectedProviderId));
 	let discoveryUnsupported = $derived(
 		selectedProvider !== undefined &&
@@ -134,16 +110,23 @@
 			discoveredModels = [];
 			return;
 		}
+		const requestSeq = ++modelsRequestSeq;
+		const providerId = selectedProviderId;
 		loadingModels = true;
 		modelsError = null;
 		try {
-			discoveredModels = await listProviderModels(selectedProviderId, { refresh });
+			const models = await listProviderModels(providerId, { refresh });
+			if (requestSeq !== modelsRequestSeq) return;
+			discoveredModels = models;
 		} catch (error) {
+			if (requestSeq !== modelsRequestSeq) return;
 			modelsError = error instanceof Error ? error.message : t('page.resources.loadFailed');
 			discoveredModels = [];
 		} finally {
-			loadingModels = false;
-			refreshing = false;
+			if (requestSeq === modelsRequestSeq) {
+				loadingModels = false;
+				refreshing = false;
+			}
 		}
 	}
 
@@ -250,9 +233,8 @@
 						</div>
 						<div class="flex shrink-0 items-center gap-2">
 							<span class="text-caption text-muted-foreground">
-								{t('page.resources.models.modelCount', { count: provider.models })}
+								{provider.discoveryKind}
 							</span>
-							<StatusBadge status={provider.status} size="sm" />
 						</div>
 					</li>
 				{/each}
@@ -268,8 +250,4 @@
 			<Badge variant="info">{t('chat.instancePicker.defaultBadge')}</Badge>
 		{/if}
 	</span>
-{/snippet}
-
-{#snippet profileStatusCell(profile: ModelProfile)}
-	<StatusBadge status={profile.status} size="sm" />
 {/snippet}

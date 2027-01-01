@@ -7,7 +7,6 @@
 	import EmptyState from '#lib/ui/components/EmptyState.svelte';
 	import type { Tool } from '#lib/types/models';
 	import { t } from '#lib/i18n';
-	import { formatNumber, formatPercent } from '#lib/utils/format';
 
 	interface Props {
 		tools: Tool[];
@@ -43,12 +42,6 @@
 				</p>
 				<div class="mt-2 flex items-center justify-between text-micro text-muted-foreground">
 					<Chip>{tool.kind}</Chip>
-					<span class="tabular-nums">
-						{t('page.resources.tools.callsOk', {
-							calls: formatNumber(tool.calls),
-							rate: tool.successRate === null ? '—' : formatPercent(tool.successRate, 0),
-						})}
-					</span>
 				</div>
 				{#snippet footer()}
 					<div class="flex items-center gap-2">

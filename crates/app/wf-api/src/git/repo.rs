@@ -73,18 +73,9 @@ fn validate_clone_path(raw: &str) -> GitResult<PathBuf> {
     Ok(path.to_path_buf())
 }
 
-fn repo_init(
-    ctx: &ApiContext,
-    action: &str,
-    dir: Option<&Path>,
-) -> GitResult<ActionOutcome> {
+fn repo_init(ctx: &ApiContext, action: &str, dir: Option<&Path>) -> GitResult<ActionOutcome> {
     let dir = validated_request_dir(ctx, dir)?;
-    run_git(
-        ctx,
-        &dir,
-        &["init"],
-        command_timeout_ms(ctx, false),
-    )?;
+    run_git(ctx, &dir, &["init"], command_timeout_ms(ctx, false))?;
     Ok(finish_in(
         action,
         format!("initialized repository at {}", dir.display()),

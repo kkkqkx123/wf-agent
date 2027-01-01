@@ -184,7 +184,7 @@ pub async fn delete_with_reference_check(
         }
     }
 
-    match kind {
+    let deleted = match kind {
         ReferenceKind::Tool => crate::llm::tool::delete_tool(&ctx.storage, resource_id).await,
         ReferenceKind::Script => crate::llm::script::delete_script(&ctx.storage, resource_id).await,
         ReferenceKind::Trigger => {
@@ -211,7 +211,17 @@ pub async fn delete_with_reference_check(
             }
             Ok(deleted)
         }
+    }?;
+    if deleted {
+        crate::infra::dependency::publish_resource_changed(
+            ctx,
+            kind.as_str(),
+            resource_id,
+            "deleted",
+        )
+        .await;
     }
+    Ok(deleted)
 }
 
 #[cfg(test)]

@@ -146,10 +146,12 @@ pub async fn disable_with_impact(
     tool_id: &str,
 ) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
     disable(ctx, tool_id).await?;
-    crate::infra::dependency::check_update_impact(
+    crate::infra::dependency::apply_resource_impact(
         ctx,
         crate::infra::dependency::DependencyKind::Tool,
         tool_id,
+        "tool",
+        "saved",
     )
     .await
 }
@@ -160,10 +162,12 @@ pub async fn enable_with_impact(
     tool_id: &str,
 ) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
     enable(ctx, tool_id).await?;
-    crate::infra::dependency::check_update_impact(
+    crate::infra::dependency::apply_resource_impact(
         ctx,
         crate::infra::dependency::DependencyKind::Tool,
         tool_id,
+        "tool",
+        "saved",
     )
     .await
 }

@@ -70,6 +70,7 @@ function toIssue(value: unknown): DefinitionIssue {
 function toDependent(value: unknown): DependentImpact {
 	const row = isRecord(value) ? value : {};
 	return {
+		dependentKind: String(row.dependent_kind ?? ''),
 		workflowId: String(row.workflow_id ?? ''),
 		workflowName: String(row.workflow_name ?? ''),
 		nodeId: String(row.node_id ?? ''),
@@ -286,9 +287,7 @@ function toPromotion(value: unknown): DefinitionPromotion {
 	const row = isRecord(value) ? value : {};
 	const impact = isRecord(row.impact) ? row.impact : {};
 	const warnings = Array.isArray(row.warnings) ? row.warnings.map(toIssue) : [];
-	const dependents = Array.isArray(impact.dependents)
-		? impact.dependents.map(toDependent)
-		: [];
+	const dependents = Array.isArray(impact.dependents) ? impact.dependents.map(toDependent) : [];
 	return {
 		warnings,
 		dependents,

@@ -16,6 +16,7 @@ impl InteractiveController {
         match payload {
             PanelPayload::Profiles { profiles, default } => {
                 self.panel_profiles = profiles;
+                self.panel_profiles_at = Some(std::time::Instant::now());
                 if default.is_some() {
                     self.panel_default_profile = default;
                 }
@@ -27,6 +28,7 @@ impl InteractiveController {
             }
             PanelPayload::Skills(skills) => {
                 self.panel_skills = skills;
+                self.panel_skills_at = Some(std::time::Instant::now());
                 if self.footer.route != FooterRoute::Skill {
                     return;
                 }
@@ -35,6 +37,7 @@ impl InteractiveController {
             }
             PanelPayload::Workflows(workflows) => {
                 self.panel_workflows = workflows;
+                self.panel_workflows_at = Some(std::time::Instant::now());
                 if self.footer.route != FooterRoute::Workflow {
                     return;
                 }
@@ -46,6 +49,7 @@ impl InteractiveController {
                 self.refresh_mention_entries();
             }
             PanelPayload::Auth(rows) => {
+                self.panel_auth_at = Some(std::time::Instant::now());
                 if rows.is_empty() && !self.panel_auth.is_empty() {
                     // A refresh landed (login / logout): keep the cache warm
                     // only when it actually carried rows.
@@ -194,13 +198,24 @@ impl InteractiveController {
         tokio::spawn(async move {
             match client.get_json::<serde_json::Value>("/api/v1/skills").await {
                 Ok(value) => {
-                    let skills =
-                        serde_json::from_value::<Vec<wf_types::skill::SkillMetadata>>(value)
-                            .unwrap_or_default();
-                    let _ = tx.send(InteractiveEvent::PanelCandidates {
-                        route: FooterRoute::Skill,
-                        payload: PanelPayload::Skills(skills),
-                    });
+                    let parsed = items_of(&value)
+                        .into_iter()
+                        .map(serde_json::from_value::<wf_types::skill::SkillMetadata>)
+                        .collect::<Result<Vec<_>, _>>();
+                    match parsed {
+                        Ok(skills) => {
+                            let _ = tx.send(InteractiveEvent::PanelCandidates {
+                                route: FooterRoute::Skill,
+                                payload: PanelPayload::Skills(skills),
+                            });
+                        }
+                        Err(err) => {
+                            let _ = tx.send(InteractiveEvent::PanelFailed {
+                                route: FooterRoute::Skill,
+                                error: format!("invalid skill list: {err}"),
+                            });
+                        }
+                    }
                 }
                 Err(err) => {
                     let _ = tx.send(InteractiveEvent::PanelFailed {

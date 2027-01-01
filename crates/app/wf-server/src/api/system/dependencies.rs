@@ -24,6 +24,7 @@ pub(crate) fn routes() -> Router<ApiState> {
 /// Per-dependent revalidation result of a definition write or promotion.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub(crate) struct DependentImpactDoc {
+    pub(crate) dependent_kind: String,
     pub(crate) workflow_id: String,
     pub(crate) workflow_name: String,
     pub(crate) node_id: String,
@@ -53,6 +54,7 @@ impl From<wf_api::infra::dependency::UpdateImpactReport> for PromoteReportDoc {
                 .dependents
                 .into_iter()
                 .map(|d| DependentImpactDoc {
+                    dependent_kind: d.dependent_kind,
                     workflow_id: d.workflow_id,
                     workflow_name: d.workflow_name,
                     node_id: d.node_id,

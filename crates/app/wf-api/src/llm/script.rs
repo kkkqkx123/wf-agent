@@ -54,7 +54,8 @@ pub struct ScriptExecuteParams {
 pub use execution::{execute, is_enabled, validate};
 pub use references::{check_script_delete_references, ScriptReference};
 pub use storage::{
-    delete_script, disable_script, enable_script, get_script, is_script_enabled, list_scripts,
+    delete_script, disable_script, disable_script_with_impact, enable_script,
+    enable_script_with_impact, get_script, is_script_enabled, list_scripts,
     list_scripts_by_language, save_script, save_script_with_impact, search_scripts,
     set_script_enabled,
 };

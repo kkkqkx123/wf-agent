@@ -43,13 +43,22 @@ impl DependencyKind {
 /// One dependent location referencing a shared resource.
 #[derive(Debug, Clone, Serialize)]
 pub struct DependentEntry {
+    /// Dependent container kind: `workflow`, `agent_template` or
+    /// `trigger_target`. Consumers route on this instead of parsing the
+    /// `workflow_id` prefix.
+    pub dependent_kind: String,
     pub workflow_id: String,
     pub workflow_name: String,
     /// `(workflow-level)` for workflow-level tool lists,
-    /// `(agent-template)` for agent template references, otherwise node id.
+    /// `(agent-template)` for agent template references,
+    /// `(trigger-target)` for trigger creation targets, otherwise node id.
     pub node_id: String,
     pub field: String,
 }
+
+pub(crate) const DEPENDENT_KIND_WORKFLOW: &str = "workflow";
+pub(crate) const DEPENDENT_KIND_AGENT_TEMPLATE: &str = "agent_template";
+pub(crate) const DEPENDENT_KIND_TRIGGER_TARGET: &str = "trigger_target";
 
 /// Revalidation outcome for one dependent workflow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -63,6 +72,7 @@ pub enum ImpactLevel {
 /// Per-dependent revalidation result.
 #[derive(Debug, Clone, Serialize)]
 pub struct DependentImpact {
+    pub dependent_kind: String,
     pub workflow_id: String,
     pub workflow_name: String,
     pub node_id: String,
@@ -160,12 +170,37 @@ fn node_matches(
             if config_string(config, "profile_id").as_deref() == Some(id) {
                 hits.push((node.id.clone(), node_field("profile_id")));
             }
+            if config
+                .get("decision_policy")
+                .and_then(|policy| policy.get("decision_profile_id"))
+                .and_then(|v| v.as_str())
+                == Some(id)
+            {
+                hits.push((
+                    node.id.clone(),
+                    node_field("decision_policy.decision_profile_id"),
+                ));
+            }
             if let Some(inline) = inline_agent_config(node) {
                 if config_string(inline, "profile_id").as_deref() == Some(id) {
                     hits.push((
                         node.id.clone(),
                         format!(
                             "nodes.{}.config.inline_definition.config.profile_id",
+                            node.id
+                        ),
+                    ));
+                }
+                if inline
+                    .get("decision_policy")
+                    .and_then(|policy| policy.get("decision_profile_id"))
+                    .and_then(|v| v.as_str())
+                    == Some(id)
+                {
+                    hits.push((
+                        node.id.clone(),
+                        format!(
+                            "nodes.{}.config.inline_definition.config.decision_policy.decision_profile_id",
                             node.id
                         ),
                     ));
@@ -259,6 +294,7 @@ pub async fn find_dependents(
             for candidate in &candidates {
                 for (node_id, field) in workflow_level_tool_hits(workflow, candidate) {
                     out.push(DependentEntry {
+                        dependent_kind: DEPENDENT_KIND_WORKFLOW.to_string(),
                         workflow_id: workflow.id.to_string(),
                         workflow_name: workflow.name.clone(),
                         node_id,
@@ -277,6 +313,7 @@ pub async fn find_dependents(
             for candidate in &candidates {
                 for (node_id, field) in node_matches(node, kind, candidate) {
                     out.push(DependentEntry {
+                        dependent_kind: DEPENDENT_KIND_WORKFLOW.to_string(),
                         workflow_id: workflow.id.to_string(),
                         workflow_name: workflow.name.clone(),
                         node_id,
@@ -292,6 +329,7 @@ pub async fn find_dependents(
                 for candidate in &candidates {
                     if agent_matches(&template.definition, kind, candidate) {
                         out.push(DependentEntry {
+                            dependent_kind: DEPENDENT_KIND_AGENT_TEMPLATE.to_string(),
                             workflow_id: format!("agent:{}", template.id),
                             workflow_name: template.name.clone(),
                             node_id: "(agent-template)".to_string(),
@@ -334,6 +372,7 @@ pub async fn find_dependents(
             };
             if let Some(field) = hit_field {
                 out.push(DependentEntry {
+                    dependent_kind: DEPENDENT_KIND_TRIGGER_TARGET.to_string(),
                     workflow_id: format!("trigger:{}", trigger.id),
                     workflow_name: trigger.name.clone(),
                     node_id: "(trigger-target)".to_string(),
@@ -407,7 +446,14 @@ fn agent_matches(
         return false;
     };
     match kind {
-        DependencyKind::Profile => config.profile_id.as_deref() == Some(id),
+        DependencyKind::Profile => {
+            config.profile_id.as_deref() == Some(id)
+                || config
+                    .decision_policy
+                    .as_ref()
+                    .and_then(|policy| policy.decision_profile_id.as_deref())
+                    == Some(id)
+        }
         DependencyKind::Tool => config
             .available_tools
             .as_ref()
@@ -478,10 +524,11 @@ pub async fn check_update_impact(
     let mut workflow_defs: HashMap<String, wf_types::WorkflowDefinition> = HashMap::new();
     let mut workflow_checks: HashMap<String, Result<Vec<String>, String>> = HashMap::new();
     for entry in &dependents {
-        if entry.node_id == "(trigger-target)" {
+        if entry.dependent_kind == DEPENDENT_KIND_TRIGGER_TARGET {
             // A trigger target only names the definition; there is no
             // workflow document to revalidate, so the reference stands.
             impacts.push(DependentImpact {
+                dependent_kind: entry.dependent_kind.clone(),
                 workflow_id: entry.workflow_id.clone(),
                 workflow_name: entry.workflow_name.clone(),
                 node_id: entry.node_id.clone(),
@@ -492,7 +539,7 @@ pub async fn check_update_impact(
             });
             continue;
         }
-        if entry.node_id == "(agent-template)" {
+        if entry.dependent_kind == DEPENDENT_KIND_AGENT_TEMPLATE {
             let agent_id = entry.workflow_id.trim_start_matches("agent:");
             let (level, errors, warnings) =
                 if let Some(template) = ctx.registries.agent_templates().get(agent_id) {
@@ -514,6 +561,7 @@ pub async fn check_update_impact(
                     (ImpactLevel::Pass, Vec::new(), Vec::new())
                 };
             impacts.push(DependentImpact {
+                dependent_kind: entry.dependent_kind.clone(),
                 workflow_id: entry.workflow_id.clone(),
                 workflow_name: entry.workflow_name.clone(),
                 node_id: entry.node_id.clone(),
@@ -539,6 +587,7 @@ pub async fn check_update_impact(
         if kind == DependencyKind::Node {
             if let Some(version) = pinned_template_version(workflow, &entry.node_id, resource_id) {
                 impacts.push(DependentImpact {
+                    dependent_kind: entry.dependent_kind.clone(),
                     workflow_id: entry.workflow_id.clone(),
                     workflow_name: entry.workflow_name.clone(),
                     node_id: entry.node_id.clone(),
@@ -575,6 +624,7 @@ pub async fn check_update_impact(
             Err(detail) => (ImpactLevel::Error, vec![detail.clone()], Vec::new()),
         };
         impacts.push(DependentImpact {
+            dependent_kind: entry.dependent_kind.clone(),
             workflow_id: entry.workflow_id.clone(),
             workflow_name: entry.workflow_name.clone(),
             node_id: entry.node_id.clone(),
@@ -647,8 +697,8 @@ pub async fn apply_resource_impact(
 ) -> crate::ApiResult<UpdateImpactReport> {
     let report = check_update_impact(ctx, dependency_kind, resource_id).await?;
     for impact in &report.dependents {
-        let is_workflow = !impact.workflow_id.starts_with("agent:")
-            && !impact.workflow_id.starts_with("trigger:");
+        let is_workflow =
+            impact.dependent_kind == DEPENDENT_KIND_WORKFLOW || impact.dependent_kind.is_empty();
         if impact.level == ImpactLevel::Error && is_workflow {
             ctx.mark_stale(&impact.workflow_id);
         }
@@ -682,6 +732,7 @@ pub async fn audit_all_workflows(ctx: &ApiContext) -> crate::ApiResult<Vec<Depen
             Ok(warnings) => {
                 if !warnings.is_empty() {
                     out.push(DependentImpact {
+                        dependent_kind: DEPENDENT_KIND_WORKFLOW.to_string(),
                         workflow_id: workflow.id.to_string(),
                         workflow_name: workflow.name.clone(),
                         node_id: "(workflow)".to_string(),
@@ -697,6 +748,7 @@ pub async fn audit_all_workflows(ctx: &ApiContext) -> crate::ApiResult<Vec<Depen
             }
             Err(crate::ApiError::Validation(detail)) => {
                 out.push(DependentImpact {
+                    dependent_kind: DEPENDENT_KIND_WORKFLOW.to_string(),
                     workflow_id: workflow.id.to_string(),
                     workflow_name: workflow.name.clone(),
                     node_id: "(workflow)".to_string(),
@@ -956,9 +1008,10 @@ mod tests {
         // Unexpanded validation only sees the missing required key; the
         // impact check must expand the live template defaults first so the
         // invalid profile supplied by the template is what gets reported.
-        let unexpanded = crate::workflow::validation::validate_workflow_for_publish(&ctx, &workflow)
-            .await
-            .unwrap_err();
+        let unexpanded =
+            crate::workflow::validation::validate_workflow_for_publish(&ctx, &workflow)
+                .await
+                .unwrap_err();
         assert!(unexpanded.to_string().contains("missing required config"));
         ctx.storage.workflow.save(&workflow).await.unwrap();
 

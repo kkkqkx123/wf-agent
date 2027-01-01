@@ -25,8 +25,12 @@
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { SectionLoader } from '#lib/stores/section-loader.svelte';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
+	import {
+		parseDefinitionChange,
+		watchDefinitionInvalidation,
+	} from '#lib/services/list-invalidation';
 	import { message, t } from '#lib/i18n';
-	import { onMount } from 'svelte';
+	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
 
 	const TABS = [
@@ -68,12 +72,25 @@
 	let skillDialogOpen = $state(false);
 	let activeSkill = $state<Skill | null>(null);
 
+	/** Resource kinds this page renders; other definition events stay out. */
+	const RESOURCE_EVENT_KINDS = new Set(['tool', 'script', 'skill', 'profile']);
+
 	onMount(() => {
-		void loadTab(tab);
+		// Another tab or the TUI toggling a tool/skill or saving a profile
+		// broadcasts DEFINITION_CHANGED; refresh the visible section so this
+		// page converges without a manual reload. Events without a parsable
+		// kind reload conservatively.
+		return watchDefinitionInvalidation((event) => {
+			const kind = parseDefinitionChange(event).kind;
+			if (kind === null || RESOURCE_EVENT_KINDS.has(kind)) void reload();
+		});
 	});
 
 	$effect(() => {
-		void loadTab(tab);
+		const current = tab;
+		// Only the tab drives loading: reading rows inside the effect would
+		// make every data assignment retrigger it.
+		void untrack(() => loadTab(current));
 	});
 
 	/** The models tab and the probe target picker share one section so the
@@ -150,12 +167,10 @@
 	}
 
 	async function toggleSkill(name: string, checked: boolean): Promise<void> {
-		const row = skills.find((s) => s.id === name);
-		const key = row?.name ?? name;
 		const previous = skillEnabled[name] ?? false;
 		skillEnabled = { ...skillEnabled, [name]: checked };
 		try {
-			await setSkillEnabled(key, checked);
+			await setSkillEnabled(name, checked);
 		} catch (e) {
 			skillEnabled = { ...skillEnabled, [name]: previous };
 			toasts.error(
@@ -176,10 +191,8 @@
 	}
 
 	function openAuthDialog(provider: AuthProviderStatus): void {
-		authBusyId = provider.id;
 		activeAuthProvider = provider;
 		authDialogOpen = true;
-		authBusyId = null;
 	}
 
 	async function logoutAuthProvider(provider: AuthProviderStatus): Promise<void> {

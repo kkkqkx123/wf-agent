@@ -40,9 +40,8 @@ pub use definition::{
     carry_metadata, clone_workflow, delete_workflow, derive_workflow_from_template, get_workflow,
     library_entry, library_facts, list_workflows, publish_workflow, replace_workflow,
     replace_workflow_with_impact, reset_workflow_layout, rollback_workflow, save_workflow,
-    save_workflow_layout,
-    save_workflow_with_impact, set_published, unpublish_workflow, update_workflow_metadata,
-    upsert_workflow_registry, workflow_exists, LibraryFacts,
+    save_workflow_layout, save_workflow_with_impact, set_published, unpublish_workflow,
+    update_workflow_metadata, upsert_workflow_registry, workflow_exists, LibraryFacts,
 };
 pub use durable::{
     create_durable_task_workflow, durable_task_references, expand_durable_task, list_durable_tasks,

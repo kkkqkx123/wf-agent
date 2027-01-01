@@ -12,25 +12,15 @@ interface LlmProfileDto {
 	id?: string;
 	name?: string;
 	model?: string;
+	provider_id?: string;
 	provider?: string;
-	is_default?: boolean;
-	default?: boolean;
-	status?: string;
-	requests?: number;
-	tokens?: number;
-	cost?: number | null;
 }
 
 interface LlmProviderDto {
 	id?: string;
 	name?: string;
 	base_url?: string;
-	baseUrl?: string;
-	models?: number | unknown[];
-	model_count?: number;
-	status?: string;
 	model_discovery?: unknown;
-	modelDiscovery?: unknown;
 }
 
 function discoveryKindOf(value: unknown): string {
@@ -49,20 +39,14 @@ interface ToolDto {
 	tool_type?: string;
 	description?: string;
 	enabled?: boolean;
-	registration_enabled?: boolean;
-	calls?: number;
-	invocation_count?: number;
-	success_rate?: number | null;
 	parameters?: ToolParameterSchemaDto | null;
 }
 
 interface ScriptDto {
 	id?: string;
 	name?: string;
-	runtime?: string;
+	language?: string;
 	enabled?: boolean;
-	runs?: number;
-	run_count?: number;
 	updated_at?: string;
 }
 
@@ -70,39 +54,25 @@ interface SkillDto {
 	id?: string;
 	name?: string;
 	description?: string;
-	enabled?: boolean;
 	version?: string;
-	prompt_preview?: string;
 }
 
-function toModelProfile(d: LlmProfileDto): ModelProfile {
+function toModelProfile(d: LlmProfileDto, defaultId: string | null): ModelProfile {
 	return {
 		id: d.id ?? d.name ?? '',
 		name: d.name ?? '',
-		provider: d.provider ?? '',
+		provider: d.provider_id ?? d.provider ?? '',
 		model: d.model ?? '',
-		isDefault: d.is_default ?? d.default ?? false,
-		status: d.status ?? 'active',
-		requests: d.requests ?? 0,
-		tokens: d.tokens ?? 0,
-		cost: d.cost ?? null,
+		isDefault: defaultId !== null && (d.id ?? d.name ?? '') === defaultId,
 	};
 }
 
 function toProvider(d: LlmProviderDto): Provider {
-	const modelsCount =
-		typeof d.models === 'number'
-			? d.models
-			: Array.isArray(d.models)
-				? d.models.length
-				: (d.model_count ?? 0);
 	return {
 		id: d.id ?? d.name ?? '',
-		name: d.name ?? '',
-		baseUrl: d.base_url ?? d.baseUrl ?? '',
-		models: modelsCount,
-		status: d.status ?? 'active',
-		discoveryKind: discoveryKindOf(d.model_discovery ?? d.modelDiscovery ?? null),
+		name: d.name ?? d.id ?? '',
+		baseUrl: d.base_url ?? '',
+		discoveryKind: discoveryKindOf(d.model_discovery ?? null),
 	};
 }
 
@@ -110,11 +80,9 @@ function toTool(d: ToolDto): Tool {
 	return {
 		id: d.id ?? d.name ?? '',
 		name: d.name ?? '',
-		kind: d.kind ?? d.tool_type ?? '',
+		kind: d.tool_type ?? d.kind ?? '',
 		description: d.description ?? '',
-		enabled: d.enabled ?? d.registration_enabled ?? false,
-		calls: d.calls ?? d.invocation_count ?? 0,
-		successRate: d.success_rate ?? null,
+		enabled: d.enabled ?? false,
 	};
 }
 
@@ -258,39 +226,46 @@ function toScript(d: ScriptDto): Script {
 	return {
 		id: d.id ?? d.name ?? '',
 		name: d.name ?? '',
-		runtime: d.runtime ?? '',
+		language: d.language ?? '',
 		enabled: d.enabled ?? false,
-		runs: d.runs ?? d.run_count ?? 0,
 		updatedAt: d.updated_at ?? '',
 	};
 }
 
-function toSkill(d: SkillDto): Skill {
+function toSkill(d: SkillDto, enabled: boolean): Skill {
 	return {
 		id: d.id ?? d.name ?? '',
 		name: d.name ?? '',
 		description: d.description ?? '',
-		enabled: d.enabled ?? false,
+		enabled,
 		version: d.version ?? '',
-		promptPreview: d.prompt_preview ?? '',
 	};
 }
 
+/** Profiles paired with the server default id, which lives on its own route. */
 export async function listModelProfiles(): Promise<ModelProfile[]> {
-	const data = await call<unknown>(client.GET('/api/v1/llm/profiles'));
+	const [data, defaultData] = await Promise.all([
+		call<unknown>(client.GET('/api/v1/llm/profiles')),
+		call<unknown>(client.GET('/api/v1/llm/profiles/default')).catch(() => null),
+	]);
 	requireData(data, 'Model profiles');
+	const defaultId =
+		defaultData && typeof defaultData === 'object'
+			? String((defaultData as { id?: unknown }).id ?? '') || null
+			: null;
 	// llm/profiles wraps in PageView
-	return extractPage<LlmProfileDto>(data).items.map(toModelProfile);
+	return extractPage<LlmProfileDto>(data).items.map((item) => toModelProfile(item, defaultId));
 }
 
 export async function listProviders(): Promise<Provider[]> {
 	const data = await call<unknown>(client.GET('/api/v1/llm/providers'));
 	requireData(data, 'Providers');
-	// providers returns ApiEnvelope_Value (bare array or object)
+	// providers returns a bare array (envelope-unwrapped) or a page shell
 	if (Array.isArray(data)) {
 		return (data as LlmProviderDto[]).map(toProvider);
-	} else if (data && typeof data === 'object') {
-		return [toProvider(data as LlmProviderDto)];
+	}
+	if (data && typeof data === 'object' && Array.isArray((data as { items?: unknown }).items)) {
+		return ((data as { items: LlmProviderDto[] }).items ?? []).map(toProvider);
 	}
 	return [];
 }
@@ -373,12 +348,23 @@ export async function listScripts(params?: {
 }
 
 export async function listSkills(): Promise<Skill[]> {
-	const data = await call<unknown>(client.GET('/api/v1/skills'));
+	const [data, enabledData] = await Promise.all([
+		call<unknown>(client.GET('/api/v1/skills')),
+		call<unknown>(client.GET('/api/v1/skills/enabled')).catch(() => null),
+	]);
 	requireData(data, 'Skill list');
-	if (Array.isArray(data)) {
-		return (data as SkillDto[]).map(toSkill);
+	const enabledNames = new Set<string>();
+	if (Array.isArray(enabledData)) {
+		for (const row of enabledData as SkillDto[]) {
+			if (row?.name) enabledNames.add(row.name);
+		}
 	}
-	return [];
+	const items = Array.isArray(data)
+		? (data as SkillDto[])
+		: data && typeof data === 'object' && Array.isArray((data as { items?: unknown }).items)
+			? ((data as { items: SkillDto[] }).items ?? [])
+			: [];
+	return items.map((item) => toSkill(item, item.name !== undefined && enabledNames.has(item.name)));
 }
 
 export async function setSkillEnabled(name: string, enabled: boolean): Promise<void> {

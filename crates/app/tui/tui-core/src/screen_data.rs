@@ -362,6 +362,10 @@ impl CatalogKind {
     }
 }
 
+/// Number of catalog tab slots: slot 0 is All plus one per
+/// [`CatalogKind::ALL`] entry. Position memory arrays size to this.
+pub const CATALOG_SLOT_COUNT: usize = CatalogKind::ALL.len() + 1;
+
 /// Tab selected on the catalog screen: `None` is the merged All view.
 pub fn catalog_tab_label(tab: Option<CatalogKind>) -> &'static str {
     match tab {
@@ -370,7 +374,7 @@ pub fn catalog_tab_label(tab: Option<CatalogKind>) -> &'static str {
     }
 }
 
-/// Tab slot index: 0 is All, 1-4 follow [`CatalogKind::ALL`] order.
+/// Tab slot index: 0 is All, then one slot per [`CatalogKind::ALL`] entry.
 pub fn catalog_tab_index(tab: Option<CatalogKind>) -> usize {
     match tab {
         None => 0,
@@ -378,9 +382,9 @@ pub fn catalog_tab_index(tab: Option<CatalogKind>) -> usize {
     }
 }
 
-/// Tab for a slot index, wrapping around the five groups.
+/// Tab for a slot index, wrapping around [`CATALOG_SLOT_COUNT`] slots.
 pub fn catalog_tab_from_index(idx: usize) -> Option<CatalogKind> {
-    match idx % (CatalogKind::ALL.len() + 1) {
+    match idx % CATALOG_SLOT_COUNT {
         0 => None,
         n => Some(CatalogKind::from_index(n - 1)),
     }

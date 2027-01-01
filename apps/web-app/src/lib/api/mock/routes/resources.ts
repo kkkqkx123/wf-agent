@@ -40,6 +40,10 @@ const providerModels: Record<string, { id: string; name: string }[]> = {
 export function registerResources(router: MockRouter): void {
 	// ---------- resources ----------
 	router.on('GET', '/api/v1/llm/profiles', () => pageView(camelToSnakeDeep(modelProfiles)));
+	router.on('GET', '/api/v1/llm/profiles/default', () => {
+		const profile = modelProfiles.find((entry) => entry.isDefault);
+		return profile ? camelToSnakeDeep(profile) : null;
+	});
 	router.on('GET', '/api/v1/llm/providers', () => camelToSnakeDeep(providers));
 	router.on('GET', '/api/v1/llm/models', () => camelToSnakeDeep(providerModels));
 	router.on('GET', '/api/v1/llm/providers/{id}/models', (params) =>
@@ -52,6 +56,9 @@ export function registerResources(router: MockRouter): void {
 		pageView(camelToSnakeDeep(scripts), +(query.limit ?? 50), +(query.offset ?? 0)),
 	);
 	router.on('GET', '/api/v1/skills', () => camelToSnakeDeep(skills));
+	router.on('GET', '/api/v1/skills/enabled', () =>
+		camelToSnakeDeep(skills.filter((entry) => entry.enabled)),
+	);
 	router.on('POST', '/api/v1/skills/{name}/enable', () => ({ ok: true }));
 	router.on('POST', '/api/v1/skills/{name}/disable', () => ({ ok: true }));
 	router.on('POST', '/api/v1/tools/{id}/enable', () => ({ ok: true }));
@@ -171,7 +178,7 @@ export function registerResources(router: MockRouter): void {
 	// ---------- skill content ----------
 	router.on('GET', '/api/v1/skills/{name}/content', (params) => {
 		const skill = skills.find((entry) => entry.name === params.name || entry.id === params.name);
-		return `# ${skill?.name ?? params.name}\n\n${skill?.promptPreview ?? 'Preview skill instructions.'}\n`;
+		return `# ${skill?.name ?? params.name}\n\n${skill?.description ?? 'Preview skill instructions.'}\n`;
 	});
 
 	// ---------- llm auth ----------

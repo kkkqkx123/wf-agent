@@ -203,15 +203,18 @@ pub(crate) async fn handle_get_tool(
     path = "/api/v1/tools/{id}/enable",
     tag = "llm",
     params(IdPath),
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::system::dependencies::PromoteReportDoc>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_enable_tool(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    match wf_api::llm::tool::enable(&state.ctx, &path.id).await {
-        Ok(()) => ok(()).into_response(),
+    match wf_api::llm::tool::enable_with_impact(&state.ctx, &path.id).await {
+        Ok(report) => ok(crate::api::system::dependencies::PromoteReportDoc::from(
+            report,
+        ))
+        .into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -221,15 +224,18 @@ pub(crate) async fn handle_enable_tool(
     path = "/api/v1/tools/{id}/disable",
     tag = "llm",
     params(IdPath),
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::system::dependencies::PromoteReportDoc>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_disable_tool(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    match wf_api::llm::tool::disable(&state.ctx, &path.id).await {
-        Ok(()) => ok(()).into_response(),
+    match wf_api::llm::tool::disable_with_impact(&state.ctx, &path.id).await {
+        Ok(report) => ok(crate::api::system::dependencies::PromoteReportDoc::from(
+            report,
+        ))
+        .into_response(),
         Err(e) => error_response(e),
     }
 }

@@ -239,7 +239,7 @@ pub(crate) async fn handle_get_script(
     tag = "llm",
     params(IdPath),
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::system::dependencies::PromoteReportDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_update_script(
@@ -248,8 +248,11 @@ pub(crate) async fn handle_update_script(
     Json(mut script): Json<ScriptStorageMetadata>,
 ) -> impl IntoResponse {
     script.id = wf_api::Id::from(path.id.clone());
-    match wf_api::llm::script::save_script(&state.ctx.storage, &script).await {
-        Ok(()) => ok(path.id).into_response(),
+    match wf_api::llm::script::save_script_with_impact(&state.ctx, &script).await {
+        Ok(report) => ok(crate::api::system::dependencies::PromoteReportDoc::from(
+            report,
+        ))
+        .into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -291,15 +294,18 @@ pub(crate) async fn handle_delete_script(
     path = "/api/v1/scripts/{id}/enable",
     tag = "llm",
     params(IdPath),
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::system::dependencies::PromoteReportDoc>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_enable_script(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    match wf_api::llm::script::enable_script(&state.ctx.storage, &path.id).await {
-        Ok(()) => ok(()).into_response(),
+    match wf_api::llm::script::enable_script_with_impact(&state.ctx, &path.id).await {
+        Ok(report) => ok(crate::api::system::dependencies::PromoteReportDoc::from(
+            report,
+        ))
+        .into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -309,15 +315,18 @@ pub(crate) async fn handle_enable_script(
     path = "/api/v1/scripts/{id}/disable",
     tag = "llm",
     params(IdPath),
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::system::dependencies::PromoteReportDoc>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_disable_script(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    match wf_api::llm::script::disable_script(&state.ctx.storage, &path.id).await {
-        Ok(()) => ok(()).into_response(),
+    match wf_api::llm::script::disable_script_with_impact(&state.ctx, &path.id).await {
+        Ok(report) => ok(crate::api::system::dependencies::PromoteReportDoc::from(
+            report,
+        ))
+        .into_response(),
         Err(e) => error_response(e),
     }
 }

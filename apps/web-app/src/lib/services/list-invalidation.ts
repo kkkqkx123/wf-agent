@@ -74,31 +74,80 @@ export function watchListInvalidation(options: ListInvalidationOptions): () => v
 	});
 }
 
+/** Metadata carried by a `DEFINITION_CHANGED` event, when present. */
+export interface DefinitionChangeMeta {
+	kind: string | null;
+	definitionId: string | null;
+	action: string | null;
+}
+
+/** Parse the `DEFINITION_CHANGED` payload; missing fields stay `null`. */
+export function parseDefinitionChange(event: EventRecord): DefinitionChangeMeta {
+	if (!event.payload) return { kind: null, definitionId: null, action: null };
+	try {
+		const payload = JSON.parse(event.payload) as Record<string, unknown>;
+		const text = (key: string): string | null =>
+			typeof payload[key] === 'string' ? (payload[key] as string) : null;
+		return {
+			kind: text('kind'),
+			definitionId: text('definition_id'),
+			action: text('action'),
+		};
+	} catch {
+		return { kind: null, definitionId: null, action: null };
+	}
+}
+
 /**
- * Definition-only invalidation for template and definition list pages.
- * One global subscription debounces `DEFINITION_CHANGED` events and skips
- * reloads while the page is hidden, so connected editors refresh their
- * library views without reloads driven by execution traffic.
+ * Definition-only invalidation for template, definition and resource
+ * pages. One global subscription debounces `DEFINITION_CHANGED` events.
+ * While the page is hidden the pending event is kept instead of dropped:
+ * the visibility listener flushes it as soon as the page becomes visible
+ * again, so a tab returned to view never shows stale rows until the next
+ * event. Callers receive the event to filter by metadata when they only
+ * care about specific definitions.
  */
-export function watchDefinitionInvalidation(onDirty: () => void): () => void {
-	let pending = false;
+export function watchDefinitionInvalidation(onDirty: (event: EventRecord) => void): () => void {
+	let pending: EventRecord | null = null;
 	let timer: ReturnType<typeof setTimeout> | null = null;
+
+	const isHidden = (): boolean =>
+		typeof document !== 'undefined' && document.visibilityState !== 'visible';
 
 	const flush = (): void => {
 		timer = null;
 		if (!pending) return;
-		pending = false;
-		if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
-		onDirty();
+		if (isHidden()) return;
+		const event = pending;
+		pending = null;
+		onDirty(event);
 	};
 
-	return openRealtime({
+	const onVisibilityChange = (): void => {
+		if (!isHidden() && pending !== null && timer === null) flush();
+	};
+
+	if (typeof document !== 'undefined') {
+		document.addEventListener('visibilitychange', onVisibilityChange);
+	}
+
+	const unsubscribe = openRealtime({
 		dimensions: [{ global: true }],
 		onEvent: (event) => {
 			if (event.type.trim().toUpperCase() !== DEFINITION_DIRTY_TYPE) return;
-			pending = true;
+			pending = event;
 			if (timer === null) timer = setTimeout(flush, INVALIDATION_DEBOUNCE_MS);
 		},
 		onState: () => undefined,
 	});
+
+	return () => {
+		if (timer !== null) clearTimeout(timer);
+		timer = null;
+		pending = null;
+		if (typeof document !== 'undefined') {
+			document.removeEventListener('visibilitychange', onVisibilityChange);
+		}
+		unsubscribe();
+	};
 }

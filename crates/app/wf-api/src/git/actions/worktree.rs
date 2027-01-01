@@ -36,7 +36,11 @@ fn worktree_prune(
     let echo = echo_of(action, &argv);
     let refs: Vec<&str> = argv.iter().map(String::as_str).collect();
     run_git(ctx, root, &refs, command_timeout_ms(ctx, false))?;
-    Ok(finish(action, "pruned stale worktree entries".to_string(), echo))
+    Ok(finish(
+        action,
+        "pruned stale worktree entries".to_string(),
+        echo,
+    ))
 }
 
 fn worktree_add(

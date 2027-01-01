@@ -116,7 +116,7 @@ pub(crate) async fn handle_enable_skill(
     State(state): State<ApiState>,
     Path(path): Path<NamePath>,
 ) -> impl IntoResponse {
-    match wf_api::entity::skill::enable(&state.ctx, &path.name) {
+    match wf_api::entity::skill::enable_with_event(&state.ctx, &path.name).await {
         Ok(()) => ok(()).into_response(),
         Err(e) => error_response(e),
     }
@@ -212,7 +212,7 @@ pub(crate) async fn handle_disable_skill(
     State(state): State<ApiState>,
     Path(path): Path<NamePath>,
 ) -> impl IntoResponse {
-    match wf_api::entity::skill::disable(&state.ctx, &path.name) {
+    match wf_api::entity::skill::disable_with_event(&state.ctx, &path.name).await {
         Ok(()) => ok(()).into_response(),
         Err(e) => error_response(e),
     }

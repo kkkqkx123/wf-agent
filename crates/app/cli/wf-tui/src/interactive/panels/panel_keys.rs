@@ -26,7 +26,7 @@ impl InteractiveController {
         let panel = ModelPanel::new(&self.panel_profiles, self.model_override.as_deref());
         self.footer
             .open_panel(FooterRoute::Model, PanelState::Model(panel));
-        if self.panel_profiles.is_empty() {
+        if self.panel_profiles.is_empty() || super::panel_cache_stale(self.panel_profiles_at) {
             self.fetch_panel_profiles();
         }
     }
@@ -36,7 +36,7 @@ impl InteractiveController {
         let panel = SkillPanel::new(&self.panel_skills);
         self.footer
             .open_panel(FooterRoute::Skill, PanelState::Skill(panel));
-        if self.panel_skills.is_empty() {
+        if self.panel_skills.is_empty() || super::panel_cache_stale(self.panel_skills_at) {
             self.fetch_panel_skills();
         }
     }
@@ -55,7 +55,7 @@ impl InteractiveController {
         let panel = WorkflowPanel::new(&self.panel_workflows);
         self.footer
             .open_panel(FooterRoute::Workflow, PanelState::Workflow(panel));
-        if self.panel_workflows.is_empty() {
+        if self.panel_workflows.is_empty() || super::panel_cache_stale(self.panel_workflows_at) {
             self.fetch_panel_workflows();
         }
     }
@@ -66,7 +66,7 @@ impl InteractiveController {
         let panel = AuthPanel::new(&self.panel_auth);
         self.footer
             .open_panel(FooterRoute::Auth, PanelState::Auth(panel));
-        if self.panel_auth.is_empty() {
+        if self.panel_auth.is_empty() || super::panel_cache_stale(self.panel_auth_at) {
             self.fetch_panel_auth();
         }
     }

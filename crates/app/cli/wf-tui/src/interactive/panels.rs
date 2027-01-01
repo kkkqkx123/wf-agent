@@ -22,6 +22,17 @@ const MENTION_ENTITY_KINDS: &str =
 /// Upper bound of the mention search page size.
 const MENTION_SEARCH_LIMIT: usize = 40;
 
+/// How long a fetched panel candidate list stays fresh before the next
+/// panel open refetches it.
+pub(crate) const PANEL_CACHE_TTL: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Whether a cached panel list needs a refetch on the next open.
+pub(crate) fn panel_cache_stale(fetched_at: Option<std::time::Instant>) -> bool {
+    fetched_at
+        .map(|at| at.elapsed() >= PANEL_CACHE_TTL)
+        .unwrap_or(true)
+}
+
 /// Seconds between auth login-session polls when the server does not
 /// advertise a device-code interval (RFC 8628 default).
 const AUTH_POLL_FALLBACK_SECS: u64 = 5;

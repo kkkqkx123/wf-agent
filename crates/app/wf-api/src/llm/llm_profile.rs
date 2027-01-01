@@ -90,6 +90,22 @@ pub async fn update(ctx: &ApiContext, profile: &LlmProfile) -> ApiResult<()> {
     Ok(())
 }
 
+/// Create a profile and announce it through the shared resource event.
+pub async fn create_with_impact(
+    ctx: &ApiContext,
+    profile: &LlmProfile,
+) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
+    create(ctx, profile).await?;
+    crate::infra::dependency::apply_resource_impact(
+        ctx,
+        crate::infra::dependency::DependencyKind::Profile,
+        &profile.id,
+        "profile",
+        "saved",
+    )
+    .await
+}
+
 /// Update a profile and report the impact on dependent workflows and agent
 /// templates. The update always applies; dependents that now fail formal
 /// validation are reported.
@@ -166,6 +182,23 @@ pub async fn delete(ctx: &ApiContext, id: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// Delete a profile and report the impact on dependents that still
+/// reference the removed id.
+pub async fn delete_with_impact(
+    ctx: &ApiContext,
+    id: &str,
+) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
+    delete(ctx, id).await?;
+    crate::infra::dependency::apply_resource_impact(
+        ctx,
+        crate::infra::dependency::DependencyKind::Profile,
+        id,
+        "profile",
+        "deleted",
+    )
+    .await
+}
+
 /// Filter the profile list by id/name/format/model.
 pub async fn query(ctx: &ApiContext, filter: &LlmProfileFilter) -> ApiResult<Vec<LlmProfile>> {
     let profiles = list(ctx).await?;
@@ -215,6 +248,14 @@ pub async fn set_default(ctx: &ApiContext, id: &str) -> ApiResult<()> {
         }
         return Err(err);
     }
+    Ok(())
+}
+
+/// Set the default profile and announce the transition so clients with a
+/// cached default invalidate.
+pub async fn set_default_with_event(ctx: &ApiContext, id: &str) -> ApiResult<()> {
+    set_default(ctx, id).await?;
+    crate::infra::dependency::publish_resource_changed(ctx, "profile", id, "saved").await;
     Ok(())
 }
 

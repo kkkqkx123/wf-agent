@@ -374,15 +374,18 @@ pub(crate) async fn handle_list_profiles(
     path = "/api/v1/llm/profiles",
     tag = "llm",
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::system::dependencies::PromoteReportDoc>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_create_profile(
     State(state): State<ApiState>,
     Json(profile): Json<wf_api::LlmProfile>,
 ) -> impl IntoResponse {
-    match wf_api::llm::llm_profile::create(&state.ctx, &profile).await {
-        Ok(()) => ok(profile.id).into_response(),
+    match wf_api::llm::llm_profile::create_with_impact(&state.ctx, &profile).await {
+        Ok(report) => ok(crate::api::system::dependencies::PromoteReportDoc::from(
+            report,
+        ))
+        .into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -432,8 +435,10 @@ pub(crate) async fn handle_update_profile(
                     "LLM profile updated; dependent resources now fail validation"
                 );
             }
-            ok(crate::api::system::dependencies::PromoteReportDoc::from(report))
-                .into_response()
+            ok(crate::api::system::dependencies::PromoteReportDoc::from(
+                report,
+            ))
+            .into_response()
         }
         Err(e) => error_response(e),
     }
@@ -445,15 +450,18 @@ pub(crate) async fn handle_update_profile(
     operation_id = "delete_llm_profiles_id",
     tag = "llm",
     params(IdPath),
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::system::dependencies::PromoteReportDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_delete_profile(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    match wf_api::llm::llm_profile::delete(&state.ctx, &path.id).await {
-        Ok(()) => ok(()).into_response(),
+    match wf_api::llm::llm_profile::delete_with_impact(&state.ctx, &path.id).await {
+        Ok(report) => ok(crate::api::system::dependencies::PromoteReportDoc::from(
+            report,
+        ))
+        .into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -470,7 +478,7 @@ pub(crate) async fn handle_set_default(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    match wf_api::llm::llm_profile::set_default(&state.ctx, &path.id).await {
+    match wf_api::llm::llm_profile::set_default_with_event(&state.ctx, &path.id).await {
         Ok(()) => ok(()).into_response(),
         Err(e) => error_response(e),
     }

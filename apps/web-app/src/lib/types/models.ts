@@ -274,6 +274,7 @@ export interface ValidationIssue {
 }
 
 export interface DependentImpact {
+	dependentKind: string;
 	workflowId: string;
 	workflowName: string;
 	nodeId: string;
@@ -618,7 +619,7 @@ export type TriggerActionType =
 	| 'execute_workflow'
 	| 'execute_agent'
 	| 'execute_context_compression'
-	| ''; 
+	| '';
 
 /** One firing recorded by the event-driven trigger listener. The record is
  * an execution-scoped ledger entry: the trigger definition lives in the
@@ -657,18 +658,12 @@ export interface ModelProfile {
 	provider: string;
 	model: string;
 	isDefault: boolean;
-	status: string;
-	requests: number;
-	tokens: number;
-	cost: number | null;
 }
 
 export interface Provider {
 	id: string;
 	name: string;
 	baseUrl: string;
-	models: number;
-	status: string;
 	discoveryKind: string;
 }
 
@@ -678,16 +673,13 @@ export interface Tool {
 	kind: string;
 	description: string;
 	enabled: boolean;
-	calls: number;
-	successRate: number | null;
 }
 
 export interface Script {
 	id: string;
 	name: string;
-	runtime: string;
+	language: string;
 	enabled: boolean;
-	runs: number;
 	updatedAt: string;
 }
 
@@ -697,7 +689,6 @@ export interface Skill {
 	description: string;
 	enabled: boolean;
 	version: string;
-	promptPreview: string;
 }
 
 export type TemplateKind = 'node' | 'trigger' | 'agent' | 'workflow';

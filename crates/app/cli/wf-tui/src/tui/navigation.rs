@@ -71,7 +71,7 @@ impl TuiApp {
     /// Cycle the catalog kind tab, wrapping around the five groups.
     pub(crate) fn cycle_catalog_tab(&mut self, forward: bool) {
         use tui_core::screen_data::catalog_tab_from_index;
-        let total = tui_core::screen_data::CatalogKind::ALL.len() + 1;
+        let total = tui_core::screen_data::CATALOG_SLOT_COUNT;
         let current = tui_core::screen_data::catalog_tab_index(self.app.screen.catalog_tab);
         let next = if forward {
             (current + 1) % total

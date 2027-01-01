@@ -12,6 +12,7 @@ import type { DefinitionKind, DependentImpact, PromoteReport } from '#lib/types/
 
 /** One reference location inside a dependent workflow or agent template. */
 export interface DependentEntry {
+	dependentKind: string;
 	workflowId: string;
 	workflowName: string;
 	nodeId: string;
@@ -33,6 +34,7 @@ export function dependencyKindFor(kind: DefinitionKind): string {
 function toDependentEntry(value: unknown): DependentEntry {
 	const row = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 	return {
+		dependentKind: String(row.dependent_kind ?? ''),
 		workflowId: String(row.workflow_id ?? ''),
 		workflowName: String(row.workflow_name ?? ''),
 		nodeId: String(row.node_id ?? ''),
@@ -43,6 +45,7 @@ function toDependentEntry(value: unknown): DependentEntry {
 function toDependentImpact(value: unknown): DependentImpact {
 	const row = typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 	return {
+		dependentKind: String(row.dependent_kind ?? ''),
 		workflowId: String(row.workflow_id ?? ''),
 		workflowName: String(row.workflow_name ?? ''),
 		nodeId: String(row.node_id ?? ''),
@@ -80,10 +83,7 @@ export function showImpactToast(report: PromoteReport): void {
 }
 
 /** List every workflow location referencing a shared resource. */
-export async function getDependents(
-	kind: DefinitionKind,
-	id: string,
-): Promise<DependentEntry[]> {
+export async function getDependents(kind: DefinitionKind, id: string): Promise<DependentEntry[]> {
 	const data = await call<unknown>(
 		client.GET('/api/v1/dependencies/dependents', {
 			params: { query: { kind: dependencyKindFor(kind), id } },

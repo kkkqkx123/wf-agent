@@ -128,6 +128,22 @@ pub fn disable(ctx: &ApiContext, name: &str) -> ApiResult<()> {
     Ok(())
 }
 
+/// Enable a skill and announce the transition so cached client views
+/// invalidate. Skills are not part of the reverse dependency index, so this
+/// publishes the definition event without an impact rescan.
+pub async fn enable_with_event(ctx: &ApiContext, name: &str) -> ApiResult<()> {
+    enable(ctx, name)?;
+    crate::infra::dependency::publish_resource_changed(ctx, "skill", name, "saved").await;
+    Ok(())
+}
+
+/// Disable a skill and announce the transition.
+pub async fn disable_with_event(ctx: &ApiContext, name: &str) -> ApiResult<()> {
+    disable(ctx, name)?;
+    crate::infra::dependency::publish_resource_changed(ctx, "skill", name, "saved").await;
+    Ok(())
+}
+
 pub fn is_enabled(ctx: &ApiContext, name: &str) -> ApiResult<bool> {
     let loader = loader(ctx)?;
     Ok(loader.is_skill_enabled(name))

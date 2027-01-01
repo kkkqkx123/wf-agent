@@ -8,10 +8,6 @@ export const modelProfiles: ModelProfile[] = [
 		provider: 'openai',
 		model: 'gpt-4o-mini',
 		isDefault: true,
-		status: 'active',
-		requests: 12_408,
-		tokens: 41_200_000,
-		cost: 61.8,
 	},
 	{
 		id: 'prof-reasoning',
@@ -19,10 +15,6 @@ export const modelProfiles: ModelProfile[] = [
 		provider: 'anthropic',
 		model: 'claude-sonnet',
 		isDefault: false,
-		status: 'active',
-		requests: 3_120,
-		tokens: 18_900_000,
-		cost: 142.4,
 	},
 	{
 		id: 'prof-bulk',
@@ -30,10 +22,6 @@ export const modelProfiles: ModelProfile[] = [
 		provider: 'openai',
 		model: 'gpt-4o-mini',
 		isDefault: false,
-		status: 'active',
-		requests: 28_905,
-		tokens: 96_400_000,
-		cost: 144.6,
 	},
 	{
 		id: 'prof-local',
@@ -41,10 +29,6 @@ export const modelProfiles: ModelProfile[] = [
 		provider: 'ollama',
 		model: 'qwen2.5-coder',
 		isDefault: false,
-		status: 'degraded',
-		requests: 812,
-		tokens: 2_140_000,
-		cost: null,
 	},
 	{
 		id: 'prof-legacy',
@@ -52,10 +36,6 @@ export const modelProfiles: ModelProfile[] = [
 		provider: 'openai',
 		model: 'gpt-4-turbo',
 		isDefault: false,
-		status: 'disabled',
-		requests: 96,
-		tokens: 410_000,
-		cost: 12.3,
 	},
 	{
 		id: 'prof-canary',
@@ -63,10 +43,6 @@ export const modelProfiles: ModelProfile[] = [
 		provider: 'azure-openai',
 		model: 'gpt-4o',
 		isDefault: false,
-		status: 'active',
-		requests: 1_204,
-		tokens: 5_600_000,
-		cost: 33.6,
 	},
 ];
 
@@ -75,32 +51,24 @@ export const providers: Provider[] = [
 		id: 'openai',
 		name: 'OpenAI',
 		baseUrl: 'https://api.openai.com/v1',
-		models: 14,
-		status: 'healthy',
 		discoveryKind: 'models_endpoint',
 	},
 	{
 		id: 'anthropic',
 		name: 'Anthropic',
 		baseUrl: 'https://api.anthropic.com',
-		models: 6,
-		status: 'healthy',
 		discoveryKind: 'models_endpoint',
 	},
 	{
 		id: 'azure-openai',
 		name: 'Azure OpenAI',
 		baseUrl: 'https://wf.openai.azure.com',
-		models: 9,
-		status: 'degraded',
 		discoveryKind: 'disabled',
 	},
 	{
 		id: 'ollama',
 		name: 'Ollama',
 		baseUrl: 'http://127.0.0.1:11434',
-		models: 3,
-		status: 'unhealthy',
 		discoveryKind: 'models_endpoint',
 	},
 ];
@@ -112,8 +80,6 @@ export const tools: Tool[] = [
 		kind: 'bash',
 		description: 'Run a shell command inside the sandbox.',
 		enabled: true,
-		calls: 4_812,
-		successRate: 0.96,
 	},
 	{
 		id: 'tool-fs-read',
@@ -121,8 +87,6 @@ export const tools: Tool[] = [
 		kind: 'file',
 		description: 'Read a file with sandbox path validation.',
 		enabled: true,
-		calls: 12_940,
-		successRate: 0.99,
 	},
 	{
 		id: 'tool-fs-write',
@@ -130,8 +94,6 @@ export const tools: Tool[] = [
 		kind: 'file',
 		description: 'Write a file and record a file checkpoint delta.',
 		enabled: true,
-		calls: 2_310,
-		successRate: 0.98,
 	},
 	{
 		id: 'tool-grep',
@@ -139,8 +101,6 @@ export const tools: Tool[] = [
 		kind: 'search',
 		description: 'Search the workspace with a ripgrep style pattern.',
 		enabled: true,
-		calls: 8_744,
-		successRate: 0.97,
 	},
 	{
 		id: 'tool-http',
@@ -148,8 +108,6 @@ export const tools: Tool[] = [
 		kind: 'network',
 		description: 'Fetch an allow-listed URL with a size cap.',
 		enabled: false,
-		calls: 142,
-		successRate: 0.71,
 	},
 	{
 		id: 'tool-approval',
@@ -157,8 +115,6 @@ export const tools: Tool[] = [
 		kind: 'approval',
 		description: 'Request human confirmation before a high risk step.',
 		enabled: true,
-		calls: 318,
-		successRate: 0.88,
 	},
 	{
 		id: 'tool-mcp',
@@ -166,8 +122,6 @@ export const tools: Tool[] = [
 		kind: 'mcp',
 		description: 'Invoke a tool exposed by a connected MCP server.',
 		enabled: true,
-		calls: 964,
-		successRate: 0.92,
 	},
 	{
 		id: 'tool-vector',
@@ -175,8 +129,6 @@ export const tools: Tool[] = [
 		kind: 'search',
 		description: 'Query the workspace vector index for relevant passages.',
 		enabled: false,
-		calls: 0,
-		successRate: null,
 	},
 ];
 
@@ -184,41 +136,36 @@ export const scripts: Script[] = [
 	{
 		id: 'script-verify',
 		name: 'checkpoint-verify.sh',
-		runtime: 'bash',
+		language: 'bash',
 		enabled: true,
-		runs: 148,
 		updatedAt: minutesAgo(3),
 	},
 	{
 		id: 'script-seed',
 		name: 'seed-fixtures.py',
-		runtime: 'python',
+		language: 'python',
 		enabled: true,
-		runs: 62,
 		updatedAt: minutesAgo(240),
 	},
 	{
 		id: 'script-bench',
 		name: 'bench-restore.sh',
-		runtime: 'bash',
+		language: 'bash',
 		enabled: true,
-		runs: 21,
 		updatedAt: minutesAgo(900),
 	},
 	{
 		id: 'script-migrate',
 		name: 'migrate-store.lua',
-		runtime: 'lua',
+		language: 'lua',
 		enabled: false,
-		runs: 4,
 		updatedAt: minutesAgo(2600),
 	},
 	{
 		id: 'script-report',
 		name: 'weekly-report.py',
-		runtime: 'python',
+		language: 'python',
 		enabled: true,
-		runs: 34,
 		updatedAt: minutesAgo(1100),
 	},
 ];
@@ -230,7 +177,6 @@ export const skills: Skill[] = [
 		description: 'Structured review checklist for large diffs.',
 		enabled: true,
 		version: '1.4.0',
-		promptPreview: 'Review the provided diff for correctness, scope creep and missing tests…',
 	},
 	{
 		id: 'skill-debug',
@@ -238,7 +184,6 @@ export const skills: Skill[] = [
 		description: 'Isolate nondeterministic failures and propose stabilisation.',
 		enabled: true,
 		version: '0.9.2',
-		promptPreview: 'Given the failing run history, identify the nondeterministic factor…',
 	},
 	{
 		id: 'skill-release',
@@ -246,7 +191,6 @@ export const skills: Skill[] = [
 		description: 'Draft release notes from merged change entries.',
 		enabled: true,
 		version: '2.1.0',
-		promptPreview: 'Summarise the merged entries into operator facing release notes…',
 	},
 	{
 		id: 'skill-audit',
@@ -254,7 +198,6 @@ export const skills: Skill[] = [
 		description: 'Audit tool permissions against the least privilege baseline.',
 		enabled: false,
 		version: '0.3.1',
-		promptPreview: 'Compare declared tool scopes against the baseline policy…',
 	},
 	{
 		id: 'skill-migrate',
@@ -262,6 +205,5 @@ export const skills: Skill[] = [
 		description: 'Plan a zero downtime storage layout migration.',
 		enabled: true,
 		version: '1.0.3',
-		promptPreview: 'Produce a staged migration plan with rollback points…',
 	},
 ];

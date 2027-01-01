@@ -188,7 +188,7 @@ struct LspSession {
     /// Shared session indexes so a session can find its companion
     /// target without a back-reference to the manager.
     peers: Arc<DashMap<SessionKey, String>>,
-    peer_sessions: Arc<DashMap<String, Arc<LspSession>>>, 
+    peer_sessions: Arc<DashMap<String, Arc<LspSession>>>,
     connection: TokioMutex<Option<Arc<LspConnection>>>,
     initialized: AtomicBool,
     /// The frontend's original initialize parameters, kept so a
@@ -569,11 +569,7 @@ impl LspManager {
     /// matching approval. `gate_config` is the settings-derived
     /// entry (companion plugin options are system-imposed and do
     /// not participate in the digest).
-    fn trust_gate(
-        &self,
-        project_id: &str,
-        gate_config: &ServerConfig,
-    ) -> LspApiResult<()> {
+    fn trust_gate(&self, project_id: &str, gate_config: &ServerConfig) -> LspApiResult<()> {
         let store = self.trust_store();
         if store.is_disabled(project_id) {
             return Err(LspApiError::TrustDisabled(format!(
@@ -599,16 +595,12 @@ impl LspManager {
     }
 
     /// Trust view for one probe entry in a project scope.
-    fn trust_probe_for(
-        &self,
-        project_id: &str,
-        config: &ServerConfig,
-    ) -> TrustProbe {
+    fn trust_probe_for(&self, project_id: &str, config: &ServerConfig) -> TrustProbe {
         let store = self.trust_store();
         let global = self.global_entry_for(&config.id);
         let originated = trust::project_originated(config, global.as_ref());
-        let resolved = resolve_command(&config.command, None)
-            .map(|path| path.to_string_lossy().into_owned());
+        let resolved =
+            resolve_command(&config.command, None).map(|path| path.to_string_lossy().into_owned());
         let state = if store.is_disabled(project_id) {
             "disabled"
         } else if !originated {
@@ -624,8 +616,16 @@ impl LspManager {
             state: state.to_string(),
             digest: trust::launch_digest(config),
             project_originated: originated,
-            args: if originated { config.args.clone() } else { Vec::new() },
-            env: if originated { config.env.clone() } else { Default::default() },
+            args: if originated {
+                config.args.clone()
+            } else {
+                Vec::new()
+            },
+            env: if originated {
+                config.env.clone()
+            } else {
+                Default::default()
+            },
         }
     }
 
@@ -789,7 +789,14 @@ impl LspManager {
             let (desired, plugin_options) = self.reverse_plugin_options(&effective, &config, &root);
             let gate_config = config.clone();
             let mut info = self
-                .ensure_one(&params, &language_id, desired, root, gate_config, plugin_options)
+                .ensure_one(
+                    &params,
+                    &language_id,
+                    desired,
+                    root,
+                    gate_config,
+                    plugin_options,
+                )
                 .await?;
             if let Some(reason) = companion_reason {
                 if let Ok(session) = self.session(&info.id) {
@@ -1133,7 +1140,9 @@ impl LspManager {
             loop {
                 match receiver.recv().await {
                     Ok(message) => {
-                        pump_session.handle_server_notification(&message, &root).await;
+                        pump_session
+                            .handle_server_notification(&message, &root)
+                            .await;
                     }
                     Err(broadcast::error::RecvError::Lagged(skipped)) => {
                         tracing::warn!(skipped, "LSP notification subscriber lagged behind");
@@ -1811,7 +1820,9 @@ impl LspSession {
         {
             match message.get("params") {
                 Some(params) => self.bridge_tsserver(params).await,
-                None => tracing::warn!(server = %self.server_id, "tsserver/request without params dropped"),
+                None => {
+                    tracing::warn!(server = %self.server_id, "tsserver/request without params dropped")
+                }
             }
             return;
         }
@@ -1935,8 +1946,7 @@ impl LspSession {
             return Value::Null;
         };
         let caps = connection.server_capabilities();
-        if caps.has("executeCommandProvider")
-            && !caps.allows_command("typescript.tsserverRequest")
+        if caps.has("executeCommandProvider") && !caps.allows_command("typescript.tsserverRequest")
         {
             return Value::Null;
         }
@@ -2209,10 +2219,7 @@ mod tests {
             .await
             .expect("approve");
         assert!(manager.trust_gate("proj", &config).is_ok());
-        assert_eq!(
-            manager.trust_probe_for("proj", &config).state,
-            "approved"
-        );
+        assert_eq!(manager.trust_probe_for("proj", &config).state, "approved");
         // Settings-only drift does not re-ask.
         write_entry(
             r#"{"servers":[{"id":"rust","command":"probe-ls","args":["--x"],"settings":{"rust-analyzer":{"check":{}}}}]}"#,

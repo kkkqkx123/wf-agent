@@ -16,7 +16,10 @@
 		type DefinitionLifecycle,
 	} from '#lib/services/definitions';
 	import { getDependencyImpact } from '#lib/services/dependencies';
-	import { watchDefinitionInvalidation } from '#lib/services/list-invalidation';
+	import {
+		parseDefinitionChange,
+		watchDefinitionInvalidation,
+	} from '#lib/services/list-invalidation';
 	import { getWorkflowGraph } from '#lib/services/workflows';
 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
 	import { EditLockStore } from '#lib/stores/edit-lock.svelte';
@@ -193,8 +196,15 @@
 	onMount(() => {
 		void load();
 		// Another editor (or an upstream child change) invalidates the
-		// cached drafts, versions and impact: refresh them in place.
-		return watchDefinitionInvalidation(() => void load());
+		// cached drafts, versions and impact: refresh them in place. Only
+		// events for this definition reload; payloads without metadata
+		// reload conservatively so older servers still converge.
+		return watchDefinitionInvalidation((event) => {
+			const change = parseDefinitionChange(event);
+			if (change.kind !== null && change.kind !== kind) return;
+			if (change.definitionId !== null && change.definitionId !== definitionId) return;
+			void load();
+		});
 	});
 </script>
 

@@ -71,9 +71,12 @@ pub fn fill_server_package(template: &Value, package_dir: &Path) -> Value {
         Value::String(text) if text == SERVER_PACKAGE_PLACEHOLDER => {
             json!(package_dir.to_string_lossy().into_owned())
         }
-        Value::Array(items) => {
-            Value::Array(items.iter().map(|item| fill_server_package(item, package_dir)).collect())
-        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| fill_server_package(item, package_dir))
+                .collect(),
+        ),
         Value::Object(fields) => Value::Object(
             fields
                 .iter()
@@ -129,7 +132,9 @@ fn has_custom_path(options: Option<&Value>, path: &str) -> bool {
 fn parse_major_minor(text: &str) -> Option<(u32, u32)> {
     let start = text.find(|c: char| c.is_ascii_digit())?;
     let rest = &text[start..];
-    let major_end = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+    let major_end = rest
+        .find(|c: char| !c.is_ascii_digit())
+        .unwrap_or(rest.len());
     let major: u32 = rest[..major_end].parse().ok()?;
     let minor_text = &rest[major_end..];
     let minor_digits: String = minor_text
@@ -151,8 +156,12 @@ fn parse_major_minor(text: &str) -> Option<(u32, u32)> {
 fn project_peer_version(root: &Path, package: &str) -> Option<String> {
     let manifest = Path::new("node_modules").join(package).join("package.json");
     root.ancestors().find_map(|dir| {
-        read_manifest(&dir.join(&manifest))
-            .and_then(|value| value.get("version").and_then(Value::as_str).map(str::to_owned))
+        read_manifest(&dir.join(&manifest)).and_then(|value| {
+            value
+                .get("version")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        })
     })
 }
 
@@ -208,15 +217,22 @@ pub fn resolve_plugin_options(
     target: &ServerConfig,
     root: &Path,
 ) -> Result<Value, &'static str> {
-    let program = wf_lsp::servers::resolve_command(&source.command, None)
-        .ok_or("missing")?;
-    let package_name = companion.package.clone().unwrap_or_else(|| source.id.clone());
+    let program = wf_lsp::servers::resolve_command(&source.command, None).ok_or("missing")?;
+    let package_name = companion
+        .package
+        .clone()
+        .unwrap_or_else(|| source.id.clone());
     let Some(package_dir) = resolve_server_package(&program, &package_name, root) else {
         return Err("package_missing");
     };
     if let Some(peer) = &companion.peer {
-        if incompatible_peer(root, &package_dir, peer, target.initialization_options.as_ref())
-            .is_some()
+        if incompatible_peer(
+            root,
+            &package_dir,
+            peer,
+            target.initialization_options.as_ref(),
+        )
+        .is_some()
         {
             return Err("incompatible_peer");
         }
@@ -309,8 +325,8 @@ mod tests {
 
     #[test]
     fn tsserver_request_parses_flat_and_nested_shapes() {
-        let flat = parse_tsserver_request(&json!([7, "_vue:projectInfo", {"a": 1}]))
-            .expect("flat parses");
+        let flat =
+            parse_tsserver_request(&json!([7, "_vue:projectInfo", {"a": 1}])).expect("flat parses");
         assert_eq!(flat.seq, json!(7));
         assert_eq!(flat.command, "_vue:projectInfo");
         assert_eq!(flat.args, json!({"a": 1}));
@@ -319,7 +335,10 @@ mod tests {
         assert_eq!(nested.seq, json!("s"));
         assert_eq!(nested.args, Value::Null);
         assert!(nested.nested);
-        assert_eq!(tsserver_response_params(&nested.seq, &json!("b"), true), json!([["s", "b"]]));
+        assert_eq!(
+            tsserver_response_params(&nested.seq, &json!("b"), true),
+            json!([["s", "b"]])
+        );
         assert!(parse_tsserver_request(&json!({"nope": true})).is_none());
         assert!(parse_tsserver_request(&json!([true, "cmd"])).is_none());
     }
@@ -354,8 +373,7 @@ mod tests {
             r#"{"version":"3.4.4","peerDependencies":{"typescript":">=5.0.0"}}"#,
         )
         .expect("vue manifest");
-        std::fs::write(ts_pkg.join("package.json"), r#"{"version":"4.7.4"}"#)
-            .expect("ts manifest");
+        std::fs::write(ts_pkg.join("package.json"), r#"{"version":"4.7.4"}"#).expect("ts manifest");
         let peer = PeerRequirement {
             package: "typescript".to_string(),
             minimum: "5.0".to_string(),
@@ -366,7 +384,10 @@ mod tests {
             Some(("4.7.4".to_string(), "5.0".to_string()))
         );
         let custom = json!({"tsserver": {"path": "/opt/ts5/tsserver.js"}});
-        assert_eq!(incompatible_peer(&base, &vue_pkg, &peer, Some(&custom)), None);
+        assert_eq!(
+            incompatible_peer(&base, &vue_pkg, &peer, Some(&custom)),
+            None
+        );
         std::fs::write(ts_pkg.join("package.json"), r#"{"version":"5.9.3"}"#)
             .expect("ts manifest upgrade");
         assert_eq!(incompatible_peer(&base, &vue_pkg, &peer, None), None);

@@ -691,6 +691,8 @@ pub struct InteractiveController {
     expanded_version: u64,
     /// Model profiles cached for the model panel.
     panel_profiles: Vec<wf_types::llm::LlmProfile>,
+    /// When `panel_profiles` was last fetched; `None` forces a refresh.
+    panel_profiles_at: Option<std::time::Instant>,
     /// Server default profile id backing unselected thinking checks.
     pub(crate) panel_default_profile: Option<String>,
     /// In-memory switch history: one line per successful model or
@@ -746,10 +748,16 @@ pub struct InteractiveController {
     local_completions: Vec<wf_types::cli::CliCompletionSource>,
     /// Skills cached for the skill panel.
     panel_skills: Vec<wf_types::skill::SkillMetadata>,
+    /// When `panel_skills` was last fetched; `None` forces a refresh.
+    panel_skills_at: Option<std::time::Instant>,
     /// Workflow summaries cached for the workflow panel.
     panel_workflows: Vec<tui_components::panels::WorkflowSummaryRow>,
+    /// When `panel_workflows` was last fetched; `None` forces a refresh.
+    panel_workflows_at: Option<std::time::Instant>,
     /// Declared LLM auth surfaces cached for the auth panel.
     panel_auth: Vec<tui_components::panels::AuthSurfaceRow>,
+    /// When `panel_auth` was last fetched; `None` forces a refresh.
+    panel_auth_at: Option<std::time::Instant>,
     /// Local file and directory candidates for the mention panel.
     panel_mention_files: Vec<tui_components::panels::MentionEntry>,
     /// Server-side mention entities for the current query.

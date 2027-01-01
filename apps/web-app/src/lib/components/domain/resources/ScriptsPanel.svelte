@@ -5,7 +5,7 @@
 	import { t } from '#lib/i18n';
 	import type { Column } from '#lib/ui/components/table';
 	import type { Script } from '#lib/types/models';
-	import { formatNumber, formatRelativeTime } from '#lib/utils/format';
+	import { formatRelativeTime } from '#lib/utils/format';
 
 	interface Props {
 		scripts: Script[];
@@ -21,22 +21,15 @@
 			cellClass: 'font-mono text-caption',
 		},
 		{
-			key: 'runtime',
+			key: 'language',
 			header: t('page.resources.scripts.columnRuntime'),
-			text: (script) => script.runtime,
+			text: (script) => script.language,
 			cellClass: 'text-caption text-muted-foreground',
 		},
 		{
 			key: 'state',
 			header: t('page.resources.scripts.columnState'),
 			cell: scriptStateCell,
-		},
-		{
-			key: 'runs',
-			header: t('page.resources.scripts.columnRuns'),
-			align: 'right',
-			text: (script) => formatNumber(script.runs),
-			cellClass: 'tabular-nums text-caption',
 		},
 		{
 			key: 'updated',

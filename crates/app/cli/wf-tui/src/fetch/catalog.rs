@@ -143,10 +143,22 @@ pub(super) async fn fetch_settings(client: &WfClient) -> CliResult<ScreenData> {
 /// has no catalog source because a fire only means something inside its
 /// own execution.
 pub(super) async fn fetch_catalog(client: &WfClient) -> CliResult<(ScreenData, bool)> {
-    let (templates, resources, events) = tokio::join!(
+    // Page size requested per paged source; the catalog is read-only and
+    // shows the newest window, with `has_more` flagging the truncation.
+    const CATALOG_PAGE_LIMIT: u64 = 200;
+    // Every source awaited below is counted, so the total-failure guard
+    // stays in lockstep with the fetch set.
+    const SOURCE_COUNT: u32 = 6;
+    let tools_path = format!("/api/v1/tools?limit={CATALOG_PAGE_LIMIT}");
+    let scripts_path = format!("/api/v1/scripts?limit={CATALOG_PAGE_LIMIT}");
+    let events_path = format!("/api/v1/events?limit={CATALOG_PAGE_LIMIT}");
+    let (templates, tools, skills, enabled_skills, scripts, events) = tokio::join!(
         client.get_json::<serde_json::Value>("/api/v1/templates/library"),
-        client.get_json::<serde_json::Value>("/api/v1/tools"),
-        client.get_json::<serde_json::Value>("/api/v1/events"),
+        client.get_json::<serde_json::Value>(&tools_path),
+        client.get_json::<serde_json::Value>("/api/v1/skills"),
+        client.get_json::<serde_json::Value>("/api/v1/skills/enabled"),
+        client.get_json::<serde_json::Value>(&scripts_path),
+        client.get_json::<serde_json::Value>(&events_path),
     );
     let mut rows: Vec<CatalogRow> = Vec::new();
     let mut has_more = false;
@@ -178,29 +190,87 @@ pub(super) async fn fetch_catalog(client: &WfClient) -> CliResult<(ScreenData, b
         }
         Err(err) => record_failure(err),
     }
-    match resources {
+    match tools {
         Ok(data) => {
             let (items, more) = page_of(&data);
             has_more |= more;
             rows.extend(items.into_iter().map(|item| {
                 let id = text_of(&item, &["id", "name"]);
                 let name = text_of(&item, &["name", "title", "display_name"]);
-                let status = item
-                    .get("enabled")
-                    .and_then(|v| v.as_bool())
-                    .map(|enabled| {
-                        if enabled {
-                            "enabled".to_string()
-                        } else {
-                            "disabled".to_string()
-                        }
-                    })
-                    .unwrap_or_else(|| text_of(&item, &["status"]));
+                let category = text_of(&item, &["tool_type", "kind"]);
+                let state = match item.get("enabled").and_then(|v| v.as_bool()) {
+                    Some(true) => "enabled".to_string(),
+                    Some(false) => "disabled".to_string(),
+                    None => text_of(&item, &["status"]),
+                };
                 CatalogRow {
                     kind: CatalogKind::Resources,
                     id: if id.is_empty() { name.clone() } else { id },
                     name,
-                    status,
+                    status: join_status(["tool", category.as_str(), state.as_str()]),
+                    summary: String::new(),
+                    detail: pretty_detail(&item),
+                }
+            }));
+        }
+        Err(err) => record_failure(err),
+    }
+    let (enabled_names, enabled_skills_failed): (std::collections::HashSet<String>, bool) =
+        match &enabled_skills {
+            Ok(data) => (
+                items_of(data)
+                    .iter()
+                    .filter_map(|item| {
+                        item.get("name")
+                            .and_then(|v| v.as_str())
+                            .map(str::to_string)
+                    })
+                    .collect(),
+                false,
+            ),
+            Err(_) => (std::collections::HashSet::new(), true),
+        };
+    match skills {
+        Ok(data) => {
+            let (items, more) = page_of(&data);
+            has_more |= more;
+            rows.extend(items.into_iter().map(|item| {
+                let name = text_of(&item, &["name", "title", "display_name"]);
+                let id = text_of(&item, &["id"]);
+                let state = enabled_names
+                    .contains(&name)
+                    .then_some("enabled")
+                    .unwrap_or("disabled");
+                CatalogRow {
+                    kind: CatalogKind::Resources,
+                    id: if id.is_empty() { name.clone() } else { id },
+                    name,
+                    status: join_status(["skill", state, ""]),
+                    summary: String::new(),
+                    detail: pretty_detail(&item),
+                }
+            }));
+        }
+        Err(err) => record_failure(err),
+    }
+    match scripts {
+        Ok(data) => {
+            let (items, more) = page_of(&data);
+            has_more |= more;
+            rows.extend(items.into_iter().map(|item| {
+                let id = text_of(&item, &["id", "name"]);
+                let name = text_of(&item, &["name", "title", "display_name"]);
+                let language = text_of(&item, &["language"]);
+                let state = match item.get("enabled").and_then(|v| v.as_bool()) {
+                    Some(true) => "enabled".to_string(),
+                    Some(false) => "disabled".to_string(),
+                    None => String::new(),
+                };
+                CatalogRow {
+                    kind: CatalogKind::Resources,
+                    id: if id.is_empty() { name.clone() } else { id },
+                    name,
+                    status: join_status(["script", language.as_str(), state.as_str()]),
                     summary: String::new(),
                     detail: pretty_detail(&item),
                 }
@@ -228,12 +298,24 @@ pub(super) async fn fetch_catalog(client: &WfClient) -> CliResult<(ScreenData, b
         }
         Err(err) => record_failure(err),
     }
-    if rows.is_empty() && failures == 4 {
+    if enabled_skills_failed {
+        failures += 1;
+    }
+    if rows.is_empty() && failures == SOURCE_COUNT {
         if let Some(err) = first_err {
             return Err(crate::error::CliError::from(err));
         }
     }
     Ok((ScreenData::Catalog(rows), has_more))
+}
+
+/// Join non-empty status segments with a middle dot.
+fn join_status(parts: [&str; 3]) -> String {
+    parts
+        .into_iter()
+        .filter(|part| !part.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ")
 }
 
 pub(super) async fn fetch_git(client: &WfClient) -> CliResult<(ScreenData, bool)> {

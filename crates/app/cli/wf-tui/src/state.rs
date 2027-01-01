@@ -92,9 +92,9 @@ pub struct ScreenState {
     pub workflow_view: WorkflowView,
     /// Active catalog tab: `None` is the merged All view.
     pub catalog_tab: Option<CatalogKind>,
-    /// Per-tab selection memory, slot 0 is All and slots 1-4 follow
-    /// [`CatalogKind::ALL`] order.
-    pub catalog_positions: [usize; 5],
+    /// Per-tab selection memory, slot 0 is All and the remaining slots
+    /// follow [`CatalogKind::ALL`] order.
+    pub catalog_positions: [usize; tui_core::screen_data::CATALOG_SLOT_COUNT],
     /// Client-side substring filter applied to list screens; cleared on
     /// navigation.
     pub list_filter: String,
@@ -122,7 +122,7 @@ impl ScreenState {
             exec_view: ExecView::Overview,
             workflow_view: WorkflowView::Summary,
             catalog_tab: None,
-            catalog_positions: [0; 5],
+            catalog_positions: [0; tui_core::screen_data::CATALOG_SLOT_COUNT],
             list_filter: String::new(),
             detail_scroll: 0,
             detail: None,
@@ -219,7 +219,7 @@ impl ScreenState {
     /// Reset the catalog to the All tab with cleared per-tab positions.
     pub fn reset_catalog(&mut self) {
         self.catalog_tab = None;
-        self.catalog_positions = [0; 5];
+        self.catalog_positions = [0; tui_core::screen_data::CATALOG_SLOT_COUNT];
     }
 
     /// Cached detail lines when they belong to `key`.

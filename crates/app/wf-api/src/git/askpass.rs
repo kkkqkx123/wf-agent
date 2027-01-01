@@ -58,11 +58,7 @@ pub struct Session {
 impl Session {
     pub fn new() -> GitResult<Self> {
         let nonce = COUNTER.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!(
-            "wf-askpass-{}-{}",
-            std::process::id(),
-            nonce
-        ));
+        let dir = std::env::temp_dir().join(format!("wf-askpass-{}-{}", std::process::id(), nonce));
         std::fs::create_dir_all(&dir)
             .map_err(|e| GitError::Command(format!("askpass directory failed: {e}")))?;
         let script = dir.join("askpass.sh");
@@ -122,8 +118,7 @@ fn classify_prompt(prompt: &str) -> &'static str {
         "passphrase"
     } else if lower.contains("password") {
         "password"
-    } else if lower.contains("username") || lower.contains("user name") || lower.contains("login")
-    {
+    } else if lower.contains("username") || lower.contains("user name") || lower.contains("login") {
         "username"
     } else if lower.contains("fingerprint")
         || lower.contains("yes/no")
@@ -142,7 +137,10 @@ fn publish_askpass(ctx: &ApiContext, root: &Path, request_id: &str, prompt: &str
     metadata.insert("source".to_string(), serde_json::json!("askpass"));
     metadata.insert("request_id".to_string(), serde_json::json!(request_id));
     metadata.insert("prompt".to_string(), serde_json::json!(prompt));
-    metadata.insert("kind".to_string(), serde_json::json!(classify_prompt(prompt)));
+    metadata.insert(
+        "kind".to_string(),
+        serde_json::json!(classify_prompt(prompt)),
+    );
     metadata.insert(
         "directory".to_string(),
         serde_json::json!(root.to_string_lossy().to_string()),
@@ -177,15 +175,11 @@ pub fn respond_action(action: &str, request: &ActionRequest) -> GitResult<Action
     let cancel = optional_bool_param(request, "cancel")?;
     let answer = request.params.get("answer").cloned().unwrap_or_default();
     if answer.len() > 4096 || answer.contains(['\r', '\n', '\0']) {
-        return Err(GitError::Precondition(
-            "invalid askpass answer".to_string(),
-        ));
+        return Err(GitError::Precondition("invalid askpass answer".to_string()));
     }
-    let dir = lock_pending()
-        .remove(&request_id)
-        .ok_or_else(|| {
-            GitError::Precondition("askpass request is not pending or already answered".to_string())
-        })?;
+    let dir = lock_pending().remove(&request_id).ok_or_else(|| {
+        GitError::Precondition("askpass request is not pending or already answered".to_string())
+    })?;
     if cancel {
         let marker = dir.join(format!("cancel-{request_id}"));
         std::fs::write(&marker, b"")
@@ -216,11 +210,19 @@ mod tests {
 
     #[test]
     fn prompt_classification_covers_credentials_and_host_keys() {
-        assert_eq!(classify_prompt("Username for 'https://example.com':"), "username");
-        assert_eq!(classify_prompt("Password for 'https://a@b':"), "password");
-        assert_eq!(classify_prompt("Enter passphrase for key '/tmp/id':"), "passphrase");
         assert_eq!(
-            classify_prompt("The authenticity of host 'x' can't be established. Continue connecting (yes/no)?"),
+            classify_prompt("Username for 'https://example.com':"),
+            "username"
+        );
+        assert_eq!(classify_prompt("Password for 'https://a@b':"), "password");
+        assert_eq!(
+            classify_prompt("Enter passphrase for key '/tmp/id':"),
+            "passphrase"
+        );
+        assert_eq!(
+            classify_prompt(
+                "The authenticity of host 'x' can't be established. Continue connecting (yes/no)?"
+            ),
             "confirm"
         );
         assert_eq!(classify_prompt("Token:"), "text");

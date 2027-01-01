@@ -51,6 +51,7 @@ pub fn is_live_screen(kind: ScreenKind) -> bool {
             | ScreenKind::Catalog
             | ScreenKind::Dashboard
             | ScreenKind::Git
+            | ScreenKind::Settings
     )
 }
 
@@ -205,14 +206,28 @@ fn impact_for_event(event: &wf_types::events::BaseEvent) -> FeedImpact {
         }
         T::GitChanged => FeedImpact::of(vec![ScreenKind::Git], true),
         T::DefinitionLockChanged => FeedImpact::of(vec![ScreenKind::EditSessions], false),
-        T::DefinitionChanged => FeedImpact::of(
-            vec![
-                ScreenKind::Workflow,
-                ScreenKind::EditSessions,
-                ScreenKind::Catalog,
-            ],
-            false,
-        ),
+        T::DefinitionChanged => {
+            let kind = event
+                .metadata
+                .as_ref()
+                .and_then(|metadata| metadata.get("kind"))
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            match kind {
+                "profile" => FeedImpact::of(vec![ScreenKind::Settings, ScreenKind::Catalog], false),
+                "tool" | "script" | "skill" => {
+                    FeedImpact::of(vec![ScreenKind::Workflow, ScreenKind::Catalog], false)
+                }
+                _ => FeedImpact::of(
+                    vec![
+                        ScreenKind::Workflow,
+                        ScreenKind::EditSessions,
+                        ScreenKind::Catalog,
+                    ],
+                    false,
+                ),
+            }
+        }
         T::WorkspaceFileConflict => {
             FeedImpact::of(vec![ScreenKind::Conflicts, ScreenKind::Dashboard], false)
         }
@@ -237,6 +252,29 @@ mod tests {
             agent_loop_id: None,
             metadata: None,
         }
+    }
+
+    #[test]
+    fn definition_changed_routes_by_metadata_kind() {
+        let mut metadata = std::collections::HashMap::new();
+        metadata.insert("kind".to_string(), serde_json::json!("profile"));
+        let mut event = base_fixture(EventType::DefinitionChanged);
+        event.metadata = Some(metadata);
+        let impact = impact_for_event(&event);
+        assert_eq!(
+            impact.screens,
+            vec![ScreenKind::Settings, ScreenKind::Catalog]
+        );
+
+        let impact = impact_for_event(&base_fixture(EventType::DefinitionChanged));
+        assert_eq!(
+            impact.screens,
+            vec![
+                ScreenKind::Workflow,
+                ScreenKind::EditSessions,
+                ScreenKind::Catalog,
+            ]
+        );
     }
 
     #[test]

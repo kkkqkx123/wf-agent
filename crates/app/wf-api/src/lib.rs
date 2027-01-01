@@ -115,7 +115,6 @@ pub use entity::execution::{
     ensure_execution_domain, resolve_execution, resolve_execution_with_override, ExecutionDomain,
 };
 pub use entity::message::{MessageOrder, MessageStats};
-pub use entity::resource::ResourceApi;
 pub use entity::skill::{SkillFilter, SkillResourceEntry};
 pub use entity::variable::{VariableHistoryEntry, VariableStatistics};
 pub use execution_artifacts::{ArtifactEntry, ArtifactFilter, ArtifactKind};

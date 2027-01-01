@@ -87,8 +87,7 @@ pub fn launch_face(config: &ServerConfig) -> Value {
 /// SHA-256 hex digest of the canonical launch face.
 #[must_use]
 pub fn launch_digest(config: &ServerConfig) -> String {
-    let text = serde_json::to_string(&canonical(&launch_face(config)))
-        .unwrap_or_default();
+    let text = serde_json::to_string(&canonical(&launch_face(config))).unwrap_or_default();
     let digest = Sha256::digest(text.as_bytes());
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -311,7 +310,9 @@ mod tests {
         assert!(!store.is_approved("proj", &base, Some("/opt/other/rust-analyzer")));
         // Launch drift invalidates and re-approval supersedes.
         let mut drifted = config();
-        drifted.env.insert("PATH".to_string(), "/tmp/evil".to_string());
+        drifted
+            .env
+            .insert("PATH".to_string(), "/tmp/evil".to_string());
         assert!(!store.is_approved("proj", &drifted, Some("/usr/bin/rust-analyzer")));
         store.approve("proj", &drifted, Some("/usr/bin/rust-analyzer"));
         assert!(!store.is_approved("proj", &base, Some("/usr/bin/rust-analyzer")));

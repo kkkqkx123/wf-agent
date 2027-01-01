@@ -20,10 +20,12 @@ pub async fn save_script_with_impact(
     script: &ScriptStorageMetadata,
 ) -> crate::ApiResult<crate::infra::dependency::UpdateImpactReport> {
     ctx.storage.script.save(script).await?;
-    crate::infra::dependency::check_update_impact(
+    crate::infra::dependency::apply_resource_impact(
         ctx,
         crate::infra::dependency::DependencyKind::Script,
         &script.id.to_string(),
+        "script",
+        "saved",
     )
     .await
 }
@@ -96,6 +98,40 @@ pub async fn enable_script(ctx: &StorageContext, id: &str) -> crate::ApiResult<(
 
 pub async fn disable_script(ctx: &StorageContext, id: &str) -> crate::ApiResult<()> {
     set_script_enabled(ctx, id, false).await.map(|_| ())
+}
+
+/// Enable a script and report the impact on dependent workflows. The
+/// transition is announced through the shared resource event so cached
+/// client views invalidate.
+pub async fn enable_script_with_impact(
+    ctx: &crate::infra::context::ApiContext,
+    id: &str,
+) -> crate::ApiResult<crate::infra::dependency::UpdateImpactReport> {
+    enable_script(&ctx.storage, id).await?;
+    crate::infra::dependency::apply_resource_impact(
+        ctx,
+        crate::infra::dependency::DependencyKind::Script,
+        id,
+        "script",
+        "saved",
+    )
+    .await
+}
+
+/// Disable a script and report the impact on dependent workflows.
+pub async fn disable_script_with_impact(
+    ctx: &crate::infra::context::ApiContext,
+    id: &str,
+) -> crate::ApiResult<crate::infra::dependency::UpdateImpactReport> {
+    disable_script(&ctx.storage, id).await?;
+    crate::infra::dependency::apply_resource_impact(
+        ctx,
+        crate::infra::dependency::DependencyKind::Script,
+        id,
+        "script",
+        "saved",
+    )
+    .await
 }
 
 pub async fn is_script_enabled(ctx: &StorageContext, id: &str) -> crate::ApiResult<bool> {

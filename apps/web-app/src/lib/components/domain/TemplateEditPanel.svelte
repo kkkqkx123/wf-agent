@@ -4,6 +4,7 @@
 	import Dialog from '#lib/ui/components/Dialog.svelte';
 	import Input from '#lib/ui/components/Input.svelte';
 	import Segmented from '#lib/ui/components/Segmented.svelte';
+	import Select from '#lib/ui/components/Select.svelte';
 	import Textarea from '#lib/ui/components/Textarea.svelte';
 	import IssueList from '#lib/components/domain/IssueList.svelte';
 	import TriggerDefinitionForm from '#lib/components/domain/templates/TriggerDefinitionForm.svelte';
@@ -11,7 +12,7 @@
 	import JsonEditor from '#lib/ui/components/JsonEditor.svelte';
 	import type { CanvasPosition } from '#lib/components/domain/GraphCanvas.svelte';
 	import { GraphEditStore } from '#lib/graph/edit-store.svelte';
-	import type { DisplayNode } from '#lib/graph/display-model';
+	import type { DisplayNode, NodeReference, NodeReferenceKind } from '#lib/graph/display-model';
 	import type { TemplateEditTab } from '#lib/types/models';
 	import {
 		describeValidationGate,
@@ -105,6 +106,21 @@
 	let highlightField = $state<string | null>(null);
 	let lastGraphRequest = 0;
 
+	// Selected-node detail editors: the config blob and the typed reference
+	// list are edited beside the canvas instead of through raw JSON. Drafts
+	// stay local while typing and commit to the graph store on change.
+	let configText = $state('{}');
+	let configError = $state<string | null>(null);
+	let referencesDraft = $state<NodeReference[]>([]);
+	let detailNodeId: string | null = null;
+
+	const referenceKindOptions: Array<{ value: NodeReferenceKind; label: string }> = [
+		{ value: 'node_template', label: t('domain.templateEdit.refKindNodeTemplate') },
+		{ value: 'sub_workflow', label: t('domain.templateEdit.refKindSubWorkflow') },
+		{ value: 'triggered_workflow', label: t('domain.templateEdit.refKindTriggeredWorkflow') },
+		{ value: 'trigger_template', label: t('domain.templateEdit.refKindTriggerTemplate') },
+	];
+
 	// Programmatic graph entry (for example the preview "Edit graph"
 	// button) loads the canvas the same way a tab switch does.
 	$effect(() => {
@@ -172,6 +188,65 @@
 	const selectedNode = $derived(
 		store.selectedId ? (store.nodes.find((node) => node.id === store.selectedId) ?? null) : null,
 	);
+
+	// Reload the detail drafts only when the selection changes, so typing in
+	// the config editor is not overwritten by the store echo.
+	$effect(() => {
+		const id = store.selectedId;
+		if (id === detailNodeId) return;
+		detailNodeId = id;
+		const node = id ? store.nodes.find((entry) => entry.id === id) : null;
+		configText = node?.config ? JSON.stringify(node.config, null, 2) : '{}';
+		configError = null;
+		referencesDraft = (node?.references ?? []).map((reference) => ({ ...reference }));
+	});
+
+	function commitConfig(): void {
+		if (!store.selectedId) return;
+		let parsed: unknown;
+		try {
+			parsed = JSON.parse(configText);
+		} catch (e) {
+			configError = e instanceof Error ? e.message : 'Invalid JSON';
+			return;
+		}
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			configError = t('domain.templateEdit.nodeConfigInvalid');
+			return;
+		}
+		configError = null;
+		const next = parsed as Record<string, unknown>;
+		store.updateNode(store.selectedId, {
+			config: Object.keys(next).length > 0 ? next : undefined,
+		});
+	}
+
+	/** Write the cleaned reference list into the graph store. Entries with a
+	 * blank target id stay local until they name a target. */
+	function applyReferences(): void {
+		if (!store.selectedId) return;
+		const cleaned = referencesDraft
+			.filter((reference) => reference.id.trim() !== '')
+			.map((reference) => ({
+				kind: reference.kind,
+				id: reference.id.trim(),
+				...(reference.version && reference.version.trim() !== ''
+					? { version: reference.version.trim() }
+					: {}),
+			}));
+		store.updateNode(store.selectedId, {
+			references: cleaned.length > 0 ? cleaned : undefined,
+		});
+	}
+
+	function addReference(): void {
+		referencesDraft = [...referencesDraft, { kind: 'node_template', id: '' }];
+	}
+
+	function removeReference(index: number): void {
+		referencesDraft = referencesDraft.filter((_, position) => position !== index);
+		applyReferences();
+	}
 
 	const nodeSnippet = $derived.by(() => {
 		if (!store.selectedId) return null;
@@ -464,6 +539,76 @@
 							}}
 						/>
 					</label>
+					<div class="col-span-2 space-y-1">
+						<span class="block text-caption text-muted-foreground"
+							>{t('domain.templateEdit.nodeConfig')}</span
+						>
+						<Textarea
+							bind:value={configText}
+							placeholder={'{\n  "profile_id": "…"\n}'}
+							class="min-h-24 font-mono text-micro"
+							onchange={commitConfig}
+						/>
+						{#if configError}
+							<p class="text-caption text-destructive">{configError}</p>
+						{/if}
+					</div>
+					<div class="col-span-2 space-y-1">
+						<span class="block text-caption text-muted-foreground"
+							>{t('domain.templateEdit.references')}</span
+						>
+						{#each referencesDraft as reference, index (index)}
+							<div class="flex items-center gap-1">
+								<Select
+									size="sm"
+									value={reference.kind}
+									options={referenceKindOptions}
+									class="w-36 shrink-0"
+									onchange={(value) => {
+										referencesDraft = referencesDraft.map((entry, position) =>
+											position === index
+												? { ...entry, kind: value as NodeReferenceKind }
+												: entry,
+										);
+										applyReferences();
+									}}
+								/>
+								<Input
+									size="sm"
+									value={reference.id}
+									placeholder={t('domain.templateEdit.referenceId')}
+									oninput={(event) => {
+										const next = (event.currentTarget as HTMLInputElement).value;
+										referencesDraft = referencesDraft.map((entry, position) =>
+											position === index ? { ...entry, id: next } : entry,
+										);
+									}}
+									onchange={() => applyReferences()}
+								/>
+								<Input
+									size="sm"
+									value={reference.version ?? ''}
+									placeholder={t('domain.templateEdit.referenceVersion')}
+									class="w-28 shrink-0"
+									oninput={(event) => {
+										const next = (event.currentTarget as HTMLInputElement).value;
+										referencesDraft = referencesDraft.map((entry, position) =>
+											position === index
+												? { ...entry, version: next || undefined }
+												: entry,
+										);
+									}}
+									onchange={() => applyReferences()}
+								/>
+								<Button variant="ghost" size="sm" onclick={() => removeReference(index)}>
+									{t('domain.templateEdit.removeReference')}
+								</Button>
+							</div>
+						{/each}
+						<Button variant="outline" size="sm" onclick={addReference}>
+							{t('domain.templateEdit.addReference')}
+						</Button>
+					</div>
 				</div>
 			{/key}
 		{/if}

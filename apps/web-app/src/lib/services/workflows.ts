@@ -171,10 +171,14 @@ function savedWorkflow(data: unknown, fallback: string): Workflow {
 	return toWorkflow({ ...dto, id: report.resourceId || dto.id || fallback });
 }
 
-/** Create a new workflow. */
+/**
+ * Create a new workflow. The creation endpoint takes the definition
+ * document itself (not a wrapper), so the name is merged into the body.
+ */
 export async function createWorkflow(name: string, definition: object): Promise<Workflow> {
+	const body = { ...(definition as Record<string, unknown>), name };
 	const data = requireData(
-		await call<unknown>(client.POST('/api/v1/workflows', { body: { name, definition } })),
+		await call<unknown>(client.POST('/api/v1/workflows', { body })),
 		'Workflow creation',
 	);
 	return savedWorkflow(data, '');

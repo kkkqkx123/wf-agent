@@ -1,0 +1,1224 @@
+diff --git a/apps/web-app/messages/en.json b/apps/web-app/messages/en.json
+index 3ad40ce..e499a6f 100644
+--- a/apps/web-app/messages/en.json
++++ b/apps/web-app/messages/en.json
+@@ -698,8 +698,12 @@
+ 	"domain.definition.draftsTitle": "Drafts",
+ 	"domain.definition.impactEmpty": "No workflows reference this definition",
+ 	"domain.definition.impactLoadFailed": "Failed to load dependent impact",
++	"domain.definition.impactNeedsAttention": "Some dependents fail validation and were marked expired; fix them before running.",
+ 	"domain.definition.impactSummary": "{count} dependents ({passed} passed, {warnings} warnings, {errors} errors)",
+ 	"domain.definition.impactTitle": "Dependent impact",
++	"domain.definition.lifecycleDraft": "Draft",
++	"domain.definition.lifecycleExpired": "Expired",
++	"domain.definition.lifecycleFormal": "Formal",
+ 	"domain.definition.loadFailed": "Failed to load definition capabilities",
+ 	"domain.definition.promoteFailed": "Promotion failed",
+ 	"domain.definition.promoted": "Draft promoted ({passed} passed, {warnings} warnings)",
+@@ -1805,6 +1809,7 @@
+ 	"domain.template.summary": "Summary",
+ 	"domain.template.uses": "Uses",
+ 	"domain.template.version": "Version",
++	"domain.templateEdit.addReference": "Add reference",
+ 	"domain.templateEdit.backToJson": "Back to JSON",
+ 	"domain.templateEdit.checkWithServer": "Check with server rules",
+ 	"domain.templateEdit.checking": "Checking…",
+@@ -1826,9 +1831,19 @@
+ 	"domain.templateEdit.jsonError": "JSON error",
+ 	"domain.templateEdit.mergeHint": "Graph edits merge into JSON on save; issues map back to graph nodes.",
+ 	"domain.templateEdit.noNodesArray": "No nodes array in the definition yet.",
++	"domain.templateEdit.nodeConfig": "Node config (JSON)",
++	"domain.templateEdit.nodeConfigInvalid": "Config must be a JSON object",
+ 	"domain.templateEdit.nodeName": "Node name",
+ 	"domain.templateEdit.nodeType": "Node type",
+ 	"domain.templateEdit.readOnlyUntilFree": " · read-only until the lock is free.",
++	"domain.templateEdit.refKindNodeTemplate": "Node template",
++	"domain.templateEdit.refKindSubWorkflow": "Sub-workflow",
++	"domain.templateEdit.refKindTriggerTemplate": "Trigger template",
++	"domain.templateEdit.refKindTriggeredWorkflow": "Triggered workflow",
++	"domain.templateEdit.referenceId": "Target id",
++	"domain.templateEdit.referenceVersion": "Version (optional)",
++	"domain.templateEdit.references": "References",
++	"domain.templateEdit.removeReference": "Remove",
+ 	"domain.templateEdit.syntaxError": "Syntax error",
+ 	"domain.templateEdit.topologyHint": "Graph edits merge into JSON on save; issues map back to graph nodes.",
+ 	"domain.templateEdit.valid": "Valid",
+@@ -3321,7 +3336,6 @@
+ 	"page.templates.tabWorkflow": "Workflow",
+ 	"page.templates.title": "Definition library",
+ 	"page.templates.usageCount": "{count} uses",
+-	"page.templates.validationFailed": "Server validation failed",
+ 	"page.templates.validationPassed": "Server validation passed",
+ 	"page.terminal.title": "Terminal",
+ 	"pty.ptyPanel.allClosed": "All sessions are closed.",
+diff --git a/apps/web-app/messages/fragments/domain.en.json b/apps/web-app/messages/fragments/domain.en.json
+index 376f6f8..a1164ee 100644
+--- a/apps/web-app/messages/fragments/domain.en.json
++++ b/apps/web-app/messages/fragments/domain.en.json
+@@ -1499,5 +1499,20 @@
+ 	"domain.git.log.interactiveRebase": "Interactive rebase",
+ 	"domain.git.log.rebaseBase": "Base: {base}",
+ 	"domain.git.log.moveUp": "Move up",
+-	"domain.git.log.moveDown": "Move down"
++	"domain.git.log.moveDown": "Move down",
++	"domain.definition.impactNeedsAttention": "Some dependents fail validation and were marked expired; fix them before running.",
++	"domain.definition.lifecycleDraft": "Draft",
++	"domain.definition.lifecycleExpired": "Expired",
++	"domain.definition.lifecycleFormal": "Formal",
++	"domain.templateEdit.addReference": "Add reference",
++	"domain.templateEdit.nodeConfig": "Node config (JSON)",
++	"domain.templateEdit.nodeConfigInvalid": "Config must be a JSON object",
++	"domain.templateEdit.refKindNodeTemplate": "Node template",
++	"domain.templateEdit.refKindSubWorkflow": "Sub-workflow",
++	"domain.templateEdit.refKindTriggerTemplate": "Trigger template",
++	"domain.templateEdit.refKindTriggeredWorkflow": "Triggered workflow",
++	"domain.templateEdit.referenceId": "Target id",
++	"domain.templateEdit.referenceVersion": "Version (optional)",
++	"domain.templateEdit.references": "References",
++	"domain.templateEdit.removeReference": "Remove"
+ }
+diff --git a/apps/web-app/messages/fragments/domain.zh.json b/apps/web-app/messages/fragments/domain.zh.json
+index 7f5a5b0..9e62bab 100644
+--- a/apps/web-app/messages/fragments/domain.zh.json
++++ b/apps/web-app/messages/fragments/domain.zh.json
+@@ -1499,5 +1499,20 @@
+ 	"domain.git.log.interactiveRebase": "交互式变基",
+ 	"domain.git.log.rebaseBase": "基点：{base}",
+ 	"domain.git.log.moveUp": "上移",
+-	"domain.git.log.moveDown": "下移"
++	"domain.git.log.moveDown": "下移",
++	"domain.definition.impactNeedsAttention": "部分依赖校验失败并已标记过期，请在运行前修复。",
++	"domain.definition.lifecycleDraft": "草稿",
++	"domain.definition.lifecycleExpired": "已过期",
++	"domain.definition.lifecycleFormal": "正式",
++	"domain.templateEdit.addReference": "添加引用",
++	"domain.templateEdit.nodeConfig": "节点配置（JSON）",
++	"domain.templateEdit.nodeConfigInvalid": "配置必须是 JSON 对象",
++	"domain.templateEdit.refKindNodeTemplate": "节点模板",
++	"domain.templateEdit.refKindSubWorkflow": "子工作流",
++	"domain.templateEdit.refKindTriggerTemplate": "触发器模板",
++	"domain.templateEdit.refKindTriggeredWorkflow": "触发式工作流",
++	"domain.templateEdit.referenceId": "目标 ID",
++	"domain.templateEdit.referenceVersion": "版本（可选）",
++	"domain.templateEdit.references": "引用",
++	"domain.templateEdit.removeReference": "移除"
+ }
+diff --git a/apps/web-app/messages/fragments/pages.en.json b/apps/web-app/messages/fragments/pages.en.json
+index 10dac0b..0a3fbf9 100644
+--- a/apps/web-app/messages/fragments/pages.en.json
++++ b/apps/web-app/messages/fragments/pages.en.json
+@@ -1021,7 +1021,6 @@
+ 	"page.templates.tabWorkflow": "Workflow",
+ 	"page.templates.title": "Definition library",
+ 	"page.templates.usageCount": "{count} uses",
+-	"page.templates.validationFailed": "Server validation failed",
+ 	"page.templates.validationPassed": "Server validation passed",
+ 	"page.terminal.title": "Terminal",
+ 	"page.settings.acpAgents": "External ACP agents",
+diff --git a/apps/web-app/messages/fragments/pages.zh.json b/apps/web-app/messages/fragments/pages.zh.json
+index e7560a1..15e3699 100644
+--- a/apps/web-app/messages/fragments/pages.zh.json
++++ b/apps/web-app/messages/fragments/pages.zh.json
+@@ -1021,7 +1021,6 @@
+ 	"page.templates.tabWorkflow": "工作流",
+ 	"page.templates.title": "定义库",
+ 	"page.templates.usageCount": "{count} 次使用",
+-	"page.templates.validationFailed": "服务端校验失败",
+ 	"page.templates.validationPassed": "服务端校验通过",
+ 	"page.terminal.title": "终端",
+ 	"page.settings.acpAgents": "外部 ACP Agent",
+diff --git a/apps/web-app/messages/zh.json b/apps/web-app/messages/zh.json
+index 063d0da..660e61b 100644
+--- a/apps/web-app/messages/zh.json
++++ b/apps/web-app/messages/zh.json
+@@ -698,8 +698,12 @@
+ 	"domain.definition.draftsTitle": "草稿",
+ 	"domain.definition.impactEmpty": "没有工作流引用此定义",
+ 	"domain.definition.impactLoadFailed": "依赖影响加载失败",
++	"domain.definition.impactNeedsAttention": "部分依赖校验失败并已标记过期，请在运行前修复。",
+ 	"domain.definition.impactSummary": "{count} 个依赖方（{passed} 通过，{warnings} 告警，{errors} 错误）",
+ 	"domain.definition.impactTitle": "依赖影响",
++	"domain.definition.lifecycleDraft": "草稿",
++	"domain.definition.lifecycleExpired": "已过期",
++	"domain.definition.lifecycleFormal": "正式",
+ 	"domain.definition.loadFailed": "定义能力加载失败",
+ 	"domain.definition.promoteFailed": "提升失败",
+ 	"domain.definition.promoted": "草稿已提升（{passed} 通过，{warnings} 告警）",
+@@ -1805,6 +1809,7 @@
+ 	"domain.template.summary": "摘要",
+ 	"domain.template.uses": "使用次数",
+ 	"domain.template.version": "版本",
++	"domain.templateEdit.addReference": "添加引用",
+ 	"domain.templateEdit.backToJson": "返回 JSON",
+ 	"domain.templateEdit.checkWithServer": "按服务端规则检查",
+ 	"domain.templateEdit.checking": "检查中…",
+@@ -1826,9 +1831,19 @@
+ 	"domain.templateEdit.jsonError": "JSON 错误",
+ 	"domain.templateEdit.mergeHint": "保存时图编辑会合并进 JSON；问题会映射回图节点。",
+ 	"domain.templateEdit.noNodesArray": "定义中还没有 nodes 数组。",
++	"domain.templateEdit.nodeConfig": "节点配置（JSON）",
++	"domain.templateEdit.nodeConfigInvalid": "配置必须是 JSON 对象",
+ 	"domain.templateEdit.nodeName": "节点名称",
+ 	"domain.templateEdit.nodeType": "节点类型",
+ 	"domain.templateEdit.readOnlyUntilFree": " · 锁释放前只读。",
++	"domain.templateEdit.refKindNodeTemplate": "节点模板",
++	"domain.templateEdit.refKindSubWorkflow": "子工作流",
++	"domain.templateEdit.refKindTriggerTemplate": "触发器模板",
++	"domain.templateEdit.refKindTriggeredWorkflow": "触发式工作流",
++	"domain.templateEdit.referenceId": "目标 ID",
++	"domain.templateEdit.referenceVersion": "版本（可选）",
++	"domain.templateEdit.references": "引用",
++	"domain.templateEdit.removeReference": "移除",
+ 	"domain.templateEdit.syntaxError": "语法错误",
+ 	"domain.templateEdit.topologyHint": "保存时图编辑会合并进 JSON；问题会映射回图节点。",
+ 	"domain.templateEdit.valid": "有效",
+@@ -3321,7 +3336,6 @@
+ 	"page.templates.tabWorkflow": "工作流",
+ 	"page.templates.title": "定义库",
+ 	"page.templates.usageCount": "{count} 次使用",
+-	"page.templates.validationFailed": "服务端校验失败",
+ 	"page.templates.validationPassed": "服务端校验通过",
+ 	"page.terminal.title": "终端",
+ 	"pty.ptyPanel.allClosed": "所有会话已关闭。",
+diff --git a/apps/web-app/src/lib/components/domain/DefinitionCapabilities.svelte b/apps/web-app/src/lib/components/domain/DefinitionCapabilities.svelte
+index 455c8a4..390a84e 100644
+--- a/apps/web-app/src/lib/components/domain/DefinitionCapabilities.svelte
++++ b/apps/web-app/src/lib/components/domain/DefinitionCapabilities.svelte
+@@ -8,12 +8,15 @@
+ 	import DefinitionDraftsPanel from '#lib/components/domain/DefinitionDraftsPanel.svelte';
+ 	import DefinitionVersionsPanel from '#lib/components/domain/DefinitionVersionsPanel.svelte';
+ 	import {
++		getDefinitionLifecycle,
+ 		listDefinitionDrafts,
+ 		listDefinitionVersions,
+ 		promoteDefinitionDraft,
+ 		validateDefinitionDraft,
++		type DefinitionLifecycle,
+ 	} from '#lib/services/definitions';
+ 	import { getDependencyImpact } from '#lib/services/dependencies';
++	import { watchDefinitionInvalidation } from '#lib/services/list-invalidation';
+ 	import { getWorkflowGraph } from '#lib/services/workflows';
+ 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
+ 	import { EditLockStore } from '#lib/stores/edit-lock.svelte';
+@@ -42,6 +45,7 @@
+ 
+ 	let drafts = $state<DefinitionDraft[]>([]);
+ 	let versions = $state<DefinitionVersion[]>([]);
++	let lifecycle = $state<DefinitionLifecycle | null>(null);
+ 	let nodes = $state<DisplayNode[]>([]);
+ 	let edges = $state<DisplayEdge[]>([]);
+ 	let impact = $state<PromoteReport | null>(null);
+@@ -77,12 +81,14 @@
+ 		loading = true;
+ 		loadError = null;
+ 		try {
+-			const [loadedDrafts, loadedVersions] = await Promise.all([
++			const [loadedDrafts, loadedVersions, loadedLifecycle] = await Promise.all([
+ 				listDefinitionDrafts(kind, definitionId),
+ 				listDefinitionVersions(kind, definitionId),
++				getDefinitionLifecycle(kind, definitionId).catch(() => null),
+ 			]);
+ 			drafts = loadedDrafts;
+ 			versions = loadedVersions;
++			lifecycle = loadedLifecycle;
+ 			try {
+ 				impact = await getDependencyImpact(kind, definitionId);
+ 			} catch {
+@@ -186,11 +192,21 @@
+ 
+ 	onMount(() => {
+ 		void load();
++		// Another editor (or an upstream child change) invalidates the
++		// cached drafts, versions and impact: refresh them in place.
++		return watchDefinitionInvalidation(() => void load());
+ 	});
+ </script>
+ 
+ <div class="space-y-3">
+ 	<div class="flex flex-wrap items-center gap-2 text-caption">
++		{#if lifecycle === 'draft'}
++			<Badge variant="warning">{t('domain.definition.lifecycleDraft')}</Badge>
++		{:else if lifecycle === 'expired'}
++			<Badge variant="danger">{t('domain.definition.lifecycleExpired')}</Badge>
++		{:else if lifecycle === 'formal'}
++			<Badge variant="success">{t('domain.definition.lifecycleFormal')}</Badge>
++		{/if}
+ 		{#if lock.held}
+ 			<Badge variant="success">{t('domain.workflowEdit.lockHeld')}</Badge>
+ 		{:else if lock.lockedByOther}
+@@ -268,6 +284,11 @@
+ 					</span>
+ 				{/if}
+ 			</div>
++			{#if impact && impact.errorCount > 0}
++				<p class="mt-2 text-caption text-warning">
++					{t('domain.definition.impactNeedsAttention')}
++				</p>
++			{/if}
+ 			{#if impact && impact.dependents.length > 0}
+ 				<div class="mt-3 space-y-2">
+ 					{#each impact.dependents as row (`${row.workflowId}:${row.nodeId}:${row.field}`)}
+diff --git a/apps/web-app/src/lib/components/domain/TemplateEditPanel.svelte b/apps/web-app/src/lib/components/domain/TemplateEditPanel.svelte
+index 7b377e7..8e41c64 100644
+--- a/apps/web-app/src/lib/components/domain/TemplateEditPanel.svelte
++++ b/apps/web-app/src/lib/components/domain/TemplateEditPanel.svelte
+@@ -4,6 +4,7 @@
+ 	import Dialog from '#lib/ui/components/Dialog.svelte';
+ 	import Input from '#lib/ui/components/Input.svelte';
+ 	import Segmented from '#lib/ui/components/Segmented.svelte';
++	import Select from '#lib/ui/components/Select.svelte';
+ 	import Textarea from '#lib/ui/components/Textarea.svelte';
+ 	import IssueList from '#lib/components/domain/IssueList.svelte';
+ 	import TriggerDefinitionForm from '#lib/components/domain/templates/TriggerDefinitionForm.svelte';
+@@ -11,7 +12,7 @@
+ 	import JsonEditor from '#lib/ui/components/JsonEditor.svelte';
+ 	import type { CanvasPosition } from '#lib/components/domain/GraphCanvas.svelte';
+ 	import { GraphEditStore } from '#lib/graph/edit-store.svelte';
+-	import type { DisplayNode } from '#lib/graph/display-model';
++	import type { DisplayNode, NodeReference, NodeReferenceKind } from '#lib/graph/display-model';
+ 	import type { TemplateEditTab } from '#lib/types/models';
+ 	import {
+ 		describeValidationGate,
+@@ -105,6 +106,21 @@
+ 	let highlightField = $state<string | null>(null);
+ 	let lastGraphRequest = 0;
+ 
++	// Selected-node detail editors: the config blob and the typed reference
++	// list are edited beside the canvas instead of through raw JSON. Drafts
++	// stay local while typing and commit to the graph store on change.
++	let configText = $state('{}');
++	let configError = $state<string | null>(null);
++	let referencesDraft = $state<NodeReference[]>([]);
++	let detailNodeId: string | null = null;
++
++	const referenceKindOptions: Array<{ value: NodeReferenceKind; label: string }> = [
++		{ value: 'node_template', label: t('domain.templateEdit.refKindNodeTemplate') },
++		{ value: 'sub_workflow', label: t('domain.templateEdit.refKindSubWorkflow') },
++		{ value: 'triggered_workflow', label: t('domain.templateEdit.refKindTriggeredWorkflow') },
++		{ value: 'trigger_template', label: t('domain.templateEdit.refKindTriggerTemplate') },
++	];
++
+ 	// Programmatic graph entry (for example the preview "Edit graph"
+ 	// button) loads the canvas the same way a tab switch does.
+ 	$effect(() => {
+@@ -173,6 +189,65 @@
+ 		store.selectedId ? (store.nodes.find((node) => node.id === store.selectedId) ?? null) : null,
+ 	);
+ 
++	// Reload the detail drafts only when the selection changes, so typing in
++	// the config editor is not overwritten by the store echo.
++	$effect(() => {
++		const id = store.selectedId;
++		if (id === detailNodeId) return;
++		detailNodeId = id;
++		const node = id ? store.nodes.find((entry) => entry.id === id) : null;
++		configText = node?.config ? JSON.stringify(node.config, null, 2) : '{}';
++		configError = null;
++		referencesDraft = (node?.references ?? []).map((reference) => ({ ...reference }));
++	});
++
++	function commitConfig(): void {
++		if (!store.selectedId) return;
++		let parsed: unknown;
++		try {
++			parsed = JSON.parse(configText);
++		} catch (e) {
++			configError = e instanceof Error ? e.message : 'Invalid JSON';
++			return;
++		}
++		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
++			configError = t('domain.templateEdit.nodeConfigInvalid');
++			return;
++		}
++		configError = null;
++		const next = parsed as Record<string, unknown>;
++		store.updateNode(store.selectedId, {
++			config: Object.keys(next).length > 0 ? next : undefined,
++		});
++	}
++
++	/** Write the cleaned reference list into the graph store. Entries with a
++	 * blank target id stay local until they name a target. */
++	function applyReferences(): void {
++		if (!store.selectedId) return;
++		const cleaned = referencesDraft
++			.filter((reference) => reference.id.trim() !== '')
++			.map((reference) => ({
++				kind: reference.kind,
++				id: reference.id.trim(),
++				...(reference.version && reference.version.trim() !== ''
++					? { version: reference.version.trim() }
++					: {}),
++			}));
++		store.updateNode(store.selectedId, {
++			references: cleaned.length > 0 ? cleaned : undefined,
++		});
++	}
++
++	function addReference(): void {
++		referencesDraft = [...referencesDraft, { kind: 'node_template', id: '' }];
++	}
++
++	function removeReference(index: number): void {
++		referencesDraft = referencesDraft.filter((_, position) => position !== index);
++		applyReferences();
++	}
++
+ 	const nodeSnippet = $derived.by(() => {
+ 		if (!store.selectedId) return null;
+ 		// Graph tab only renders for workflow templates; node/trigger kinds
+@@ -464,6 +539,76 @@
+ 							}}
+ 						/>
+ 					</label>
++					<div class="col-span-2 space-y-1">
++						<span class="block text-caption text-muted-foreground"
++							>{t('domain.templateEdit.nodeConfig')}</span
++						>
++						<Textarea
++							bind:value={configText}
++							placeholder={'{\n  "profile_id": "…"\n}'}
++							class="min-h-24 font-mono text-micro"
++							onchange={commitConfig}
++						/>
++						{#if configError}
++							<p class="text-caption text-destructive">{configError}</p>
++						{/if}
++					</div>
++					<div class="col-span-2 space-y-1">
++						<span class="block text-caption text-muted-foreground"
++							>{t('domain.templateEdit.references')}</span
++						>
++						{#each referencesDraft as reference, index (index)}
++							<div class="flex items-center gap-1">
++								<Select
++									size="sm"
++									value={reference.kind}
++									options={referenceKindOptions}
++									class="w-36 shrink-0"
++									onchange={(value) => {
++										referencesDraft = referencesDraft.map((entry, position) =>
++											position === index
++												? { ...entry, kind: value as NodeReferenceKind }
++												: entry,
++										);
++										applyReferences();
++									}}
++								/>
++								<Input
++									size="sm"
++									value={reference.id}
++									placeholder={t('domain.templateEdit.referenceId')}
++									oninput={(event) => {
++										const next = (event.currentTarget as HTMLInputElement).value;
++										referencesDraft = referencesDraft.map((entry, position) =>
++											position === index ? { ...entry, id: next } : entry,
++										);
++									}}
++									onchange={() => applyReferences()}
++								/>
++								<Input
++									size="sm"
++									value={reference.version ?? ''}
++									placeholder={t('domain.templateEdit.referenceVersion')}
++									class="w-28 shrink-0"
++									oninput={(event) => {
++										const next = (event.currentTarget as HTMLInputElement).value;
++										referencesDraft = referencesDraft.map((entry, position) =>
++											position === index
++												? { ...entry, version: next || undefined }
++												: entry,
++										);
++									}}
++									onchange={() => applyReferences()}
++								/>
++								<Button variant="ghost" size="sm" onclick={() => removeReference(index)}>
++									{t('domain.templateEdit.removeReference')}
++								</Button>
++							</div>
++						{/each}
++						<Button variant="outline" size="sm" onclick={addReference}>
++							{t('domain.templateEdit.addReference')}
++						</Button>
++					</div>
+ 				</div>
+ 			{/key}
+ 		{/if}
+diff --git a/apps/web-app/src/lib/graph/edit-store.svelte.ts b/apps/web-app/src/lib/graph/edit-store.svelte.ts
+index 2bbae3d..2d41c5e 100644
+--- a/apps/web-app/src/lib/graph/edit-store.svelte.ts
++++ b/apps/web-app/src/lib/graph/edit-store.svelte.ts
+@@ -282,8 +282,15 @@ export class GraphEditStore {
+ 		this.future = [...this.future];
+ 	}
+ 
+-	/** Update topology attributes of one node with undo support. */
+-	updateNode(id: string, patch: Partial<Pick<DisplayNode, 'label' | 'kind'>>): void {
++	/**
++	 * Update topology attributes of one node with undo support: display
++	 * identity, the config blob and the typed reference list. Passing
++	 * `undefined` for config or references clears that field.
++	 */
++	updateNode(
++		id: string,
++		patch: Partial<Pick<DisplayNode, 'label' | 'kind' | 'config' | 'references'>>,
++	): void {
+ 		if (!this.nodes.some((node) => node.id === id)) return;
+ 		this.commit();
+ 		this.nodes = this.nodes.map((node) => (node.id === id ? { ...node, ...patch } : node));
+diff --git a/apps/web-app/src/lib/services/definitions.ts b/apps/web-app/src/lib/services/definitions.ts
+index 5b27e65..e213b3a 100644
+--- a/apps/web-app/src/lib/services/definitions.ts
++++ b/apps/web-app/src/lib/services/definitions.ts
+@@ -334,6 +334,38 @@ export async function promoteDefinitionDraft(
+ 	return toPromotion(data);
+ }
+ 
++// ── lifecycle ────────────────────────────────────────────────────
++
++/** Lifecycle state of a definition id: a draft shadows the formal row,
++ * and an expired row was invalidated by an upstream dependency change. */
++export type DefinitionLifecycle = 'draft' | 'formal' | 'expired';
++
++/** The lifecycle state of one definition; null when none is reported. */
++export async function getDefinitionLifecycle(
++	kind: DefinitionKind,
++	id: string,
++): Promise<DefinitionLifecycle | null> {
++	let data: unknown;
++	if (kind === 'workflow') {
++		data = await call<unknown>(
++			client.GET('/api/v1/workflows/{id}/lifecycle', { params: { path: { id } } }),
++		);
++	} else if (kind === 'agent') {
++		data = await call<unknown>(
++			client.GET('/api/v1/agents/{id}/lifecycle', { params: { path: { id } } }),
++		);
++	} else if (kind === 'node') {
++		data = await call<unknown>(
++			client.GET('/api/v1/templates/node/{id}/lifecycle', { params: { path: { id } } }),
++		);
++	} else {
++		data = await call<unknown>(
++			client.GET('/api/v1/templates/trigger/{id}/lifecycle', { params: { path: { id } } }),
++		);
++	}
++	return data === 'draft' || data === 'formal' || data === 'expired' ? data : null;
++}
++
+ // ── versions ─────────────────────────────────────────────────────
+ 
+ /** The server lists snapshots newest-first as summaries carrying the
+@@ -513,7 +545,9 @@ function changedTopLevelFields(
+ /**
+  * The difference between two saved versions, computed client-side. A
+  * workflow is compared by its graph, a definition without a graph by the
+- * fields that changed.
++ * fields that changed. Nodes and edges present in both versions are
++ * compared by content, so a config or condition edit shows up as a
++ * changed `node.<id>` / `edge.<id>` entry instead of a bare `nodes` key.
+  */
+ export async function diffDefinitionVersions(
+ 	kind: DefinitionKind,
+@@ -558,12 +592,39 @@ export async function diffDefinitionVersions(
+ 			target: edge.target,
+ 		})),
+ 	);
++	const changedRecords = (
++		beforeValue: Record<string, unknown>,
++		afterValue: Record<string, unknown>,
++		key: 'nodes' | 'edges',
++	): string[] => {
++		const byId = (value: Record<string, unknown>) =>
++			new Map(
++				(Array.isArray(value[key]) ? (value[key] as Array<Record<string, unknown>>) : [])
++					.filter((entry) => typeof entry.id === 'string' && entry.id !== '')
++					.map((entry) => [String(entry.id), entry] as const),
++			);
++		const beforeMap = byId(beforeValue);
++		const afterMap = byId(afterValue);
++		const changed: string[] = [];
++		for (const [entryId, entry] of beforeMap) {
++			const other = afterMap.get(entryId);
++			if (other && JSON.stringify(entry) !== JSON.stringify(other)) changed.push(entryId);
++		}
++		return changed;
++	};
++	const changedFields = [
++		...changedTopLevelFields(before, after).filter(
++			(field) => field !== 'nodes' && field !== 'edges',
++		),
++		...changedRecords(before, after, 'nodes').map((nodeId) => `node.${nodeId}`),
++		...changedRecords(before, after, 'edges').map((edgeId) => `edge.${edgeId}`),
++	].sort();
+ 	return {
+ 		addedNodes: topology.addedNodes,
+ 		removedNodes: topology.removedNodes,
+ 		addedEdges: topology.addedEdges,
+ 		removedEdges: topology.removedEdges,
+-		changedFields: changedTopLevelFields(before, after),
++		changedFields,
+ 	};
+ }
+ 
+diff --git a/apps/web-app/src/lib/services/template-topology.ts b/apps/web-app/src/lib/services/template-topology.ts
+index 027ee3b..67c90c8 100644
+--- a/apps/web-app/src/lib/services/template-topology.ts
++++ b/apps/web-app/src/lib/services/template-topology.ts
+@@ -121,14 +121,19 @@ export function mergeTemplateGraph(
+ 	const edgeById = new Map(prevEdges.map((edge) => [field(edge, 'id', ''), edge]));
+ 	const nextNodes = nodes.map((node, index) => {
+ 		const prev = nodeById.get(node.id) ?? {};
+-		return {
++		const next: Record<string, unknown> = {
+ 			...prev,
+ 			id: node.id || field(prev, 'id', `node-${index}`),
+ 			node_type: node.kind,
+ 			name: node.label,
+-			...(node.config ? { config: node.config } : {}),
+-			...(node.references ? { references: node.references } : {}),
+ 		};
++		// A cleared config or reference list must leave the document too,
++		// not keep the previous value through the spread above.
++		if (node.config) next.config = node.config;
++		else delete next.config;
++		if (node.references && node.references.length > 0) next.references = node.references;
++		else delete next.references;
++		return next;
+ 	});
+ 	const nextEdges = edges.map((edge, index) => {
+ 		const prev = edgeById.get(edge.id) ?? {};
+@@ -146,7 +151,15 @@ export function mergeTemplateGraph(
+ 	return { ...record, ...nextTarget };
+ }
+ 
+-/** Backend-shaped workflow definition for draft save and validation. */
++/**
++ * Backend-shaped workflow definition for formal save and validation.
++ *
++ * The document is a full-document replace payload, so every field the
++ * record carries stays: the optimistic-lock `revision`, timestamps, the
++ * description, config, variables, metadata, hooks and the library facts
++ * are the definition's own properties and must not be dropped by a graph
++ * edit. Only the identity and the topology are normalised.
++ */
+ export function templateBackendDefinition(
+ 	kind: TemplateKind,
+ 	value: unknown,
+@@ -161,6 +174,7 @@ export function templateBackendDefinition(
+ 	const nodes = asRecordList(record.nodes);
+ 	if (nodes.length === 0) throw new Error('No nodes array in definition');
+ 	return {
++		...record,
+ 		id: fallbackId,
+ 		name: field(record, 'name', '') || fallbackName,
+ 		nodes: nodes.map((node, index) => ({
+diff --git a/apps/web-app/src/lib/services/template-validation.ts b/apps/web-app/src/lib/services/template-validation.ts
+index 381432e..32d1db4 100644
+--- a/apps/web-app/src/lib/services/template-validation.ts
++++ b/apps/web-app/src/lib/services/template-validation.ts
+@@ -1,7 +1,6 @@
+ import { client } from '#lib/api/client';
+ import { ApiHttpError, call } from '#lib/api/envelope';
+ import { errorMessage } from '#lib/utils/error';
+-import { issueTargetsNode } from '#lib/graph/execution-projection';
+ import type { DisplayNode } from '#lib/graph/display-model';
+ import type { TemplateKind } from '#lib/types/models';
+ import { definitionHooks } from '#lib/services/hook-definition';
+@@ -340,23 +339,6 @@ export function localTemplateIssues(kind: TemplateKind, definition: unknown): Te
+ 	return asLocalIssues(missingFieldChecks(kind, record));
+ }
+ 
+-/**
+- * Map server rule issues to the unified model, resolving the first canvas
+- * node whose id appears as a field-path segment. Unmatched issues stay
+- * global with a null node id.
+- */
+-export function serverTemplateIssues(
+-	issues: Array<{ field: string; message: string }>,
+-	nodes: DisplayNode[],
+-): TemplateIssue[] {
+-	return issues.map((issue) => ({
+-		source: 'server' as const,
+-		field: issue.field,
+-		message: issue.message,
+-		nodeId: nodes.find((node) => issueTargetsNode(issue.field, node.id))?.id ?? null,
+-	}));
+-}
+-
+ /**
+  * Server-side validation for an edited definition. Returns unified issues;
+  * empty means the definition validates. Every kind validates through a
+@@ -365,15 +347,18 @@ export function serverTemplateIssues(
+  *
+  * Validation layers, shared by every definition kind:
+  * - instant hint: synchronous `localTemplateIssues` while typing;
+- * - compile gate: a server endpoint before save (`requiresServerCompileGate`);
++ * - server dry-run: the kind's validate endpoint before save;
+  * - save: the server owns the final check, failures surface without rollback.
+  */
+ /** Map a failed validation call: a 4xx rule rejection carries real issues; any
+  * other failure means the check could not run, so it is flagged unavailable
+  * rather than presented as a definition error. */
+-function toValidationIssue(e: unknown, fallback: string): TemplateIssue {
++function toValidationIssue(e: unknown, fallback: string, nodes: DisplayNode[]): TemplateIssue {
+ 	if (e instanceof ApiHttpError && (e.status === 400 || e.status === 422)) {
+-		return { source: 'server', field: null, message: errorMessage(e, fallback), nodeId: null };
++		const message = errorMessage(e, fallback);
++		// A rule message naming a canvas node locates on that node.
++		const nodeId = nodes.find((node) => message.includes(`nodes.${node.id}`))?.id ?? null;
++		return { source: 'server', field: null, message, nodeId };
+ 	}
+ 	return {
+ 		source: 'server',
+@@ -387,13 +372,14 @@ function toValidationIssue(e: unknown, fallback: string): TemplateIssue {
+ export async function validateTemplateDefinition(
+ 	kind: TemplateKind,
+ 	definition: unknown,
++	nodes: DisplayNode[] = [],
+ ): Promise<TemplateIssue[]> {
+ 	if (kind === 'workflow') {
+ 		try {
+ 			await call<unknown>(client.POST('/api/v1/workflows/validate', { body: definition }));
+ 			return [];
+ 		} catch (e) {
+-			return [toValidationIssue(e, 'Workflow invalid')];
++			return [toValidationIssue(e, 'Workflow invalid', nodes)];
+ 		}
+ 	}
+ 	if (kind === 'agent') {
+@@ -401,7 +387,7 @@ export async function validateTemplateDefinition(
+ 			await call<unknown>(client.POST('/api/v1/agents/validate', { body: definition }));
+ 			return [];
+ 		} catch (e) {
+-			return [toValidationIssue(e, 'Agent invalid')];
++			return [toValidationIssue(e, 'Agent invalid', nodes)];
+ 		}
+ 	}
+ 	if (kind === 'node') {
+@@ -413,7 +399,7 @@ export async function validateTemplateDefinition(
+ 			);
+ 			return [];
+ 		} catch (e) {
+-			return [toValidationIssue(e, 'Node template invalid')];
++			return [toValidationIssue(e, 'Node template invalid', nodes)];
+ 		}
+ 	}
+ 	try {
+@@ -424,7 +410,7 @@ export async function validateTemplateDefinition(
+ 		);
+ 		return [];
+ 	} catch (e) {
+-		return [toValidationIssue(e, 'Trigger template invalid')];
++		return [toValidationIssue(e, 'Trigger template invalid', nodes)];
+ 	}
+ }
+ 
+@@ -432,16 +418,11 @@ export async function validateTemplateDefinition(
+  * Unified definition editing model, shared by the template library and the
+  * workflow detail page. A template is the reusable view of a definition; a
+  * workflow is the runnable instance of the same definition shape. Every
+- * kind goes through lock, draft, validate and promote against the same
+- * endpoint shape; an unknown kind is an error and never guessed.
++ * kind acquires the same single-writer lock and passes the same dry-run
++ * validation shape before its full document is saved directly; an unknown
++ * kind is an error and never guessed.
+  */
+ 
+-/** Whether saving this kind must pass a server compile gate first. */
+-export function requiresServerCompileGate(kind: TemplateKind): boolean {
+-	void kind;
+-	return true;
+-}
+-
+ /** Whether this kind has a single-writer editing lock on the backend. */
+ export function supportsDefinitionLock(kind: TemplateKind): boolean {
+ 	void kind;
+@@ -455,9 +436,9 @@ export function supportsDefinitionLock(kind: TemplateKind): boolean {
+  */
+ export function describeValidationGate(kind: TemplateKind): string {
+ 	if (kind === 'workflow')
+-		return 'local hint + /workflows/validate + draft compile gate, final check on save';
+-	if (kind === 'agent') return 'local hint + /agents/validate compile gate, final check on save';
++		return 'local hint + /workflows/validate dry-run, final check on save';
++	if (kind === 'agent') return 'local hint + /agents/validate dry-run, final check on save';
+ 	if (kind === 'node')
+-		return 'local hint + /templates/node/validate compile gate, final check on save';
+-	return 'local hint + /templates/trigger/validate compile gate, final check on save';
++		return 'local hint + /templates/node/validate dry-run, final check on save';
++	return 'local hint + /templates/trigger/validate dry-run, final check on save';
+ }
+diff --git a/apps/web-app/src/lib/services/templates.ts b/apps/web-app/src/lib/services/templates.ts
+index 11db3c2..9ff5068 100644
+--- a/apps/web-app/src/lib/services/templates.ts
++++ b/apps/web-app/src/lib/services/templates.ts
+@@ -43,8 +43,6 @@ export {
+ export {
+ 	describeValidationGate,
+ 	localTemplateIssues,
+-	requiresServerCompileGate,
+-	serverTemplateIssues,
+ 	supportsDefinitionLock,
+ 	validateTemplateDefinition,
+ 	type TemplateIssue,
+diff --git a/apps/web-app/src/lib/services/workflows.ts b/apps/web-app/src/lib/services/workflows.ts
+index 65e5b84..89dbc14 100644
+--- a/apps/web-app/src/lib/services/workflows.ts
++++ b/apps/web-app/src/lib/services/workflows.ts
+@@ -171,10 +171,14 @@ function savedWorkflow(data: unknown, fallback: string): Workflow {
+ 	return toWorkflow({ ...dto, id: report.resourceId || dto.id || fallback });
+ }
+ 
+-/** Create a new workflow. */
++/**
++ * Create a new workflow. The creation endpoint takes the definition
++ * document itself (not a wrapper), so the name is merged into the body.
++ */
+ export async function createWorkflow(name: string, definition: object): Promise<Workflow> {
++	const body = { ...(definition as Record<string, unknown>), name };
+ 	const data = requireData(
+-		await call<unknown>(client.POST('/api/v1/workflows', { body: { name, definition } })),
++		await call<unknown>(client.POST('/api/v1/workflows', { body })),
+ 		'Workflow creation',
+ 	);
+ 	return savedWorkflow(data, '');
+diff --git a/apps/web-app/src/lib/templates/template-edit-session.svelte.ts b/apps/web-app/src/lib/templates/template-edit-session.svelte.ts
+index e19beb5..d1d6718 100644
+--- a/apps/web-app/src/lib/templates/template-edit-session.svelte.ts
++++ b/apps/web-app/src/lib/templates/template-edit-session.svelte.ts
+@@ -2,11 +2,6 @@ import { SvelteSet } from 'svelte/reactivity';
+ import { goto } from '$app/navigation';
+ import { resolve } from '$app/paths';
+ import type { ResolvedPathname } from '$app/types';
+-import {
+-	deleteDefinitionDraft,
+-	saveDefinitionDraft,
+-	validateDefinitionDraft,
+-} from '#lib/services/definitions';
+ import { GraphEditStore } from '#lib/graph/edit-store.svelte';
+ import { EditLockStore } from '#lib/stores/edit-lock.svelte';
+ import type { CanvasPosition } from '#lib/graph/canvas-model';
+@@ -19,9 +14,7 @@ import {
+ 	exportTemplate,
+ 	localTemplateIssues,
+ 	recordTemplateUsage,
+-	requiresServerCompileGate,
+ 	saveTemplate,
+-	serverTemplateIssues,
+ 	supportsDefinitionLock,
+ 	templateBackendDefinition,
+ 	templateFormFields,
+@@ -66,9 +59,12 @@ export interface TemplateEditRouteContext {
+  * so the route stays a thin composition layer that only owns navigation
+  * guards and detail loading.
+  *
+- * Editing follows the unified definition state machine (lock, draft,
+- * validate, promote): every kind acquires the single-writer lock and
+- * passes the server compile gate before save.
++ * Editing follows the unified definition state machine: every kind
++ * acquires the single-writer lock, validates through the kind's server
++ * dry-run endpoint and saves the full definition document directly. The
++ * save endpoint owns the final check, revision check and impact report;
++ * the editor writes no throwaway drafts, so a failed check leaves no
++ * residue.
+  */
+ export class TemplateEditController {
+ 	private context: TemplateEditRouteContext;
+@@ -355,67 +351,26 @@ export class TemplateEditController {
+ 		return { ...base, definition: parsed };
+ 	}
+ 
+-	buildBackendDefinition(value: unknown, checkId?: string): Record<string, unknown> {
+-		const isNew = this.isNew;
+-		return templateBackendDefinition(
+-			this.kind ?? 'node',
+-			value,
+-			checkId ?? `template-${isNew ? this.createId.trim() || 'new' : this.routeIdParam}`,
+-			`template-${isNew ? 'new' : this.routeIdParam}`,
+-		);
+-	}
+-
+ 	/**
+-	 * Server compile gate for workflow templates: save the JSON as a check
+-	 * draft, run the server rule set, map issues back to graph nodes, then
+-	 * delete the check draft so validation leaves no residue. Returns true
+-	 * when the server reports no issues.
++	 * Explicit server rule check: validate the session document through the
++	 * kind's dry-run endpoint. Nothing is persisted, so the check leaves no
++	 * draft behind. Returns true when the server reports no issues.
+ 	 */
+ 	async runTemplateServerGate(options?: { quiet?: boolean }): Promise<boolean> {
+-		this.flushEditState();
+-		this.session.applyText(this.editText);
+-		this.syntaxError = this.session.syntaxError;
+-		const value = this.session.definition();
+-		const error = this.session.syntaxError;
+-		if (error || value === undefined) {
+-			this.syntaxError = error;
+-			toasts.error(t('page.templates.invalidTitle'), t('page.templates.fixJsonSyntax'));
+-			return false;
+-		}
+-		let definition: Record<string, unknown>;
+-		try {
+-			const suffix =
+-				typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+-					? crypto.randomUUID().slice(0, 8)
+-					: Date.now().toString(36);
+-			definition = this.buildBackendDefinition(value, `template-check-${suffix}`);
+-		} catch (e) {
+-			toasts.error(t('page.templates.invalidTitle'), e instanceof Error ? e.message : undefined);
+-			return false;
+-		}
+ 		this.draftBusy = true;
+-		let draftId: string | null = null;
+ 		try {
+-			draftId = await saveDefinitionDraft('workflow', definition);
+-			const issues = await validateDefinitionDraft('workflow', draftId);
+-			this.serverIssues = serverTemplateIssues(issues, this.session.topology().nodes);
+-			this.validatedText = this.editText;
+-			if (issues.length > 0) {
+-				toasts.warning(t('page.templates.serverIssues', { count: issues.length }));
+-				return false;
++			const ok = await this.runValidate();
++			if (ok) {
++				if (!options?.quiet) toasts.success(t('page.templates.validationPassed'));
++				return true;
++			}
++			if (this.serverIssues.length > 0) {
++				toasts.warning(t('page.templates.serverIssues', { count: this.serverIssues.length }));
++			} else if (this.validationState === 'invalid') {
++				toasts.error(t('page.templates.invalidTitle'), t('page.templates.fixJsonSyntax'));
+ 			}
+-			if (!options?.quiet) toasts.success(t('page.templates.validationPassed'));
+-			return true;
+-		} catch (e) {
+-			toasts.error(
+-				t('page.templates.validationFailed'),
+-				e instanceof Error ? e.message : undefined,
+-			);
+ 			return false;
+ 		} finally {
+-			if (draftId !== null) {
+-				await deleteDefinitionDraft('workflow', draftId).catch(() => undefined);
+-			}
+ 			this.draftBusy = false;
+ 		}
+ 	}
+@@ -434,7 +389,11 @@ export class TemplateEditController {
+ 		}
+ 		// Every kind validates through a server dry-run endpoint; local field
+ 		// checks are instant hints only and never replace the gate.
+-		const issues = await validateTemplateDefinition(kind, value);
++		const issues = await validateTemplateDefinition(
++			kind,
++			value,
++			this.session.topology().nodes,
++		);
+ 		this.serverIssues = issues;
+ 		const combined = [...localTemplateIssues(kind, value), ...this.serverIssues];
+ 		this.validationState = combined.length === 0 ? 'valid' : 'invalid';
+@@ -452,21 +411,13 @@ export class TemplateEditController {
+ 			);
+ 			return;
+ 		}
++		// The server dry-run gate runs once here for every kind; the save
++		// endpoint owns the final check and reports downstream impact.
+ 		const valid = await this.runValidate();
+ 		if (!valid) {
+ 			toasts.error(t('page.templates.invalidTitle'), t('page.templates.fixIssuesFirst'));
+ 			return;
+ 		}
+-		// The dry-run gate already ran inside runValidate for every kind.
+-		// Workflow graphs additionally pass the draft compile gate below
+-		// before the save lands, so graph rule violations map back to nodes.
+-		if (requiresServerCompileGate(kind) && kind === 'workflow') {
+-			const serverOk = await this.runTemplateServerGate();
+-			if (!serverOk) {
+-				this.editTab = 'graph';
+-				return;
+-			}
+-		}
+ 		const value = this.session.definition();
+ 		this.saveBusy = true;
+ 		try {
+diff --git a/crates/app/wf-api/src/infra/dependency.rs b/crates/app/wf-api/src/infra/dependency.rs
+index 91033f0..b2857b8 100644
+--- a/crates/app/wf-api/src/infra/dependency.rs
++++ b/crates/app/wf-api/src/infra/dependency.rs
+@@ -303,6 +303,45 @@ pub async fn find_dependents(
+             }
+         }
+     }
++    // Triggers route their producer fires to a creation target; a workflow
++    // or agent referenced there depends on this definition as a sub-workflow.
++    if kind == DependencyKind::SubWorkflow {
++        let triggers = ctx.storage.trigger_template.list(None).await?;
++        for trigger in &triggers {
++            let Some(producer) = trigger.producer.as_ref() else {
++                continue;
++            };
++            let wf_types::trigger::TriggerTarget::Create {
++                workflow_id,
++                agent_id,
++                ..
++            } = producer.target()
++            else {
++                continue;
++            };
++            let hit_field = if workflow_id
++                .as_deref()
++                .is_some_and(|target| candidates.iter().any(|c| c == target))
++            {
++                Some("producer.spec.target.workflow_id")
++            } else if agent_id
++                .as_deref()
++                .is_some_and(|target| candidates.iter().any(|c| c == target))
++            {
++                Some("producer.spec.target.agent_id")
++            } else {
++                None
++            };
++            if let Some(field) = hit_field {
++                out.push(DependentEntry {
++                    workflow_id: format!("trigger:{}", trigger.id),
++                    workflow_name: trigger.name.clone(),
++                    node_id: "(trigger-target)".to_string(),
++                    field: field.to_string(),
++                });
++            }
++        }
++    }
+     out.sort_by(|a, b| {
+         a.workflow_id
+             .cmp(&b.workflow_id)
+@@ -439,6 +478,20 @@ pub async fn check_update_impact(
+     let mut workflow_defs: HashMap<String, wf_types::WorkflowDefinition> = HashMap::new();
+     let mut workflow_checks: HashMap<String, Result<Vec<String>, String>> = HashMap::new();
+     for entry in &dependents {
++        if entry.node_id == "(trigger-target)" {
++            // A trigger target only names the definition; there is no
++            // workflow document to revalidate, so the reference stands.
++            impacts.push(DependentImpact {
++                workflow_id: entry.workflow_id.clone(),
++                workflow_name: entry.workflow_name.clone(),
++                node_id: entry.node_id.clone(),
++                field: entry.field.clone(),
++                level: ImpactLevel::Pass,
++                errors: Vec::new(),
++                warnings: Vec::new(),
++            });
++            continue;
++        }
+         if entry.node_id == "(agent-template)" {
+             let agent_id = entry.workflow_id.trim_start_matches("agent:");
+             let (level, errors, warnings) =
+@@ -594,7 +647,9 @@ pub async fn apply_resource_impact(
+ ) -> crate::ApiResult<UpdateImpactReport> {
+     let report = check_update_impact(ctx, dependency_kind, resource_id).await?;
+     for impact in &report.dependents {
+-        if impact.level == ImpactLevel::Error && !impact.workflow_id.starts_with("agent:") {
++        let is_workflow = !impact.workflow_id.starts_with("agent:")
++            && !impact.workflow_id.starts_with("trigger:");
++        if impact.level == ImpactLevel::Error && is_workflow {
+             ctx.mark_stale(&impact.workflow_id);
+         }
+     }
+@@ -986,6 +1041,72 @@ mod tests {
+             .any(|w| w.contains("pinned to node template version 1.0.0")));
+     }
+ 
++    fn trigger_targeting_workflow(
++        id: &str,
++        workflow_id: &str,
++    ) -> wf_types::TriggerTemplateStorageMetadata {
++        wf_types::TriggerTemplateStorageMetadata {
++            id: id.into(),
++            name: format!("Trigger {id}"),
++            description: None,
++            version: None,
++            category: None,
++            tags: None,
++            enabled: true,
++            max_triggers: None,
++            priority: None,
++            dispatch_mode: None,
++            condition: None,
++            action_config: None,
++            producer: Some(wf_types::trigger::TriggerProducer::Schedule(
++                wf_types::trigger::ScheduleSpec {
++                    cron: "0 * * * *".into(),
++                    tz: None,
++                    target: wf_types::trigger::TriggerTarget::Create {
++                        workflow_id: Some(workflow_id.into()),
++                        agent_id: None,
++                        input: None,
++                    },
++                    misfire: wf_types::trigger::ScheduleMisfirePolicy::Skip,
++                    enabled: true,
++                },
++            )),
++            derived_from: None,
++            revision: 0,
++            created_at: 1000,
++            updated_at: 1000,
++        }
++    }
++
++    #[tokio::test]
++    async fn trigger_creation_target_is_discovered_as_dependent() {
++        let ctx = make_ctx();
++        ctx.storage
++            .workflow
++            .save(&workflow_with_profile("wf-triggered", "p1"))
++            .await
++            .unwrap();
++        ctx.storage
++            .trigger_template
++            .save(&trigger_targeting_workflow("trig-1", "wf-triggered"))
++            .await
++            .unwrap();
++
++        let deps = find_dependents(&ctx, DependencyKind::SubWorkflow, "wf-triggered")
++            .await
++            .unwrap();
++        assert!(deps.iter().any(|d| {
++            d.workflow_id == "trigger:trig-1" && d.field == "producer.spec.target.workflow_id"
++        }));
++
++        let report = check_update_impact(&ctx, DependencyKind::SubWorkflow, "wf-triggered")
++            .await
++            .unwrap();
++        assert_eq!(report.error_count, 0);
++        assert_eq!(report.pass_count, 1);
++        assert_eq!(report.dependents[0].workflow_id, "trigger:trig-1");
++    }
++
+     #[tokio::test]
+     async fn triggered_workflow_reference_is_discovered() {
+         let ctx = make_ctx();
+diff --git a/crates/app/wf-api/src/workflow/definition.rs b/crates/app/wf-api/src/workflow/definition.rs
+index 48291bf..cffddf3 100644
+--- a/crates/app/wf-api/src/workflow/definition.rs
++++ b/crates/app/wf-api/src/workflow/definition.rs
+@@ -68,6 +68,9 @@ pub async fn replace_workflow_with_impact(
+             // the caller read the definition, since layout saves do not
+             // refresh the workflow update stamp.
+             workflow.layout = stored.layout.clone();
++            if workflow.created_at == 0 {
++                workflow.created_at = stored.created_at;
++            }
+             let mut before = stored.clone();
+             before.updated_at = 0;
+             before.revision = 0;
+@@ -110,7 +113,11 @@ pub async fn save_workflow_with_impact(
+     if let Some(version) = workflow.version.as_deref() {
+         super::versioning::parse_business_version(version)?;
+     }
+-    workflow.updated_at = wf_common::monotonic_now();
++    let now = wf_common::monotonic_now();
++    if workflow.created_at == 0 {
++        workflow.created_at = stored.as_ref().map(|row| row.created_at).unwrap_or(now);
++    }
++    workflow.updated_at = now;
+     let warnings =
+         crate::workflow::validation::validate_workflow_for_publish(ctx, &workflow).await?;
+     if !warnings.is_empty() {
+@@ -274,7 +281,34 @@ pub async fn rollback_workflow(ctx: &ApiContext, id: &str, version: &str) -> cra
+ }
+ 
+ /// Delete a workflow and cascade its dependent records.
++///
++/// Live dependents (parent workflows referencing it as a sub-workflow, and
++/// triggers targeting it) must be updated first: deleting a referenced
++/// workflow would leave dangling references, so the dependent list is
++/// returned as a conflict.
+ pub async fn delete_workflow(ctx: &ApiContext, id: &str) -> crate::ApiResult<bool> {
++    let dependents = crate::infra::dependency::find_dependents(
++        ctx,
++        crate::infra::dependency::DependencyKind::SubWorkflow,
++        id,
++    )
++    .await?;
++    let blocking: Vec<_> = dependents
++        .into_iter()
++        .filter(|entry| entry.workflow_id != id)
++        .collect();
++    if !blocking.is_empty() {
++        let locations = blocking
++            .iter()
++            .take(8)
++            .map(|entry| format!("{} ({})", entry.workflow_id, entry.field))
++            .collect::<Vec<_>>()
++            .join(", ");
++        return Err(crate::ApiError::Conflict(format!(
++            "workflow '{id}' is still referenced by {} dependents: {locations}",
++            blocking.len()
++        )));
++    }
+     ctx.registries.remove_workflow_template(id);
+     wf_workflow::unregister_graph(id);
+     ctx.clear_stale(id);
+@@ -754,6 +788,47 @@ mod tests {
+         );
+     }
+ 
++    #[tokio::test]
++    async fn create_fills_missing_timestamps() {
++        let ctx = make_ctx();
++        let mut workflow = make_workflow("wf-create");
++        workflow.created_at = 0;
++        workflow.updated_at = 0;
++        save_workflow_with_impact(&ctx, &workflow).await.unwrap();
++        let stored = get_workflow(&ctx, "wf-create").await.unwrap();
++        assert!(stored.created_at > 0);
++        assert!(stored.updated_at > 0);
++        assert_eq!(stored.revision, 1);
++    }
++
++    #[tokio::test]
++    async fn delete_workflow_refuses_referenced_workflow() {
++        let ctx = make_ctx();
++        ctx.storage
++            .workflow
++            .save(&make_workflow("wf-child"))
++            .await
++            .unwrap();
++        let mut parent = make_workflow("wf-parent");
++        parent.nodes[1].references = vec![wf_types::node::NodeReference::SubWorkflow {
++            id: "wf-child".into(),
++            version: None,
++        }];
++        ctx.storage.workflow.save(&parent).await.unwrap();
++
++        let err = delete_workflow(&ctx, "wf-child").await.unwrap_err();
++        assert!(err.to_string().contains("wf-parent"));
++        assert!(workflow_exists(&ctx, "wf-child").await.unwrap());
++
++        // Once the parent no longer references it, deletion succeeds.
++        ctx.storage
++            .workflow
++            .save(&make_workflow("wf-parent"))
++            .await
++            .unwrap();
++        assert!(delete_workflow(&ctx, "wf-child").await.unwrap());
++    }
++
+     #[tokio::test]
+     async fn test_delete_workflow_syncs_registry() {
+         let ctx = make_ctx();
+diff --git a/crates/foundation/wf-types/src/workflow/definition.rs b/crates/foundation/wf-types/src/workflow/definition.rs
+index 5ab054f..37a1361 100644
+--- a/crates/foundation/wf-types/src/workflow/definition.rs
++++ b/crates/foundation/wf-types/src/workflow/definition.rs
+@@ -202,7 +202,11 @@ pub struct WorkflowDefinition {
+     /// Layout-only saves bypass the formal save and leave it untouched.
+     #[serde(default, skip_serializing_if = "crate::version::revision_is_zero")]
+     pub revision: u64,
++    /// Timestamps default to zero so a creation payload may omit them; the
++    /// formal save fills `created_at` once and always stamps `updated_at`.
++    #[serde(default)]
+     pub created_at: Timestamp,
++    #[serde(default)]
+     pub updated_at: Timestamp,
+     #[serde(skip_serializing_if = "Option::is_none")]
+     pub available_tools: Option<AvailableTools>,

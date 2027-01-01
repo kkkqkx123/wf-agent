@@ -121,14 +121,19 @@ export function mergeTemplateGraph(
 	const edgeById = new Map(prevEdges.map((edge) => [field(edge, 'id', ''), edge]));
 	const nextNodes = nodes.map((node, index) => {
 		const prev = nodeById.get(node.id) ?? {};
-		return {
+		const next: Record<string, unknown> = {
 			...prev,
 			id: node.id || field(prev, 'id', `node-${index}`),
 			node_type: node.kind,
 			name: node.label,
-			...(node.config ? { config: node.config } : {}),
-			...(node.references ? { references: node.references } : {}),
 		};
+		// A cleared config or reference list must leave the document too,
+		// not keep the previous value through the spread above.
+		if (node.config) next.config = node.config;
+		else delete next.config;
+		if (node.references && node.references.length > 0) next.references = node.references;
+		else delete next.references;
+		return next;
 	});
 	const nextEdges = edges.map((edge, index) => {
 		const prev = edgeById.get(edge.id) ?? {};
@@ -146,7 +151,15 @@ export function mergeTemplateGraph(
 	return { ...record, ...nextTarget };
 }
 
-/** Backend-shaped workflow definition for draft save and validation. */
+/**
+ * Backend-shaped workflow definition for formal save and validation.
+ *
+ * The document is a full-document replace payload, so every field the
+ * record carries stays: the optimistic-lock `revision`, timestamps, the
+ * description, config, variables, metadata, hooks and the library facts
+ * are the definition's own properties and must not be dropped by a graph
+ * edit. Only the identity and the topology are normalised.
+ */
 export function templateBackendDefinition(
 	kind: TemplateKind,
 	value: unknown,
@@ -161,6 +174,7 @@ export function templateBackendDefinition(
 	const nodes = asRecordList(record.nodes);
 	if (nodes.length === 0) throw new Error('No nodes array in definition');
 	return {
+		...record,
 		id: fallbackId,
 		name: field(record, 'name', '') || fallbackName,
 		nodes: nodes.map((node, index) => ({

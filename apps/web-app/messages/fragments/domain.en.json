@@ -1499,5 +1499,20 @@
 	"domain.git.log.interactiveRebase": "Interactive rebase",
 	"domain.git.log.rebaseBase": "Base: {base}",
 	"domain.git.log.moveUp": "Move up",
-	"domain.git.log.moveDown": "Move down"
+	"domain.git.log.moveDown": "Move down",
+	"domain.definition.impactNeedsAttention": "Some dependents fail validation and were marked expired; fix them before running.",
+	"domain.definition.lifecycleDraft": "Draft",
+	"domain.definition.lifecycleExpired": "Expired",
+	"domain.definition.lifecycleFormal": "Formal",
+	"domain.templateEdit.addReference": "Add reference",
+	"domain.templateEdit.nodeConfig": "Node config (JSON)",
+	"domain.templateEdit.nodeConfigInvalid": "Config must be a JSON object",
+	"domain.templateEdit.refKindNodeTemplate": "Node template",
+	"domain.templateEdit.refKindSubWorkflow": "Sub-workflow",
+	"domain.templateEdit.refKindTriggerTemplate": "Trigger template",
+	"domain.templateEdit.refKindTriggeredWorkflow": "Triggered workflow",
+	"domain.templateEdit.referenceId": "Target id",
+	"domain.templateEdit.referenceVersion": "Version (optional)",
+	"domain.templateEdit.references": "References",
+	"domain.templateEdit.removeReference": "Remove"
 }

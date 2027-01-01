@@ -8,12 +8,15 @@
 	import DefinitionDraftsPanel from '#lib/components/domain/DefinitionDraftsPanel.svelte';
 	import DefinitionVersionsPanel from '#lib/components/domain/DefinitionVersionsPanel.svelte';
 	import {
+		getDefinitionLifecycle,
 		listDefinitionDrafts,
 		listDefinitionVersions,
 		promoteDefinitionDraft,
 		validateDefinitionDraft,
+		type DefinitionLifecycle,
 	} from '#lib/services/definitions';
 	import { getDependencyImpact } from '#lib/services/dependencies';
+	import { watchDefinitionInvalidation } from '#lib/services/list-invalidation';
 	import { getWorkflowGraph } from '#lib/services/workflows';
 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
 	import { EditLockStore } from '#lib/stores/edit-lock.svelte';
@@ -42,6 +45,7 @@
 
 	let drafts = $state<DefinitionDraft[]>([]);
 	let versions = $state<DefinitionVersion[]>([]);
+	let lifecycle = $state<DefinitionLifecycle | null>(null);
 	let nodes = $state<DisplayNode[]>([]);
 	let edges = $state<DisplayEdge[]>([]);
 	let impact = $state<PromoteReport | null>(null);
@@ -77,12 +81,14 @@
 		loading = true;
 		loadError = null;
 		try {
-			const [loadedDrafts, loadedVersions] = await Promise.all([
+			const [loadedDrafts, loadedVersions, loadedLifecycle] = await Promise.all([
 				listDefinitionDrafts(kind, definitionId),
 				listDefinitionVersions(kind, definitionId),
+				getDefinitionLifecycle(kind, definitionId).catch(() => null),
 			]);
 			drafts = loadedDrafts;
 			versions = loadedVersions;
+			lifecycle = loadedLifecycle;
 			try {
 				impact = await getDependencyImpact(kind, definitionId);
 			} catch {
@@ -186,11 +192,21 @@
 
 	onMount(() => {
 		void load();
+		// Another editor (or an upstream child change) invalidates the
+		// cached drafts, versions and impact: refresh them in place.
+		return watchDefinitionInvalidation(() => void load());
 	});
 </script>
 
 <div class="space-y-3">
 	<div class="flex flex-wrap items-center gap-2 text-caption">
+		{#if lifecycle === 'draft'}
+			<Badge variant="warning">{t('domain.definition.lifecycleDraft')}</Badge>
+		{:else if lifecycle === 'expired'}
+			<Badge variant="danger">{t('domain.definition.lifecycleExpired')}</Badge>
+		{:else if lifecycle === 'formal'}
+			<Badge variant="success">{t('domain.definition.lifecycleFormal')}</Badge>
+		{/if}
 		{#if lock.held}
 			<Badge variant="success">{t('domain.workflowEdit.lockHeld')}</Badge>
 		{:else if lock.lockedByOther}
@@ -268,6 +284,11 @@
 					</span>
 				{/if}
 			</div>
+			{#if impact && impact.errorCount > 0}
+				<p class="mt-2 text-caption text-warning">
+					{t('domain.definition.impactNeedsAttention')}
+				</p>
+			{/if}
 			{#if impact && impact.dependents.length > 0}
 				<div class="mt-3 space-y-2">
 					{#each impact.dependents as row (`${row.workflowId}:${row.nodeId}:${row.field}`)}

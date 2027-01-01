@@ -202,7 +202,11 @@ pub struct WorkflowDefinition {
     /// Layout-only saves bypass the formal save and leave it untouched.
     #[serde(default, skip_serializing_if = "crate::version::revision_is_zero")]
     pub revision: u64,
+    /// Timestamps default to zero so a creation payload may omit them; the
+    /// formal save fills `created_at` once and always stamps `updated_at`.
+    #[serde(default)]
     pub created_at: Timestamp,
+    #[serde(default)]
     pub updated_at: Timestamp,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub available_tools: Option<AvailableTools>,

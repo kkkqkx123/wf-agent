@@ -1021,7 +1021,6 @@
 	"page.templates.tabWorkflow": "工作流",
 	"page.templates.title": "定义库",
 	"page.templates.usageCount": "{count} 次使用",
-	"page.templates.validationFailed": "服务端校验失败",
 	"page.templates.validationPassed": "服务端校验通过",
 	"page.terminal.title": "终端",
 	"page.settings.acpAgents": "外部 ACP Agent",

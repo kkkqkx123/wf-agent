@@ -334,6 +334,38 @@ export async function promoteDefinitionDraft(
 	return toPromotion(data);
 }
 
+// ── lifecycle ────────────────────────────────────────────────────
+
+/** Lifecycle state of a definition id: a draft shadows the formal row,
+ * and an expired row was invalidated by an upstream dependency change. */
+export type DefinitionLifecycle = 'draft' | 'formal' | 'expired';
+
+/** The lifecycle state of one definition; null when none is reported. */
+export async function getDefinitionLifecycle(
+	kind: DefinitionKind,
+	id: string,
+): Promise<DefinitionLifecycle | null> {
+	let data: unknown;
+	if (kind === 'workflow') {
+		data = await call<unknown>(
+			client.GET('/api/v1/workflows/{id}/lifecycle', { params: { path: { id } } }),
+		);
+	} else if (kind === 'agent') {
+		data = await call<unknown>(
+			client.GET('/api/v1/agents/{id}/lifecycle', { params: { path: { id } } }),
+		);
+	} else if (kind === 'node') {
+		data = await call<unknown>(
+			client.GET('/api/v1/templates/node/{id}/lifecycle', { params: { path: { id } } }),
+		);
+	} else {
+		data = await call<unknown>(
+			client.GET('/api/v1/templates/trigger/{id}/lifecycle', { params: { path: { id } } }),
+		);
+	}
+	return data === 'draft' || data === 'formal' || data === 'expired' ? data : null;
+}
+
 // ── versions ─────────────────────────────────────────────────────
 
 /** The server lists snapshots newest-first as summaries carrying the
@@ -513,7 +545,9 @@ function changedTopLevelFields(
 /**
  * The difference between two saved versions, computed client-side. A
  * workflow is compared by its graph, a definition without a graph by the
- * fields that changed.
+ * fields that changed. Nodes and edges present in both versions are
+ * compared by content, so a config or condition edit shows up as a
+ * changed `node.<id>` / `edge.<id>` entry instead of a bare `nodes` key.
  */
 export async function diffDefinitionVersions(
 	kind: DefinitionKind,
@@ -558,12 +592,39 @@ export async function diffDefinitionVersions(
 			target: edge.target,
 		})),
 	);
+	const changedRecords = (
+		beforeValue: Record<string, unknown>,
+		afterValue: Record<string, unknown>,
+		key: 'nodes' | 'edges',
+	): string[] => {
+		const byId = (value: Record<string, unknown>) =>
+			new Map(
+				(Array.isArray(value[key]) ? (value[key] as Array<Record<string, unknown>>) : [])
+					.filter((entry) => typeof entry.id === 'string' && entry.id !== '')
+					.map((entry) => [String(entry.id), entry] as const),
+			);
+		const beforeMap = byId(beforeValue);
+		const afterMap = byId(afterValue);
+		const changed: string[] = [];
+		for (const [entryId, entry] of beforeMap) {
+			const other = afterMap.get(entryId);
+			if (other && JSON.stringify(entry) !== JSON.stringify(other)) changed.push(entryId);
+		}
+		return changed;
+	};
+	const changedFields = [
+		...changedTopLevelFields(before, after).filter(
+			(field) => field !== 'nodes' && field !== 'edges',
+		),
+		...changedRecords(before, after, 'nodes').map((nodeId) => `node.${nodeId}`),
+		...changedRecords(before, after, 'edges').map((edgeId) => `edge.${edgeId}`),
+	].sort();
 	return {
 		addedNodes: topology.addedNodes,
 		removedNodes: topology.removedNodes,
 		addedEdges: topology.addedEdges,
 		removedEdges: topology.removedEdges,
-		changedFields: changedTopLevelFields(before, after),
+		changedFields,
 	};
 }
 

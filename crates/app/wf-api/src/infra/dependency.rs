@@ -303,6 +303,45 @@ pub async fn find_dependents(
             }
         }
     }
+    // Triggers route their producer fires to a creation target; a workflow
+    // or agent referenced there depends on this definition as a sub-workflow.
+    if kind == DependencyKind::SubWorkflow {
+        let triggers = ctx.storage.trigger_template.list(None).await?;
+        for trigger in &triggers {
+            let Some(producer) = trigger.producer.as_ref() else {
+                continue;
+            };
+            let wf_types::trigger::TriggerTarget::Create {
+                workflow_id,
+                agent_id,
+                ..
+            } = producer.target()
+            else {
+                continue;
+            };
+            let hit_field = if workflow_id
+                .as_deref()
+                .is_some_and(|target| candidates.iter().any(|c| c == target))
+            {
+                Some("producer.spec.target.workflow_id")
+            } else if agent_id
+                .as_deref()
+                .is_some_and(|target| candidates.iter().any(|c| c == target))
+            {
+                Some("producer.spec.target.agent_id")
+            } else {
+                None
+            };
+            if let Some(field) = hit_field {
+                out.push(DependentEntry {
+                    workflow_id: format!("trigger:{}", trigger.id),
+                    workflow_name: trigger.name.clone(),
+                    node_id: "(trigger-target)".to_string(),
+                    field: field.to_string(),
+                });
+            }
+        }
+    }
     out.sort_by(|a, b| {
         a.workflow_id
             .cmp(&b.workflow_id)
@@ -439,6 +478,20 @@ pub async fn check_update_impact(
     let mut workflow_defs: HashMap<String, wf_types::WorkflowDefinition> = HashMap::new();
     let mut workflow_checks: HashMap<String, Result<Vec<String>, String>> = HashMap::new();
     for entry in &dependents {
+        if entry.node_id == "(trigger-target)" {
+            // A trigger target only names the definition; there is no
+            // workflow document to revalidate, so the reference stands.
+            impacts.push(DependentImpact {
+                workflow_id: entry.workflow_id.clone(),
+                workflow_name: entry.workflow_name.clone(),
+                node_id: entry.node_id.clone(),
+                field: entry.field.clone(),
+                level: ImpactLevel::Pass,
+                errors: Vec::new(),
+                warnings: Vec::new(),
+            });
+            continue;
+        }
         if entry.node_id == "(agent-template)" {
             let agent_id = entry.workflow_id.trim_start_matches("agent:");
             let (level, errors, warnings) =
@@ -594,7 +647,9 @@ pub async fn apply_resource_impact(
 ) -> crate::ApiResult<UpdateImpactReport> {
     let report = check_update_impact(ctx, dependency_kind, resource_id).await?;
     for impact in &report.dependents {
-        if impact.level == ImpactLevel::Error && !impact.workflow_id.starts_with("agent:") {
+        let is_workflow = !impact.workflow_id.starts_with("agent:")
+            && !impact.workflow_id.starts_with("trigger:");
+        if impact.level == ImpactLevel::Error && is_workflow {
             ctx.mark_stale(&impact.workflow_id);
         }
     }
@@ -984,6 +1039,72 @@ mod tests {
             .warnings
             .iter()
             .any(|w| w.contains("pinned to node template version 1.0.0")));
+    }
+
+    fn trigger_targeting_workflow(
+        id: &str,
+        workflow_id: &str,
+    ) -> wf_types::TriggerTemplateStorageMetadata {
+        wf_types::TriggerTemplateStorageMetadata {
+            id: id.into(),
+            name: format!("Trigger {id}"),
+            description: None,
+            version: None,
+            category: None,
+            tags: None,
+            enabled: true,
+            max_triggers: None,
+            priority: None,
+            dispatch_mode: None,
+            condition: None,
+            action_config: None,
+            producer: Some(wf_types::trigger::TriggerProducer::Schedule(
+                wf_types::trigger::ScheduleSpec {
+                    cron: "0 * * * *".into(),
+                    tz: None,
+                    target: wf_types::trigger::TriggerTarget::Create {
+                        workflow_id: Some(workflow_id.into()),
+                        agent_id: None,
+                        input: None,
+                    },
+                    misfire: wf_types::trigger::ScheduleMisfirePolicy::Skip,
+                    enabled: true,
+                },
+            )),
+            derived_from: None,
+            revision: 0,
+            created_at: 1000,
+            updated_at: 1000,
+        }
+    }
+
+    #[tokio::test]
+    async fn trigger_creation_target_is_discovered_as_dependent() {
+        let ctx = make_ctx();
+        ctx.storage
+            .workflow
+            .save(&workflow_with_profile("wf-triggered", "p1"))
+            .await
+            .unwrap();
+        ctx.storage
+            .trigger_template
+            .save(&trigger_targeting_workflow("trig-1", "wf-triggered"))
+            .await
+            .unwrap();
+
+        let deps = find_dependents(&ctx, DependencyKind::SubWorkflow, "wf-triggered")
+            .await
+            .unwrap();
+        assert!(deps.iter().any(|d| {
+            d.workflow_id == "trigger:trig-1" && d.field == "producer.spec.target.workflow_id"
+        }));
+
+        let report = check_update_impact(&ctx, DependencyKind::SubWorkflow, "wf-triggered")
+            .await
+            .unwrap();
+        assert_eq!(report.error_count, 0);
+        assert_eq!(report.pass_count, 1);
+        assert_eq!(report.dependents[0].workflow_id, "trigger:trig-1");
     }
 
     #[tokio::test]

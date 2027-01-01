@@ -2,11 +2,6 @@ import { SvelteSet } from 'svelte/reactivity';
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import type { ResolvedPathname } from '$app/types';
-import {
-	deleteDefinitionDraft,
-	saveDefinitionDraft,
-	validateDefinitionDraft,
-} from '#lib/services/definitions';
 import { GraphEditStore } from '#lib/graph/edit-store.svelte';
 import { EditLockStore } from '#lib/stores/edit-lock.svelte';
 import type { CanvasPosition } from '#lib/graph/canvas-model';
@@ -19,9 +14,7 @@ import {
 	exportTemplate,
 	localTemplateIssues,
 	recordTemplateUsage,
-	requiresServerCompileGate,
 	saveTemplate,
-	serverTemplateIssues,
 	supportsDefinitionLock,
 	templateBackendDefinition,
 	templateFormFields,
@@ -66,9 +59,12 @@ export interface TemplateEditRouteContext {
  * so the route stays a thin composition layer that only owns navigation
  * guards and detail loading.
  *
- * Editing follows the unified definition state machine (lock, draft,
- * validate, promote): every kind acquires the single-writer lock and
- * passes the server compile gate before save.
+ * Editing follows the unified definition state machine: every kind
+ * acquires the single-writer lock, validates through the kind's server
+ * dry-run endpoint and saves the full definition document directly. The
+ * save endpoint owns the final check, revision check and impact report;
+ * the editor writes no throwaway drafts, so a failed check leaves no
+ * residue.
  */
 export class TemplateEditController {
 	private context: TemplateEditRouteContext;
@@ -355,67 +351,26 @@ export class TemplateEditController {
 		return { ...base, definition: parsed };
 	}
 
-	buildBackendDefinition(value: unknown, checkId?: string): Record<string, unknown> {
-		const isNew = this.isNew;
-		return templateBackendDefinition(
-			this.kind ?? 'node',
-			value,
-			checkId ?? `template-${isNew ? this.createId.trim() || 'new' : this.routeIdParam}`,
-			`template-${isNew ? 'new' : this.routeIdParam}`,
-		);
-	}
-
 	/**
-	 * Server compile gate for workflow templates: save the JSON as a check
-	 * draft, run the server rule set, map issues back to graph nodes, then
-	 * delete the check draft so validation leaves no residue. Returns true
-	 * when the server reports no issues.
+	 * Explicit server rule check: validate the session document through the
+	 * kind's dry-run endpoint. Nothing is persisted, so the check leaves no
+	 * draft behind. Returns true when the server reports no issues.
 	 */
 	async runTemplateServerGate(options?: { quiet?: boolean }): Promise<boolean> {
-		this.flushEditState();
-		this.session.applyText(this.editText);
-		this.syntaxError = this.session.syntaxError;
-		const value = this.session.definition();
-		const error = this.session.syntaxError;
-		if (error || value === undefined) {
-			this.syntaxError = error;
-			toasts.error(t('page.templates.invalidTitle'), t('page.templates.fixJsonSyntax'));
-			return false;
-		}
-		let definition: Record<string, unknown>;
-		try {
-			const suffix =
-				typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-					? crypto.randomUUID().slice(0, 8)
-					: Date.now().toString(36);
-			definition = this.buildBackendDefinition(value, `template-check-${suffix}`);
-		} catch (e) {
-			toasts.error(t('page.templates.invalidTitle'), e instanceof Error ? e.message : undefined);
-			return false;
-		}
 		this.draftBusy = true;
-		let draftId: string | null = null;
 		try {
-			draftId = await saveDefinitionDraft('workflow', definition);
-			const issues = await validateDefinitionDraft('workflow', draftId);
-			this.serverIssues = serverTemplateIssues(issues, this.session.topology().nodes);
-			this.validatedText = this.editText;
-			if (issues.length > 0) {
-				toasts.warning(t('page.templates.serverIssues', { count: issues.length }));
-				return false;
+			const ok = await this.runValidate();
+			if (ok) {
+				if (!options?.quiet) toasts.success(t('page.templates.validationPassed'));
+				return true;
 			}
-			if (!options?.quiet) toasts.success(t('page.templates.validationPassed'));
-			return true;
-		} catch (e) {
-			toasts.error(
-				t('page.templates.validationFailed'),
-				e instanceof Error ? e.message : undefined,
-			);
+			if (this.serverIssues.length > 0) {
+				toasts.warning(t('page.templates.serverIssues', { count: this.serverIssues.length }));
+			} else if (this.validationState === 'invalid') {
+				toasts.error(t('page.templates.invalidTitle'), t('page.templates.fixJsonSyntax'));
+			}
 			return false;
 		} finally {
-			if (draftId !== null) {
-				await deleteDefinitionDraft('workflow', draftId).catch(() => undefined);
-			}
 			this.draftBusy = false;
 		}
 	}
@@ -434,7 +389,11 @@ export class TemplateEditController {
 		}
 		// Every kind validates through a server dry-run endpoint; local field
 		// checks are instant hints only and never replace the gate.
-		const issues = await validateTemplateDefinition(kind, value);
+		const issues = await validateTemplateDefinition(
+			kind,
+			value,
+			this.session.topology().nodes,
+		);
 		this.serverIssues = issues;
 		const combined = [...localTemplateIssues(kind, value), ...this.serverIssues];
 		this.validationState = combined.length === 0 ? 'valid' : 'invalid';
@@ -452,20 +411,12 @@ export class TemplateEditController {
 			);
 			return;
 		}
+		// The server dry-run gate runs once here for every kind; the save
+		// endpoint owns the final check and reports downstream impact.
 		const valid = await this.runValidate();
 		if (!valid) {
 			toasts.error(t('page.templates.invalidTitle'), t('page.templates.fixIssuesFirst'));
 			return;
-		}
-		// The dry-run gate already ran inside runValidate for every kind.
-		// Workflow graphs additionally pass the draft compile gate below
-		// before the save lands, so graph rule violations map back to nodes.
-		if (requiresServerCompileGate(kind) && kind === 'workflow') {
-			const serverOk = await this.runTemplateServerGate();
-			if (!serverOk) {
-				this.editTab = 'graph';
-				return;
-			}
 		}
 		const value = this.session.definition();
 		this.saveBusy = true;

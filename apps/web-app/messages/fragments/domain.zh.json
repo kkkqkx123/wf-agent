@@ -1499,5 +1499,20 @@
 	"domain.git.log.interactiveRebase": "交互式变基",
 	"domain.git.log.rebaseBase": "基点：{base}",
 	"domain.git.log.moveUp": "上移",
-	"domain.git.log.moveDown": "下移"
+	"domain.git.log.moveDown": "下移",
+	"domain.definition.impactNeedsAttention": "部分依赖校验失败并已标记过期，请在运行前修复。",
+	"domain.definition.lifecycleDraft": "草稿",
+	"domain.definition.lifecycleExpired": "已过期",
+	"domain.definition.lifecycleFormal": "正式",
+	"domain.templateEdit.addReference": "添加引用",
+	"domain.templateEdit.nodeConfig": "节点配置（JSON）",
+	"domain.templateEdit.nodeConfigInvalid": "配置必须是 JSON 对象",
+	"domain.templateEdit.refKindNodeTemplate": "节点模板",
+	"domain.templateEdit.refKindSubWorkflow": "子工作流",
+	"domain.templateEdit.refKindTriggerTemplate": "触发器模板",
+	"domain.templateEdit.refKindTriggeredWorkflow": "触发式工作流",
+	"domain.templateEdit.referenceId": "目标 ID",
+	"domain.templateEdit.referenceVersion": "版本（可选）",
+	"domain.templateEdit.references": "引用",
+	"domain.templateEdit.removeReference": "移除"
 }

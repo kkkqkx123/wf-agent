@@ -1,7 +1,6 @@
 import { client } from '#lib/api/client';
 import { ApiHttpError, call } from '#lib/api/envelope';
 import { errorMessage } from '#lib/utils/error';
-import { issueTargetsNode } from '#lib/graph/execution-projection';
 import type { DisplayNode } from '#lib/graph/display-model';
 import type { TemplateKind } from '#lib/types/models';
 import { definitionHooks } from '#lib/services/hook-definition';
@@ -341,23 +340,6 @@ export function localTemplateIssues(kind: TemplateKind, definition: unknown): Te
 }
 
 /**
- * Map server rule issues to the unified model, resolving the first canvas
- * node whose id appears as a field-path segment. Unmatched issues stay
- * global with a null node id.
- */
-export function serverTemplateIssues(
-	issues: Array<{ field: string; message: string }>,
-	nodes: DisplayNode[],
-): TemplateIssue[] {
-	return issues.map((issue) => ({
-		source: 'server' as const,
-		field: issue.field,
-		message: issue.message,
-		nodeId: nodes.find((node) => issueTargetsNode(issue.field, node.id))?.id ?? null,
-	}));
-}
-
-/**
  * Server-side validation for an edited definition. Returns unified issues;
  * empty means the definition validates. Every kind validates through a
  * server dry-run endpoint before save; the server owns the final check on
@@ -365,15 +347,18 @@ export function serverTemplateIssues(
  *
  * Validation layers, shared by every definition kind:
  * - instant hint: synchronous `localTemplateIssues` while typing;
- * - compile gate: a server endpoint before save (`requiresServerCompileGate`);
+ * - server dry-run: the kind's validate endpoint before save;
  * - save: the server owns the final check, failures surface without rollback.
  */
 /** Map a failed validation call: a 4xx rule rejection carries real issues; any
  * other failure means the check could not run, so it is flagged unavailable
  * rather than presented as a definition error. */
-function toValidationIssue(e: unknown, fallback: string): TemplateIssue {
+function toValidationIssue(e: unknown, fallback: string, nodes: DisplayNode[]): TemplateIssue {
 	if (e instanceof ApiHttpError && (e.status === 400 || e.status === 422)) {
-		return { source: 'server', field: null, message: errorMessage(e, fallback), nodeId: null };
+		const message = errorMessage(e, fallback);
+		// A rule message naming a canvas node locates on that node.
+		const nodeId = nodes.find((node) => message.includes(`nodes.${node.id}`))?.id ?? null;
+		return { source: 'server', field: null, message, nodeId };
 	}
 	return {
 		source: 'server',
@@ -387,13 +372,14 @@ function toValidationIssue(e: unknown, fallback: string): TemplateIssue {
 export async function validateTemplateDefinition(
 	kind: TemplateKind,
 	definition: unknown,
+	nodes: DisplayNode[] = [],
 ): Promise<TemplateIssue[]> {
 	if (kind === 'workflow') {
 		try {
 			await call<unknown>(client.POST('/api/v1/workflows/validate', { body: definition }));
 			return [];
 		} catch (e) {
-			return [toValidationIssue(e, 'Workflow invalid')];
+			return [toValidationIssue(e, 'Workflow invalid', nodes)];
 		}
 	}
 	if (kind === 'agent') {
@@ -401,7 +387,7 @@ export async function validateTemplateDefinition(
 			await call<unknown>(client.POST('/api/v1/agents/validate', { body: definition }));
 			return [];
 		} catch (e) {
-			return [toValidationIssue(e, 'Agent invalid')];
+			return [toValidationIssue(e, 'Agent invalid', nodes)];
 		}
 	}
 	if (kind === 'node') {
@@ -413,7 +399,7 @@ export async function validateTemplateDefinition(
 			);
 			return [];
 		} catch (e) {
-			return [toValidationIssue(e, 'Node template invalid')];
+			return [toValidationIssue(e, 'Node template invalid', nodes)];
 		}
 	}
 	try {
@@ -424,7 +410,7 @@ export async function validateTemplateDefinition(
 		);
 		return [];
 	} catch (e) {
-		return [toValidationIssue(e, 'Trigger template invalid')];
+		return [toValidationIssue(e, 'Trigger template invalid', nodes)];
 	}
 }
 
@@ -432,15 +418,10 @@ export async function validateTemplateDefinition(
  * Unified definition editing model, shared by the template library and the
  * workflow detail page. A template is the reusable view of a definition; a
  * workflow is the runnable instance of the same definition shape. Every
- * kind goes through lock, draft, validate and promote against the same
- * endpoint shape; an unknown kind is an error and never guessed.
+ * kind acquires the same single-writer lock and passes the same dry-run
+ * validation shape before its full document is saved directly; an unknown
+ * kind is an error and never guessed.
  */
-
-/** Whether saving this kind must pass a server compile gate first. */
-export function requiresServerCompileGate(kind: TemplateKind): boolean {
-	void kind;
-	return true;
-}
 
 /** Whether this kind has a single-writer editing lock on the backend. */
 export function supportsDefinitionLock(kind: TemplateKind): boolean {
@@ -455,9 +436,9 @@ export function supportsDefinitionLock(kind: TemplateKind): boolean {
  */
 export function describeValidationGate(kind: TemplateKind): string {
 	if (kind === 'workflow')
-		return 'local hint + /workflows/validate + draft compile gate, final check on save';
-	if (kind === 'agent') return 'local hint + /agents/validate compile gate, final check on save';
+		return 'local hint + /workflows/validate dry-run, final check on save';
+	if (kind === 'agent') return 'local hint + /agents/validate dry-run, final check on save';
 	if (kind === 'node')
-		return 'local hint + /templates/node/validate compile gate, final check on save';
-	return 'local hint + /templates/trigger/validate compile gate, final check on save';
+		return 'local hint + /templates/node/validate dry-run, final check on save';
+	return 'local hint + /templates/trigger/validate dry-run, final check on save';
 }

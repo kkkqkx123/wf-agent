@@ -68,6 +68,9 @@ pub async fn replace_workflow_with_impact(
             // the caller read the definition, since layout saves do not
             // refresh the workflow update stamp.
             workflow.layout = stored.layout.clone();
+            if workflow.created_at == 0 {
+                workflow.created_at = stored.created_at;
+            }
             let mut before = stored.clone();
             before.updated_at = 0;
             before.revision = 0;
@@ -110,7 +113,11 @@ pub async fn save_workflow_with_impact(
     if let Some(version) = workflow.version.as_deref() {
         super::versioning::parse_business_version(version)?;
     }
-    workflow.updated_at = wf_common::monotonic_now();
+    let now = wf_common::monotonic_now();
+    if workflow.created_at == 0 {
+        workflow.created_at = stored.as_ref().map(|row| row.created_at).unwrap_or(now);
+    }
+    workflow.updated_at = now;
     let warnings =
         crate::workflow::validation::validate_workflow_for_publish(ctx, &workflow).await?;
     if !warnings.is_empty() {
@@ -274,7 +281,34 @@ pub async fn rollback_workflow(ctx: &ApiContext, id: &str, version: &str) -> cra
 }
 
 /// Delete a workflow and cascade its dependent records.
+///
+/// Live dependents (parent workflows referencing it as a sub-workflow, and
+/// triggers targeting it) must be updated first: deleting a referenced
+/// workflow would leave dangling references, so the dependent list is
+/// returned as a conflict.
 pub async fn delete_workflow(ctx: &ApiContext, id: &str) -> crate::ApiResult<bool> {
+    let dependents = crate::infra::dependency::find_dependents(
+        ctx,
+        crate::infra::dependency::DependencyKind::SubWorkflow,
+        id,
+    )
+    .await?;
+    let blocking: Vec<_> = dependents
+        .into_iter()
+        .filter(|entry| entry.workflow_id != id)
+        .collect();
+    if !blocking.is_empty() {
+        let locations = blocking
+            .iter()
+            .take(8)
+            .map(|entry| format!("{} ({})", entry.workflow_id, entry.field))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(crate::ApiError::Conflict(format!(
+            "workflow '{id}' is still referenced by {} dependents: {locations}",
+            blocking.len()
+        )));
+    }
     ctx.registries.remove_workflow_template(id);
     wf_workflow::unregister_graph(id);
     ctx.clear_stale(id);
@@ -752,6 +786,47 @@ mod tests {
                 .name,
             "Workflow wf-rb"
         );
+    }
+
+    #[tokio::test]
+    async fn create_fills_missing_timestamps() {
+        let ctx = make_ctx();
+        let mut workflow = make_workflow("wf-create");
+        workflow.created_at = 0;
+        workflow.updated_at = 0;
+        save_workflow_with_impact(&ctx, &workflow).await.unwrap();
+        let stored = get_workflow(&ctx, "wf-create").await.unwrap();
+        assert!(stored.created_at > 0);
+        assert!(stored.updated_at > 0);
+        assert_eq!(stored.revision, 1);
+    }
+
+    #[tokio::test]
+    async fn delete_workflow_refuses_referenced_workflow() {
+        let ctx = make_ctx();
+        ctx.storage
+            .workflow
+            .save(&make_workflow("wf-child"))
+            .await
+            .unwrap();
+        let mut parent = make_workflow("wf-parent");
+        parent.nodes[1].references = vec![wf_types::node::NodeReference::SubWorkflow {
+            id: "wf-child".into(),
+            version: None,
+        }];
+        ctx.storage.workflow.save(&parent).await.unwrap();
+
+        let err = delete_workflow(&ctx, "wf-child").await.unwrap_err();
+        assert!(err.to_string().contains("wf-parent"));
+        assert!(workflow_exists(&ctx, "wf-child").await.unwrap());
+
+        // Once the parent no longer references it, deletion succeeds.
+        ctx.storage
+            .workflow
+            .save(&make_workflow("wf-parent"))
+            .await
+            .unwrap();
+        assert!(delete_workflow(&ctx, "wf-child").await.unwrap());
     }
 
     #[tokio::test]

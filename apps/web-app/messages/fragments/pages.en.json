@@ -1021,7 +1021,6 @@
 	"page.templates.tabWorkflow": "Workflow",
 	"page.templates.title": "Definition library",
 	"page.templates.usageCount": "{count} uses",
-	"page.templates.validationFailed": "Server validation failed",
 	"page.templates.validationPassed": "Server validation passed",
 	"page.terminal.title": "Terminal",
 	"page.settings.acpAgents": "External ACP agents",

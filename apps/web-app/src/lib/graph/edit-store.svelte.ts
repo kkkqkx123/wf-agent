@@ -282,8 +282,15 @@ export class GraphEditStore {
 		this.future = [...this.future];
 	}
 
-	/** Update topology attributes of one node with undo support. */
-	updateNode(id: string, patch: Partial<Pick<DisplayNode, 'label' | 'kind'>>): void {
+	/**
+	 * Update topology attributes of one node with undo support: display
+	 * identity, the config blob and the typed reference list. Passing
+	 * `undefined` for config or references clears that field.
+	 */
+	updateNode(
+		id: string,
+		patch: Partial<Pick<DisplayNode, 'label' | 'kind' | 'config' | 'references'>>,
+	): void {
 		if (!this.nodes.some((node) => node.id === id)) return;
 		this.commit();
 		this.nodes = this.nodes.map((node) => (node.id === id ? { ...node, ...patch } : node));

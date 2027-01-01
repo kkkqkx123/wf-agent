@@ -43,8 +43,6 @@ export {
 export {
 	describeValidationGate,
 	localTemplateIssues,
-	requiresServerCompileGate,
-	serverTemplateIssues,
 	supportsDefinitionLock,
 	validateTemplateDefinition,
 	type TemplateIssue,

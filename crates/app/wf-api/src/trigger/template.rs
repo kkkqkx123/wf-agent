@@ -257,7 +257,10 @@ pub(crate) async fn validate_formal_save(
 /// The competition scopes of the merged registry set are checked before
 /// anything is persisted: a scope violation rejects the save without
 /// touching storage or the registry.
-pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -> ApiResult<()> {
+pub async fn save(
+    ctx: &ApiContext,
+    template: &TriggerTemplateStorageMetadata,
+) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
     validate_formal_save(ctx, template).await?;
     let mut template = template.clone();
     // Persist the producer-derived condition alongside the spec so the
@@ -278,7 +281,13 @@ pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -
     template.updated_at = wf_common::monotonic_now();
     ctx.storage.trigger_template.save(&template).await?;
     ctx.registries.upsert_trigger_template(to_typed(&template));
-    Ok(())
+    crate::infra::dependency::apply_write_impact(
+        ctx,
+        crate::definition::draft::DefinitionKind::Trigger,
+        &template.id.to_string(),
+        "saved",
+    )
+    .await
 }
 
 /// Replace the stored trigger template from the transport surface.
@@ -287,7 +296,10 @@ pub async fn save(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -
 /// conflict instead of a silent overwrite. A content-changing replace
 /// first preserves the stored template as a snapshot. Internal trusted
 /// callers keep using [`save`] directly.
-pub async fn replace(ctx: &ApiContext, template: &TriggerTemplateStorageMetadata) -> ApiResult<()> {
+pub async fn replace(
+    ctx: &ApiContext,
+    template: &TriggerTemplateStorageMetadata,
+) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
     match get(ctx, &template.id.to_string()).await {
         Ok(stored) => {
             if stored.revision != template.revision {

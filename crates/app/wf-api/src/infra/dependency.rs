@@ -140,7 +140,8 @@ fn node_matches(
         };
         match kind {
             DependencyKind::SubWorkflow => {
-                typed_hit(NodeReferenceKind::SubWorkflow, "sub_workflow")
+                typed_hit(NodeReferenceKind::SubWorkflow, "sub_workflow");
+                typed_hit(NodeReferenceKind::TriggeredWorkflow, "triggered_workflow");
             }
             DependencyKind::Trigger => {
                 typed_hit(NodeReferenceKind::TriggerTemplate, "trigger_template");
@@ -394,13 +395,40 @@ fn agent_matches(
     }
 }
 
+/// Pinned version of a node's template reference, when the node pins the
+/// given template to a stored snapshot.
+fn pinned_template_version(
+    workflow: &wf_types::WorkflowDefinition,
+    node_id: &str,
+    template_id: &str,
+) -> Option<String> {
+    workflow
+        .nodes
+        .iter()
+        .find(|node| node.id == node_id)
+        .and_then(|node| {
+            node.references
+                .iter()
+                .find_map(|reference| match reference {
+                    wf_types::node::NodeReference::NodeTemplate { id, version }
+                        if id == template_id =>
+                    {
+                        version.clone()
+                    }
+                    _ => None,
+                })
+        })
+}
+
 /// Revalidate every dependent of `resource_id` and report pass/warn/error.
 ///
-/// Each dependent workflow is loaded and formally validated once, with the
-/// outcome reused across all reference locations inside that workflow. Agent
-/// template hits are reported as warnings when their own formal validation
-/// fails, since they have no graph to re-run. This is a read-only audit:
-/// stale markers and events are applied by `apply_write_impact`.
+/// Each dependent workflow is loaded and formally validated once against
+/// the template-expanded definition that execution would see, with the
+/// outcome reused across all live reference locations inside that workflow.
+/// Node references pinned to a stored version snapshot are reported as
+/// unaffected by live template edits. Agent template hits keep their formal
+/// validation messages. This is a read-only audit: stale markers and events
+/// are applied by `apply_write_impact`.
 pub async fn check_update_impact(
     ctx: &ApiContext,
     kind: DependencyKind,
@@ -408,36 +436,30 @@ pub async fn check_update_impact(
 ) -> crate::ApiResult<UpdateImpactReport> {
     let dependents = find_dependents(ctx, kind, resource_id).await?;
     let mut impacts = Vec::new();
+    let mut workflow_defs: HashMap<String, wf_types::WorkflowDefinition> = HashMap::new();
     let mut workflow_checks: HashMap<String, Result<Vec<String>, String>> = HashMap::new();
     for entry in &dependents {
         if entry.node_id == "(agent-template)" {
             let agent_id = entry.workflow_id.trim_start_matches("agent:");
-            let level = if let Some(template) = ctx.registries.agent_templates().get(agent_id) {
-                match crate::agent::validate_agent_definition(ctx, &template.definition) {
-                    Ok(warnings) if warnings.is_empty() => ImpactLevel::Pass,
-                    Ok(warnings) => {
-                        let _ = warnings;
-                        ImpactLevel::Warning
+            let (level, errors, warnings) =
+                if let Some(template) = ctx.registries.agent_templates().get(agent_id) {
+                    match crate::agent::validate_agent_definition(ctx, &template.definition) {
+                        Ok(warnings) if warnings.is_empty() => {
+                            (ImpactLevel::Pass, Vec::new(), Vec::new())
+                        }
+                        Ok(warnings) => (
+                            ImpactLevel::Warning,
+                            Vec::new(),
+                            warnings
+                                .into_iter()
+                                .map(|w| format!("{}: {}", w.field, w.message))
+                                .collect(),
+                        ),
+                        Err(err) => (ImpactLevel::Error, vec![err.to_string()], Vec::new()),
                     }
-                    Err(e) => {
-                        let _ = e;
-                        ImpactLevel::Error
-                    }
-                }
-            } else {
-                ImpactLevel::Pass
-            };
-            let (errors, warnings) = match level {
-                ImpactLevel::Error => (
-                    vec![format!("agent '{}' fails formal validation", agent_id)],
-                    Vec::new(),
-                ),
-                ImpactLevel::Warning => (
-                    Vec::new(),
-                    vec![format!("agent '{}' has reference warnings", agent_id)],
-                ),
-                ImpactLevel::Pass => (Vec::new(), Vec::new()),
-            };
+                } else {
+                    (ImpactLevel::Pass, Vec::new(), Vec::new())
+                };
             impacts.push(DependentImpact {
                 workflow_id: entry.workflow_id.clone(),
                 workflow_name: entry.workflow_name.clone(),
@@ -449,15 +471,37 @@ pub async fn check_update_impact(
             });
             continue;
         }
-        if !workflow_checks.contains_key(&entry.workflow_id) {
+        if !workflow_defs.contains_key(&entry.workflow_id) {
             let workflow = ctx
                 .storage
                 .workflow
                 .load(&entry.workflow_id)
                 .await?
                 .ok_or_else(|| crate::ApiError::not_found("workflow", &entry.workflow_id))?;
+            workflow_defs.insert(entry.workflow_id.clone(), workflow);
+        }
+        let Some(workflow) = workflow_defs.get(&entry.workflow_id) else {
+            continue;
+        };
+        if kind == DependencyKind::Node {
+            if let Some(version) = pinned_template_version(workflow, &entry.node_id, resource_id) {
+                impacts.push(DependentImpact {
+                    workflow_id: entry.workflow_id.clone(),
+                    workflow_name: entry.workflow_name.clone(),
+                    node_id: entry.node_id.clone(),
+                    field: entry.field.clone(),
+                    level: ImpactLevel::Pass,
+                    errors: Vec::new(),
+                    warnings: vec![format!(
+                        "pinned to node template version {version}; live template edits do not affect this workflow"
+                    )],
+                });
+                continue;
+            }
+        }
+        if !workflow_checks.contains_key(&entry.workflow_id) {
             let outcome =
-                match crate::workflow::validation::validate_workflow_for_publish(ctx, &workflow)
+                match crate::workflow::validation::validate_workflow_with_templates(ctx, workflow)
                     .await
                 {
                     Ok(warnings) => Ok(warnings
@@ -475,11 +519,7 @@ pub async fn check_update_impact(
         let (level, errors, warnings) = match outcome {
             Ok(warnings) if warnings.is_empty() => (ImpactLevel::Pass, Vec::new(), Vec::new()),
             Ok(warnings) => (ImpactLevel::Warning, Vec::new(), warnings.clone()),
-            Err(detail) => (
-                ImpactLevel::Error,
-                vec![detail.clone()],
-                Vec::new(),
-            ),
+            Err(detail) => (ImpactLevel::Error, vec![detail.clone()], Vec::new()),
         };
         impacts.push(DependentImpact {
             workflow_id: entry.workflow_id.clone(),
@@ -583,7 +623,7 @@ pub async fn audit_all_workflows(ctx: &ApiContext) -> crate::ApiResult<Vec<Depen
     let workflows = ctx.storage.workflow.list(None).await?;
     let mut out = Vec::new();
     for workflow in &workflows {
-        match crate::workflow::validation::validate_workflow_for_publish(ctx, workflow).await {
+        match crate::workflow::validation::validate_workflow_with_templates(ctx, workflow).await {
             Ok(warnings) => {
                 if !warnings.is_empty() {
                     out.push(DependentImpact {
@@ -617,52 +657,12 @@ pub async fn audit_all_workflows(ctx: &ApiContext) -> crate::ApiResult<Vec<Depen
     Ok(out)
 }
 
-/// Async revalidation for high-frequency write paths: spawns a background
-/// impact check so the update interface does not pay full revalidation cost.
-pub fn request_async_revalidation(
-    ctx: std::sync::Arc<ApiContext>,
-    kind: DependencyKind,
-    resource_id: String,
-) -> tokio::task::JoinHandle<UpdateImpactReport> {
-    tokio::spawn(async move {
-        match check_update_impact(&ctx, kind, &resource_id).await {
-            Ok(report) => {
-                if report.has_errors() {
-                    tracing::warn!(
-                        resource_kind = %kind.as_str(),
-                        resource_id = %resource_id,
-                        errors = report.error_count,
-                        warnings = report.warning_count,
-                        "async revalidation found stale dependents"
-                    );
-                }
-                report
-            }
-            Err(e) => {
-                tracing::warn!(
-                    resource_kind = %kind.as_str(),
-                    resource_id = %resource_id,
-                    error = %e,
-                    "async revalidation failed"
-                );
-                UpdateImpactReport {
-                    resource_kind: kind,
-                    resource_id,
-                    dependents: Vec::new(),
-                    error_count: 0,
-                    warning_count: 0,
-                    pass_count: 0,
-                }
-            }
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::Arc;
     use wf_resource::registry::ResourceRegistries;
+    use wf_storage::adapter::NodeTemplateStorageAdapter;
     use wf_storage::context::StorageContext;
 
     fn make_ctx() -> Arc<ApiContext> {
@@ -848,5 +848,167 @@ mod tests {
             .await
             .unwrap();
         assert!(ctx.is_stale("wf-hook"));
+    }
+
+    fn workflow_with_node_references(
+        id: &str,
+        references: Vec<wf_types::node::NodeReference>,
+        config: serde_json::Value,
+    ) -> wf_types::WorkflowDefinition {
+        let mut workflow = workflow_with_profile(id, "p1");
+        workflow.nodes[1].references = references;
+        workflow.nodes[1].config = Some(config);
+        workflow
+    }
+
+    fn node_template_node(
+        id: &str,
+        default_config: serde_json::Value,
+    ) -> wf_types::workflow::NodeTemplate {
+        wf_types::workflow::NodeTemplate {
+            id: id.into(),
+            name: id.into(),
+            description: String::new(),
+            node_type: "LLM".into(),
+            default_config: Some(default_config),
+            version: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn impact_check_expands_template_defaults_and_marks_stale() {
+        use wf_core::registry::MutableRegistry;
+
+        let ctx = make_ctx();
+        ctx.registries
+            .node_templates()
+            .register(
+                "nt-1".into(),
+                std::sync::Arc::new(node_template_node(
+                    "nt-1",
+                    serde_json::json!({"profile_id": "ghost"}),
+                )),
+            )
+            .expect("register template");
+        let workflow = workflow_with_node_references(
+            "wf-tmpl",
+            vec![wf_types::node::NodeReference::NodeTemplate {
+                id: "nt-1".into(),
+                version: None,
+            }],
+            serde_json::json!({}),
+        );
+        // Unexpanded validation only sees the missing required key; the
+        // impact check must expand the live template defaults first so the
+        // invalid profile supplied by the template is what gets reported.
+        let unexpanded = crate::workflow::validation::validate_workflow_for_publish(&ctx, &workflow)
+            .await
+            .unwrap_err();
+        assert!(unexpanded.to_string().contains("missing required config"));
+        ctx.storage.workflow.save(&workflow).await.unwrap();
+
+        let report = check_update_impact(&ctx, DependencyKind::Node, "nt-1")
+            .await
+            .unwrap();
+        assert_eq!(report.error_count, 1);
+        assert!(
+            report.dependents[0]
+                .errors
+                .iter()
+                .any(|e| e.contains("ghost")),
+            "impact report should reflect the expanded template default: {:?}",
+            report.dependents[0].errors
+        );
+        assert!(!ctx.is_stale("wf-tmpl"));
+
+        apply_resource_impact(&ctx, DependencyKind::Node, "nt-1", "node", "saved")
+            .await
+            .unwrap();
+        assert!(ctx.is_stale("wf-tmpl"));
+    }
+
+    #[tokio::test]
+    async fn pinned_template_reference_is_unaffected_by_live_edits() {
+        use wf_core::registry::MutableRegistry;
+
+        let ctx = make_ctx();
+        let stored = wf_types::NodeTemplateStorageMetadata {
+            revision: 0,
+            id: "nt-1".into(),
+            name: "nt-1".into(),
+            node_type: "LLM".into(),
+            description: None,
+            version: Some("1.0.0".into()),
+            default_config: Some(serde_json::json!({"profile_id": "p1"})),
+            derived_from: None,
+            created_at: 1000,
+            updated_at: 1000,
+        };
+        ctx.storage
+            .node_template
+            .save_version(
+                "nt-1",
+                "1.0.0",
+                wf_types::SnapshotKind::Release,
+                "manual",
+                &stored,
+            )
+            .await
+            .unwrap();
+        ctx.registries
+            .node_templates()
+            .register(
+                "nt-1".into(),
+                std::sync::Arc::new(node_template_node(
+                    "nt-1",
+                    serde_json::json!({"profile_id": "ghost"}),
+                )),
+            )
+            .expect("register template");
+        let workflow = workflow_with_node_references(
+            "wf-pinned",
+            vec![wf_types::node::NodeReference::NodeTemplate {
+                id: "nt-1".into(),
+                version: Some("1.0.0".into()),
+            }],
+            serde_json::json!({}),
+        );
+        ctx.storage.workflow.save(&workflow).await.unwrap();
+
+        let report = check_update_impact(&ctx, DependencyKind::Node, "nt-1")
+            .await
+            .unwrap();
+        assert_eq!(report.error_count, 0);
+        assert_eq!(report.pass_count, 1);
+        assert!(report.dependents[0]
+            .warnings
+            .iter()
+            .any(|w| w.contains("pinned to node template version 1.0.0")));
+    }
+
+    #[tokio::test]
+    async fn triggered_workflow_reference_is_discovered() {
+        let ctx = make_ctx();
+        ctx.storage
+            .workflow
+            .save(&workflow_with_profile("wf-child", "p1"))
+            .await
+            .unwrap();
+        let parent = workflow_with_node_references(
+            "wf-parent",
+            vec![wf_types::node::NodeReference::TriggeredWorkflow {
+                id: "wf-child".into(),
+                version: None,
+            }],
+            serde_json::json!({}),
+        );
+        ctx.storage.workflow.save(&parent).await.unwrap();
+
+        let deps = find_dependents(&ctx, DependencyKind::SubWorkflow, "wf-child")
+            .await
+            .unwrap();
+        assert!(deps
+            .iter()
+            .any(|d| { d.workflow_id == "wf-parent" && d.field.contains("triggered_workflow") }));
     }
 }

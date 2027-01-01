@@ -12934,17 +12934,8 @@ export interface components {
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
         };
-        ApiEnvelope_PromotionDoc: {
-            /** @description Uniform response of every draft promotion: non-blocking validation warnings plus the impact on definitions referencing the promoted one. */
-            data?: {
-                impact: components["schemas"]["PromoteReportDoc"];
-                warnings: components["schemas"]["ValidationIssueDoc"][];
-            };
-            error?: null | components["schemas"]["ApiErrorBody"];
-            success: boolean;
-        };
         ApiEnvelope_PromoteReportDoc: {
-            /** @description Impact report returned when a draft is promoted to formal. */
+            /** @description Impact report returned when a definition is saved or a draft is promoted. */
             data?: {
                 dependents: components["schemas"]["DependentImpactDoc"][];
                 error_count: number;
@@ -12952,6 +12943,18 @@ export interface components {
                 resource_id: string;
                 resource_kind: string;
                 warning_count: number;
+            };
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
+        ApiEnvelope_PromotionDoc: {
+            /**
+             * @description Uniform response of every draft promotion: non-blocking validation
+             *     warnings plus the impact on definitions referencing the promoted one.
+             */
+            data?: {
+                impact: components["schemas"]["PromoteReportDoc"];
+                warnings: components["schemas"]["ValidationIssueDoc"][];
             };
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
@@ -14735,7 +14738,7 @@ export interface components {
              */
             timestamp: number;
         };
-        /** @description Per-dependent revalidation result of a draft promotion. */
+        /** @description Per-dependent revalidation result of a definition write or promotion. */
         DependentImpactDoc: {
             errors: string[];
             field: string;
@@ -16096,12 +16099,7 @@ export interface components {
         ProjectsView: {
             projects: components["schemas"]["ProjectEntry"][];
         };
-        /** @description Impact report returned when a draft is promoted to formal. */
-        PromotionDoc: {
-            /** @description Uniform response of every draft promotion: non-blocking validation warnings plus the impact on definitions referencing the promoted one. */
-            impact: components["schemas"]["PromoteReportDoc"];
-            warnings: components["schemas"]["ValidationIssueDoc"][];
-        };
+        /** @description Impact report returned when a definition is saved or a draft is promoted. */
         PromoteReportDoc: {
             dependents: components["schemas"]["DependentImpactDoc"][];
             error_count: number;
@@ -16109,6 +16107,14 @@ export interface components {
             resource_id: string;
             resource_kind: string;
             warning_count: number;
+        };
+        /**
+         * @description Uniform response of every draft promotion: non-blocking validation
+         *     warnings plus the impact on definitions referencing the promoted one.
+         */
+        PromotionDoc: {
+            impact: components["schemas"]["PromoteReportDoc"];
+            warnings: components["schemas"]["ValidationIssueDoc"][];
         };
         ProxyCredentialBody: {
             password: string;
@@ -17983,7 +17989,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
                 };
             };
             /** @description Invalid parameters */
@@ -18214,7 +18220,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
                 };
             };
             /** @description Invalid parameters */
@@ -65647,7 +65653,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
                 };
             };
             /** @description Invalid parameters */
@@ -66620,7 +66626,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
                 };
             };
             /** @description Invalid parameters */
@@ -71081,7 +71087,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
                 };
             };
             /** @description Invalid parameters */
@@ -71998,7 +72004,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Promotion impact report */
+            /** @description Promotion report */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -73233,7 +73239,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
                 };
             };
             /** @description Invalid parameters */

@@ -424,6 +424,21 @@ fn scan_residual_reference_keys(
     }
 }
 
+/// Formal validation of the effective definition that execution would see.
+///
+/// Node template defaults are expanded from pinned snapshots or the live
+/// registry before the publish checks run, so impact audits and one-click
+/// checks observe the same configuration as a runtime resolution. The
+/// stored document itself stays untouched.
+pub async fn validate_workflow_with_templates(
+    ctx: &ApiContext,
+    workflow: &WorkflowDefinition,
+) -> crate::ApiResult<Vec<wf_types::ValidationError>> {
+    let mut expanded = workflow.clone();
+    crate::template::composition::apply_templates_to_definition(ctx, &mut expanded).await?;
+    validate_workflow_for_publish(ctx, &expanded).await
+}
+
 /// Formal validation: shape plus graph plus reference closure. Warnings
 /// allow registration; errors reject it. Returns warnings on success.
 pub async fn validate_workflow_for_publish(

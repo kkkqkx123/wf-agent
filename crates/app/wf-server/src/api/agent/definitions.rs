@@ -10,6 +10,7 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
+use crate::api::system::dependencies::PromoteReportDoc;
 use crate::envelope::{error_response, ok};
 use crate::extract::{IdPath, IdVersionPath};
 use crate::router::ApiState;
@@ -204,7 +205,7 @@ pub(crate) async fn handle_get_agent_template(
     path = "/api/v1/agent-definitions",
     tag = "agent",
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<PromoteReportDoc>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_register_agent_template(
@@ -212,7 +213,7 @@ pub(crate) async fn handle_register_agent_template(
     Json(template): Json<wf_api::AgentTemplate>,
 ) -> impl IntoResponse {
     match wf_api::template::template_library::register_agent_template(&state.ctx, &template).await {
-        Ok(()) => ok(template.id.to_string()).into_response(),
+        Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -223,7 +224,7 @@ pub(crate) async fn handle_register_agent_template(
     tag = "agent",
     params(IdPath),
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<PromoteReportDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_update_agent_template(
@@ -233,7 +234,7 @@ pub(crate) async fn handle_update_agent_template(
 ) -> impl IntoResponse {
     template.id = wf_api::Id::from(path.id.clone());
     match wf_api::template::template_library::replace_agent_template(&state.ctx, &template).await {
-        Ok(()) => ok(path.id).into_response(),
+        Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -274,7 +275,7 @@ pub(crate) async fn handle_import_agent_template(
             Err(e) => return error_response(e),
         };
     match wf_api::template::template_library::register_agent_template(&state.ctx, &template).await {
-        Ok(()) => ok(template.id.to_string()).into_response(),
+        Ok(report) => ok(report.resource_id).into_response(),
         Err(e) => error_response(e),
     }
 }

@@ -391,14 +391,7 @@ pub async fn promote_draft(
             let draft = crate::trigger::trigger_draft::get_draft(ctx, id).await?;
             crate::trigger::template::validate_formal_save(ctx, &draft).await?;
             preserve_formal_snapshot(ctx, DefinitionKind::Trigger, id, "pre-promote").await?;
-            crate::trigger::template::save(ctx, &draft).await?;
-            let impact = crate::infra::dependency::apply_write_impact(
-                ctx,
-                DefinitionKind::Trigger,
-                id,
-                "saved",
-            )
-            .await?;
+            let impact = crate::trigger::template::save(ctx, &draft).await?;
             let _ = delete_draft(ctx, kind, id).await;
             Ok(PromotionOutcome {
                 warnings: Vec::new(),

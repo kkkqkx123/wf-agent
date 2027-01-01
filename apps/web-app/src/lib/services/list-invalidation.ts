@@ -34,6 +34,12 @@ export function isListDirtyEvent(type: string): boolean {
 	return LIST_DIRTY_TYPES.has(type.trim().toUpperCase());
 }
 
+/** Canonical bus event announcing a definition save or delete. */
+const DEFINITION_DIRTY_TYPE = 'DEFINITION_CHANGED';
+
+/** Debounce window shared by the list invalidation watchers. */
+const INVALIDATION_DEBOUNCE_MS = 400;
+
 export interface ListInvalidationOptions {
 	onDirty: (event: EventRecord) => void;
 	onState?: (state: StreamState) => void;
@@ -62,8 +68,37 @@ export function watchListInvalidation(options: ListInvalidationOptions): () => v
 		onEvent: (event) => {
 			if (!isListDirtyEvent(event.type)) return;
 			pending = event;
-			if (timer === null) timer = setTimeout(flush, 400);
+			if (timer === null) timer = setTimeout(flush, INVALIDATION_DEBOUNCE_MS);
 		},
 		onState: (state) => onState?.(state),
+	});
+}
+
+/**
+ * Definition-only invalidation for template and definition list pages.
+ * One global subscription debounces `DEFINITION_CHANGED` events and skips
+ * reloads while the page is hidden, so connected editors refresh their
+ * library views without reloads driven by execution traffic.
+ */
+export function watchDefinitionInvalidation(onDirty: () => void): () => void {
+	let pending = false;
+	let timer: ReturnType<typeof setTimeout> | null = null;
+
+	const flush = (): void => {
+		timer = null;
+		if (!pending) return;
+		pending = false;
+		if (typeof document !== 'undefined' && document.visibilityState !== 'visible') return;
+		onDirty();
+	};
+
+	return openRealtime({
+		dimensions: [{ global: true }],
+		onEvent: (event) => {
+			if (event.type.trim().toUpperCase() !== DEFINITION_DIRTY_TYPE) return;
+			pending = true;
+			if (timer === null) timer = setTimeout(flush, INVALIDATION_DEBOUNCE_MS);
+		},
+		onState: () => undefined,
 	});
 }

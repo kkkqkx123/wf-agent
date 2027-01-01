@@ -102,9 +102,13 @@ fn template_definition(template: &AgentTemplate) -> AgentDefinition {
     definition
 }
 
-/// Persist an agent definition and refresh its registry view. The single
-/// write path every agent mutation funnels through.
-async fn persist_definition(ctx: &ApiContext, definition: &AgentDefinition) -> ApiResult<()> {
+/// Persist an agent definition, refresh its registry view and report the
+/// impact on workflows referencing it. The single write path every agent
+/// mutation funnels through.
+async fn persist_definition(
+    ctx: &ApiContext,
+    definition: &AgentDefinition,
+) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
     let mut definition = definition.clone();
     // The revision continues from the stored row, never from the incoming
     // document: a snapshot or rollback payload carries a stale revision
@@ -127,7 +131,13 @@ async fn persist_definition(ctx: &ApiContext, definition: &AgentDefinition) -> A
     ctx.registries
         .agent_templates()
         .register_or_replace(entry.id.to_string(), Arc::new(entry));
-    Ok(())
+    crate::infra::dependency::apply_write_impact(
+        ctx,
+        crate::definition::draft::DefinitionKind::Agent,
+        &definition.id.to_string(),
+        "saved",
+    )
+    .await
 }
 
 /// Validate a bare definition through the template gate by probing it with
@@ -166,7 +176,7 @@ pub async fn update_agent_definition(
 ) -> ApiResult<()> {
     load_definition(ctx, &definition.id).await?;
     validate_definition(ctx, definition).await?;
-    persist_definition(ctx, definition).await
+    persist_definition(ctx, definition).await.map(|_| ())
 }
 
 /// Load the persisted definition behind an agent. Crate-visible so
@@ -223,7 +233,10 @@ pub async fn validate_agent_template_definition(
     Ok(result.warnings)
 }
 
-pub async fn register_agent_template(ctx: &ApiContext, template: &AgentTemplate) -> ApiResult<()> {
+pub async fn register_agent_template(
+    ctx: &ApiContext,
+    template: &AgentTemplate,
+) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
     let registries = &ctx.registries;
     if registries.agent_templates().has(&template.id) {
         return Err(ApiError::already_exists(
@@ -265,7 +278,10 @@ pub async fn delete_agent_template(ctx: &ApiContext, id: &str) -> ApiResult<()> 
 /// row proves the template exists: registry-seeded templates carry no
 /// stored row yet, while a missing registry view is rebuilt by the persist
 /// path, so each source alone allows the write.
-pub async fn update_agent_template(ctx: &ApiContext, template: &AgentTemplate) -> ApiResult<()> {
+pub async fn update_agent_template(
+    ctx: &ApiContext,
+    template: &AgentTemplate,
+) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
     if !ctx.registries.agent_templates().has(&template.id) {
         load_definition(ctx, &template.id).await?;
     }
@@ -283,7 +299,10 @@ pub async fn update_agent_template(ctx: &ApiContext, template: &AgentTemplate) -
 /// first preserves the stored definition as a snapshot. Templates that
 /// exist only as registry seeds have no stored row to lock or preserve
 /// and go straight to [`update_agent_template`].
-pub async fn replace_agent_template(ctx: &ApiContext, template: &AgentTemplate) -> ApiResult<()> {
+pub async fn replace_agent_template(
+    ctx: &ApiContext,
+    template: &AgentTemplate,
+) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
     let incoming = template_definition(template);
     match load_definition(ctx, &template.id.to_string()).await {
         Ok(stored) => {

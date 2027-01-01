@@ -330,7 +330,7 @@ pub(crate) async fn handle_list_trigger_templates(
     path = "/api/v1/templates/trigger",
     tag = "template",
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<PromoteReportDoc>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_save_trigger_template(
@@ -338,7 +338,7 @@ pub(crate) async fn handle_save_trigger_template(
     Json(template): Json<TriggerTemplateStorageMetadata>,
 ) -> impl IntoResponse {
     match wf_api::trigger::template::save(&state.ctx, &template).await {
-        Ok(()) => ok(template.id.to_string()).into_response(),
+        Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -367,7 +367,7 @@ pub(crate) async fn handle_get_trigger_template(
     tag = "template",
     params(IdPath),
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<PromoteReportDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_update_trigger_template(
@@ -377,7 +377,7 @@ pub(crate) async fn handle_update_trigger_template(
 ) -> impl IntoResponse {
     template.id = wf_api::Id::from(path.id.clone());
     match wf_api::trigger::template::replace(&state.ctx, &template).await {
-        Ok(()) => ok(path.id).into_response(),
+        Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -573,30 +573,19 @@ pub(crate) async fn handle_batch_delete_node_templates(
         return error_response(e);
     }
     let mut results = Vec::with_capacity(body.ids.len());
-    let mut deleted = Vec::new();
     for id in &body.ids {
         match wf_api::template::node_template::delete_node_template(&state.ctx, id).await {
-            Ok(_) => {
-                deleted.push(id.clone());
-                results.push(crate::api::web::batch::BatchItemResult {
-                    id: id.clone(),
-                    ok: true,
-                    error: None,
-                });
-            }
+            Ok(_) => results.push(crate::api::web::batch::BatchItemResult {
+                id: id.clone(),
+                ok: true,
+                error: None,
+            }),
             Err(e) => results.push(crate::api::web::batch::BatchItemResult {
                 id: id.clone(),
                 ok: false,
                 error: Some(e.to_string()),
             }),
         }
-    }
-    for id in deleted {
-        let _ = wf_api::request_async_revalidation(
-            state.ctx.clone(),
-            wf_api::DependencyKind::Node,
-            id,
-        );
     }
     ok(results).into_response()
 }

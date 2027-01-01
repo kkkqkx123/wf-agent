@@ -8,6 +8,7 @@ import type {
 	WorkflowDetail,
 	WorkflowGraph,
 } from '#lib/types/models';
+import { showImpactToast, toPromoteReport } from '#lib/services/dependencies';
 import { getGraphEdges, getGraphNodes, toWorkflowGraph } from '#lib/services/graph';
 import { listDefinitionDrafts, listDefinitionVersions } from '#lib/services/definitions';
 
@@ -162,13 +163,21 @@ export async function getWorkflowGraph(id: string): Promise<WorkflowGraph> {
 	return toWorkflowGraph(nodes, edges);
 }
 
+/** Parse the shared write impact report and surface its downstream summary. */
+function savedWorkflow(data: unknown, fallback: string): Workflow {
+	const report = toPromoteReport(data);
+	showImpactToast(report);
+	const dto = typeof data === 'object' && data !== null ? (data as WorkflowDto) : {};
+	return toWorkflow({ ...dto, id: report.resourceId || dto.id || fallback });
+}
+
 /** Create a new workflow. */
 export async function createWorkflow(name: string, definition: object): Promise<Workflow> {
 	const data = requireData(
-		await call<WorkflowDto>(client.POST('/api/v1/workflows', { body: { name, definition } })),
+		await call<unknown>(client.POST('/api/v1/workflows', { body: { name, definition } })),
 		'Workflow creation',
 	);
-	return toWorkflow(data);
+	return savedWorkflow(data, '');
 }
 
 /**
@@ -209,17 +218,18 @@ export async function updateWorkflow(id: string, updates: Partial<Workflow>): Pr
 
 /**
  * Full-document replace goes through the item route with a complete
- * definition. The backend overwrites the stored document and echoes the id,
- * so callers must pass nodes, edges and config — never a partial patch.
+ * definition. The backend overwrites the stored document and reports its
+ * downstream impact, so callers must pass nodes, edges and config — never
+ * a partial patch.
  */
 export async function replaceWorkflow(id: string, definition: object): Promise<Workflow> {
-	const savedId = await call<string>(
+	const data = await call<unknown>(
 		client.PUT('/api/v1/workflows/{id}', {
 			params: { path: { id } },
 			body: definition,
 		}),
 	);
-	return toWorkflow({ id: savedId ?? id });
+	return savedWorkflow(data, id);
 }
 
 /** Delete a workflow. */

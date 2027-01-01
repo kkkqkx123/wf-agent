@@ -23,6 +23,7 @@
 		recordTemplateUsage,
 	} from '#lib/services/templates';
 	import type { Template, TemplateKind } from '#lib/types/models';
+	import { watchDefinitionInvalidation } from '#lib/services/list-invalidation';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import { formatNumber } from '#lib/utils/format';
 	import { gotoWithParams, parseListParams } from '#lib/utils/route';
@@ -155,6 +156,7 @@
 
 	onMount(() => {
 		void reload();
+		return watchDefinitionInvalidation(() => void reload());
 	});
 
 	const filtered = $derived(

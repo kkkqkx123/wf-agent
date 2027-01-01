@@ -19,6 +19,7 @@ use wf_api::WorkflowDefinition;
 use wf_api::WorkflowLayout;
 use wf_api::WorkflowListOptions;
 
+use crate::api::system::dependencies::PromoteReportDoc;
 use crate::envelope::{error_response, ok};
 use crate::extract::{IdPath, ListQuery, NamePath};
 use crate::paged::{fetch_size, ok_page, resolve_page, resolve_page_fields};
@@ -111,7 +112,7 @@ pub(crate) async fn handle_list_workflows(
     path = "/api/v1/workflows",
     tag = "workflow",
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 409, description = "Already exists", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<PromoteReportDoc>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 409, description = "Already exists", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_create_workflow(
@@ -125,8 +126,8 @@ pub(crate) async fn handle_create_workflow(
         Ok(false) => {}
         Err(e) => return error_response(e),
     }
-    match wf_api::workflow::save_workflow(&state.ctx, &workflow).await {
-        Ok(()) => ok(workflow.id).into_response(),
+    match wf_api::workflow::save_workflow_with_impact(&state.ctx, &workflow).await {
+        Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -137,7 +138,7 @@ pub(crate) async fn handle_create_workflow(
     tag = "workflow",
     params(IdPath),
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<PromoteReportDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_update_workflow(
@@ -146,8 +147,8 @@ pub(crate) async fn handle_update_workflow(
     Json(mut workflow): Json<WorkflowDefinition>,
 ) -> impl IntoResponse {
     workflow.id = path.id;
-    match wf_api::workflow::replace_workflow(&state.ctx, &workflow).await {
-        Ok(()) => ok(workflow.id).into_response(),
+    match wf_api::workflow::replace_workflow_with_impact(&state.ctx, &workflow).await {
+        Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
     }
 }

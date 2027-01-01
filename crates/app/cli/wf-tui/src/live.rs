@@ -34,7 +34,7 @@ const COALESCE_WINDOW: std::time::Duration = std::time::Duration::from_millis(30
 /// Coarse execution-lifecycle types for the server-filtered execution feed.
 /// High-frequency frames (deltas, progress, heartbeats) stay out so the
 /// feed only carries transitions the screens can show.
-const EXECUTION_FEED_TYPES: &str = "WORKFLOW_EXECUTION_STARTED,WORKFLOW_EXECUTION_COMPLETED,WORKFLOW_EXECUTION_FAILED,WORKFLOW_EXECUTION_CANCELLED,WORKFLOW_EXECUTION_PAUSED,WORKFLOW_EXECUTION_RESUMED,WORKFLOW_EXECUTION_STATE_CHANGED,NODE_STARTED,NODE_COMPLETED,NODE_FAILED,NODE_SKIPPED,TOOL_CALL_STARTED,TOOL_CALL_COMPLETED,TOOL_CALL_FAILED,AGENT_STARTED,AGENT_COMPLETED,AGENT_FAILED,GIT_CHANGED,DEFINITION_LOCK_CHANGED";
+const EXECUTION_FEED_TYPES: &str = "WORKFLOW_EXECUTION_STARTED,WORKFLOW_EXECUTION_COMPLETED,WORKFLOW_EXECUTION_FAILED,WORKFLOW_EXECUTION_CANCELLED,WORKFLOW_EXECUTION_PAUSED,WORKFLOW_EXECUTION_RESUMED,WORKFLOW_EXECUTION_STATE_CHANGED,NODE_STARTED,NODE_COMPLETED,NODE_FAILED,NODE_SKIPPED,TOOL_CALL_STARTED,TOOL_CALL_COMPLETED,TOOL_CALL_FAILED,AGENT_STARTED,AGENT_COMPLETED,AGENT_FAILED,GIT_CHANGED,DEFINITION_LOCK_CHANGED,DEFINITION_CHANGED";
 
 /// Screens that benefit from live invalidation; the event loop shortens its
 /// poll timeout while one of these is visible so updates land promptly.
@@ -48,6 +48,7 @@ pub fn is_live_screen(kind: ScreenKind) -> bool {
             | ScreenKind::Conflicts
             | ScreenKind::Executions
             | ScreenKind::Workflow
+            | ScreenKind::Catalog
             | ScreenKind::Dashboard
             | ScreenKind::Git
     )
@@ -204,9 +205,14 @@ fn impact_for_event(event: &wf_types::events::BaseEvent) -> FeedImpact {
         }
         T::GitChanged => FeedImpact::of(vec![ScreenKind::Git], true),
         T::DefinitionLockChanged => FeedImpact::of(vec![ScreenKind::EditSessions], false),
-        T::DefinitionChanged => {
-            FeedImpact::of(vec![ScreenKind::Workflow, ScreenKind::EditSessions], false)
-        }
+        T::DefinitionChanged => FeedImpact::of(
+            vec![
+                ScreenKind::Workflow,
+                ScreenKind::EditSessions,
+                ScreenKind::Catalog,
+            ],
+            false,
+        ),
         T::WorkspaceFileConflict => {
             FeedImpact::of(vec![ScreenKind::Conflicts, ScreenKind::Dashboard], false)
         }
@@ -297,9 +303,19 @@ mod tests {
         let impact = impact_for_event(&base_fixture(EventType::DefinitionChanged));
         assert_eq!(
             impact.screens,
-            vec![ScreenKind::Workflow, ScreenKind::EditSessions]
+            vec![
+                ScreenKind::Workflow,
+                ScreenKind::EditSessions,
+                ScreenKind::Catalog
+            ]
         );
         assert!(!impact.sidebar);
+    }
+
+    #[test]
+    fn definition_changes_are_in_the_subscription_whitelist() {
+        assert!(EXECUTION_FEED_TYPES.contains("DEFINITION_CHANGED"));
+        assert!(EXECUTION_FEED_TYPES.contains("DEFINITION_LOCK_CHANGED"));
     }
 
     #[test]
@@ -352,6 +368,7 @@ mod tests {
         assert!(is_live_screen(ScreenKind::FileApprovals));
         assert!(is_live_screen(ScreenKind::Executions));
         assert!(is_live_screen(ScreenKind::Workflow));
+        assert!(is_live_screen(ScreenKind::Catalog));
         assert!(is_live_screen(ScreenKind::Dashboard));
         assert!(is_live_screen(ScreenKind::Git));
         assert!(!is_live_screen(ScreenKind::Settings));

@@ -124,8 +124,8 @@ pub use execution_logs::{LogEntry, LogFilter};
 pub use infra::context::ApiContext;
 pub use infra::dependency::{
     apply_resource_impact, apply_write_impact, audit_all_workflows, check_update_impact,
-    find_dependents, publish_resource_changed, request_async_revalidation, DependencyKind,
-    DependentEntry, DependentImpact, ImpactLevel, UpdateImpactReport,
+    find_dependents, publish_resource_changed, DependencyKind, DependentEntry, DependentImpact,
+    ImpactLevel, UpdateImpactReport,
 };
 pub use infra::diagnostics::{StorageDiagnosticReport, StorageDiagnosticsReport, StoreDiagnostic};
 pub use infra::error::{with_timeout, ApiError, ApiErrorCategory, ApiResult};

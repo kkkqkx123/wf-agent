@@ -6,6 +6,8 @@
  */
 import { client } from '#lib/api/client';
 import { call } from '#lib/api/envelope';
+import { t } from '#lib/i18n';
+import { toasts } from '#lib/stores/toast.svelte';
 import type { DefinitionKind, DependentImpact, PromoteReport } from '#lib/types/models';
 
 /** One reference location inside a dependent workflow or agent template. */
@@ -62,6 +64,19 @@ export function toPromoteReport(value: unknown): PromoteReport {
 		warningCount: Number(row.warning_count ?? 0),
 		passCount: Number(row.pass_count ?? 0),
 	};
+}
+
+/** Show the shared downstream impact summary after a definition write. */
+export function showImpactToast(report: PromoteReport): void {
+	if (report.dependents.length === 0) return;
+	const message = t('domain.definition.impactSummary', {
+		count: report.dependents.length,
+		passed: report.passCount,
+		warnings: report.warningCount,
+		errors: report.errorCount,
+	});
+	if (report.errorCount > 0) toasts.warning(message);
+	else toasts.success(message);
 }
 
 /** List every workflow location referencing a shared resource. */

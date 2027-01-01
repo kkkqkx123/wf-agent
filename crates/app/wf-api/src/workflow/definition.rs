@@ -42,6 +42,18 @@ pub async fn replace_workflow(
     ctx: &ApiContext,
     workflow: &WorkflowDefinition,
 ) -> crate::ApiResult<()> {
+    replace_workflow_with_impact(ctx, workflow)
+        .await
+        .map(|_| ())
+}
+
+/// Replace the stored workflow and report the impact on workflows
+/// referencing it, keeping the revision check and layout protection of
+/// [`replace_workflow`].
+pub async fn replace_workflow_with_impact(
+    ctx: &ApiContext,
+    workflow: &WorkflowDefinition,
+) -> crate::ApiResult<crate::infra::dependency::UpdateImpactReport> {
     let mut workflow = workflow.clone();
     match get_workflow(ctx, &workflow.id).await {
         Ok(stored) => {
@@ -76,7 +88,7 @@ pub async fn replace_workflow(
         Err(crate::ApiError::NotFound { .. }) => {}
         Err(other) => return Err(other),
     }
-    save_workflow(ctx, &workflow).await
+    save_workflow_with_impact(ctx, &workflow).await
 }
 
 /// Formal save that also reports the impact on workflows referencing this

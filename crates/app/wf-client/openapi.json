@@ -788,7 +788,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
                 }
               }
             }
@@ -1004,7 +1004,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
                 }
               }
             }
@@ -10141,7 +10141,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromotionDoc"
                 }
               }
             }
@@ -34362,7 +34362,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
                 }
               }
             }
@@ -44962,7 +44962,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
                 }
               }
             }
@@ -45417,7 +45417,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromotionDoc"
                 }
               }
             }
@@ -45772,7 +45772,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
                 }
               }
             }
@@ -47052,7 +47052,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
                 }
               }
             }
@@ -47507,7 +47507,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromotionDoc"
                 }
               }
             }
@@ -47955,7 +47955,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
                 }
               }
             }
@@ -52553,7 +52553,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
                 }
               }
             }
@@ -53460,11 +53460,11 @@
         ],
         "responses": {
           "200": {
-            "description": "Promotion impact report",
+            "description": "Promotion report",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromotionDoc"
                 }
               }
             }
@@ -54662,7 +54662,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiEnvelope_Value"
+                  "$ref": "#/components/schemas/ApiEnvelope_PromoteReportDoc"
                 }
               }
             }
@@ -62889,7 +62889,7 @@
         "properties": {
           "data": {
             "type": "object",
-            "description": "Impact report returned when a draft is promoted to formal.",
+            "description": "Impact report returned when a definition is saved or a draft is promoted.",
             "required": [
               "resource_kind",
               "resource_id",
@@ -62922,6 +62922,46 @@
               "warning_count": {
                 "type": "integer",
                 "minimum": 0
+              }
+            }
+          },
+          "error": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ApiErrorBody"
+              }
+            ]
+          },
+          "success": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ApiEnvelope_PromotionDoc": {
+        "type": "object",
+        "required": [
+          "success"
+        ],
+        "properties": {
+          "data": {
+            "type": "object",
+            "description": "Uniform response of every draft promotion: non-blocking validation\nwarnings plus the impact on definitions referencing the promoted one.",
+            "required": [
+              "warnings",
+              "impact"
+            ],
+            "properties": {
+              "impact": {
+                "$ref": "#/components/schemas/PromoteReportDoc"
+              },
+              "warnings": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ValidationIssueDoc"
+                }
               }
             }
           },
@@ -68997,7 +69037,7 @@
       },
       "DependentImpactDoc": {
         "type": "object",
-        "description": "Per-dependent revalidation result of a draft promotion.",
+        "description": "Per-dependent revalidation result of a definition write or promotion.",
         "required": [
           "workflow_id",
           "workflow_name",
@@ -72954,7 +72994,7 @@
       },
       "PromoteReportDoc": {
         "type": "object",
-        "description": "Impact report returned when a draft is promoted to formal.",
+        "description": "Impact report returned when a definition is saved or a draft is promoted.",
         "required": [
           "resource_kind",
           "resource_id",
@@ -72987,6 +73027,25 @@
           "warning_count": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "PromotionDoc": {
+        "type": "object",
+        "description": "Uniform response of every draft promotion: non-blocking validation\nwarnings plus the impact on definitions referencing the promoted one.",
+        "required": [
+          "warnings",
+          "impact"
+        ],
+        "properties": {
+          "impact": {
+            "$ref": "#/components/schemas/PromoteReportDoc"
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ValidationIssueDoc"
+            }
           }
         }
       },

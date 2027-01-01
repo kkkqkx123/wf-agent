@@ -3,9 +3,7 @@ import { call, requireData } from '#lib/api/envelope';
 import { ApiHttpError } from '#lib/api/envelope';
 import type { GovernanceFlag, Template, TemplateKind } from '#lib/types/models';
 import { describeCoordinate } from '#lib/services/template-coordinate';
-import { toPromoteReport } from '#lib/services/dependencies';
-import { toasts } from '#lib/stores/toast.svelte';
-import { t } from '#lib/i18n';
+import { showImpactToast, toPromoteReport } from '#lib/services/dependencies';
 
 interface TemplateDto {
 	id?: string;
@@ -256,6 +254,19 @@ function workflowDefinitionDetail(id: string, raw: unknown): TemplateDetail {
  * those definition endpoints for callers that only know templates.
  * Update failures surface directly without rollback.
  */
+/** Parse the shared write impact report and surface its downstream summary. */
+function savedTemplateId(
+	saved: unknown,
+	kind: TemplateKind,
+	fallback: string | null,
+): string {
+	const report = toPromoteReport(saved);
+	showImpactToast(report);
+	const result = report.resourceId || fallback || '';
+	if (!result) throw new Error(`Template save returned no id for ${kind}`);
+	return result;
+}
+
 export async function saveTemplate(
 	kind: TemplateKind,
 	id: string | null,
@@ -271,58 +282,37 @@ export async function saveTemplate(
 					}),
 				)
 			: await call<unknown>(client.POST('/api/v1/templates/node', { body }));
-		const report = toPromoteReport(saved);
-		if (report.dependents.length > 0) {
-			const message = t('domain.definition.impactSummary', {
-				count: report.dependents.length,
-				passed: report.passCount,
-				warnings: report.warningCount,
-				errors: report.errorCount,
-			});
-			if (report.errorCount > 0) toasts.warning(message);
-			else toasts.success(message);
-		}
-		const savedId =
-			typeof saved === 'object' && saved !== null
-				? (saved as Record<string, unknown>).resource_id
-				: undefined;
-		const result = String(savedId ?? id ?? '');
-		if (!result) throw new Error('Template save returned no id');
-		return result;
+		return savedTemplateId(saved, kind, id);
 	}
 	if (kind === 'trigger') {
 		const saved = id
-			? await call<string>(
+			? await call<unknown>(
 					client.PUT('/api/v1/templates/trigger/{id}', {
 						params: { path: { id } },
 						body,
 					}),
 				)
-			: await call<string>(client.POST('/api/v1/templates/trigger', { body }));
-		const result = saved ?? id ?? '';
-		if (!result) throw new Error('Template save returned no id');
-		return result;
+			: await call<unknown>(client.POST('/api/v1/templates/trigger', { body }));
+		return savedTemplateId(saved, kind, id);
 	}
 	if (id === null) {
 		return registerLibraryTemplate(kind, body);
 	}
 	const saved =
 		kind === 'agent'
-			? await call<string>(
+			? await call<unknown>(
 					client.PUT('/api/v1/agent-definitions/{id}', {
 						params: { path: { id } },
 						body,
 					}),
 				)
-			: await call<string>(
+			: await call<unknown>(
 					client.PUT('/api/v1/workflows/{id}', {
 						params: { path: { id } },
 						body: (body.definition ?? body) as Record<string, unknown>,
 					}),
 				);
-	const result = saved ?? id;
-	if (!result) throw new Error('Template save returned no id');
-	return result;
+	return savedTemplateId(saved, kind, id);
 }
 
 async function registerLibraryTemplate(
@@ -331,8 +321,8 @@ async function registerLibraryTemplate(
 ): Promise<string> {
 	const saved =
 		kind === 'agent'
-			? await call<string>(client.POST('/api/v1/agent-definitions', { body }))
-			: await call<string>(
+			? await call<unknown>(client.POST('/api/v1/agent-definitions', { body }))
+			: await call<unknown>(
 					client.POST('/api/v1/workflows', {
 						body: { ...(body.definition ?? body), id: body.id ?? undefined } as Record<
 							string,
@@ -340,8 +330,7 @@ async function registerLibraryTemplate(
 						>,
 					}),
 				);
-	if (!saved) throw new Error(`Template registration returned no id for ${kind}`);
-	return saved;
+	return savedTemplateId(saved, kind, null);
 }
 
 async function deleteLibraryTemplate(kind: 'agent' | 'workflow', id: string): Promise<void> {

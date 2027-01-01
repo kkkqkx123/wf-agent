@@ -39,7 +39,8 @@ pub use assembly::{
 pub use definition::{
     carry_metadata, clone_workflow, delete_workflow, derive_workflow_from_template, get_workflow,
     library_entry, library_facts, list_workflows, publish_workflow, replace_workflow,
-    reset_workflow_layout, rollback_workflow, save_workflow, save_workflow_layout,
+    replace_workflow_with_impact, reset_workflow_layout, rollback_workflow, save_workflow,
+    save_workflow_layout,
     save_workflow_with_impact, set_published, unpublish_workflow, update_workflow_metadata,
     upsert_workflow_registry, workflow_exists, LibraryFacts,
 };

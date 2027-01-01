@@ -27,6 +27,7 @@ const LIST_DIRTY_TYPES = new Set([
 	'TRIGGERED_SUBGRAPH_STARTED',
 	'TRIGGERED_SUBGRAPH_COMPLETED',
 	'TRIGGERED_SUBGRAPH_FAILED',
+	'DEFINITION_CHANGED',
 ]);
 
 export function isListDirtyEvent(type: string): boolean {

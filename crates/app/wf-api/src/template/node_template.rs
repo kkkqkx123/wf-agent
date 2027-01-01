@@ -49,7 +49,7 @@ pub(crate) fn validate_template_full(
 pub async fn save_node_template(
     ctx: &crate::infra::context::ApiContext,
     template: &NodeTemplateStorageMetadata,
-) -> crate::ApiResult<()> {
+) -> crate::ApiResult<crate::infra::dependency::UpdateImpactReport> {
     validate_template_full(template)?;
     let mut template = template.clone();
     // The revision continues from the stored row, never from the incoming
@@ -73,7 +73,13 @@ pub async fn save_node_template(
             default_config: template.default_config.clone(),
             version: template.version.clone(),
         });
-    Ok(())
+    crate::infra::dependency::apply_write_impact(
+        ctx,
+        crate::definition::draft::DefinitionKind::Node,
+        &template.id.to_string(),
+        "saved",
+    )
+    .await
 }
 
 /// Replace the stored node template from the transport surface.
@@ -85,7 +91,7 @@ pub async fn save_node_template(
 pub async fn replace_node_template(
     ctx: &crate::infra::context::ApiContext,
     template: &NodeTemplateStorageMetadata,
-) -> crate::ApiResult<()> {
+) -> crate::ApiResult<crate::infra::dependency::UpdateImpactReport> {
     match get_node_template(&ctx.storage, &template.id.to_string()).await {
         Ok(stored) => {
             if stored.revision != template.revision {
@@ -129,12 +135,33 @@ pub async fn get_node_template(
 
 /// Delete a node template from storage and evict it from the registry.
 ///
-/// Deleting the formal template cascades to its draft and its version
-/// snapshots; derived templates are independent instances and are kept.
+/// Live workflows referencing this template must be updated first: deleting
+/// a referenced template would leave a dangling typed reference, so the
+/// dependent list is returned as a conflict. Deleting the formal template
+/// cascades to its draft and its version snapshots; derived templates are
+/// independent instances and are kept.
 pub async fn delete_node_template(
     ctx: &crate::infra::context::ApiContext,
     id: &str,
 ) -> crate::ApiResult<bool> {
+    let dependents = crate::infra::dependency::find_dependents(
+        ctx,
+        crate::infra::dependency::DependencyKind::Node,
+        id,
+    )
+    .await?;
+    if !dependents.is_empty() {
+        let locations = dependents
+            .iter()
+            .take(8)
+            .map(|d| format!("{} ({})", d.workflow_id, d.field))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(ApiError::Conflict(format!(
+            "node template '{id}' is still referenced by {} dependents: {locations}",
+            dependents.len()
+        )));
+    }
     let deleted = ctx.storage.node_template.delete(id).await?;
     if deleted {
         ctx.registries.remove_node_template(id);
@@ -146,6 +173,13 @@ pub async fn delete_node_template(
         )
         .await?;
         let _ = ctx.storage.template_usage.delete(id).await;
+        crate::infra::dependency::publish_resource_changed(
+            ctx,
+            crate::definition::draft::DefinitionKind::Node.as_str(),
+            id,
+            "deleted",
+        )
+        .await;
     }
     Ok(deleted)
 }
@@ -454,5 +488,96 @@ mod tests {
         assert_ne!(cloned.id.to_string(), "nt-1");
         assert_eq!(cloned.name, "Clone");
         assert!(ctx.registries.node_templates().has(&cloned.id));
+    }
+
+    fn workflow_with_node_template(id: &str, template_id: &str) -> wf_types::WorkflowDefinition {
+        let now = wf_common::now();
+        let edge = |id: &str, source: &str, target: &str| wf_types::workflow::Edge {
+            id: id.into(),
+            source_node_id: source.into(),
+            target_node_id: target.into(),
+            r#type: wf_types::workflow::EdgeType::Default,
+            condition: None,
+            label: None,
+            description: None,
+            weight: None,
+            metadata: None,
+            error_route: None,
+        };
+        wf_types::WorkflowDefinition {
+            revision: 0,
+            id: id.into(),
+            name: format!("Workflow {id}"),
+            description: None,
+            r#type: None,
+            version: None,
+            nodes: vec![
+                wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
+                    id: "start".into(),
+                    node_type: wf_types::node::StaticNodeType::Start,
+                    name: None,
+                    description: None,
+                    config: None,
+                    execution_config: None,
+                },
+                wf_types::node::BaseStaticNode {
+                    references: vec![wf_types::node::NodeReference::NodeTemplate {
+                        id: template_id.into(),
+                        version: None,
+                    }],
+                    id: "step-1".into(),
+                    node_type: wf_types::node::StaticNodeType::Llm,
+                    name: None,
+                    description: None,
+                    config: None,
+                    execution_config: None,
+                },
+                wf_types::node::BaseStaticNode {
+                    references: Vec::new(),
+                    id: "end".into(),
+                    node_type: wf_types::node::StaticNodeType::End,
+                    name: None,
+                    description: None,
+                    config: None,
+                    execution_config: None,
+                },
+            ],
+            edges: vec![edge("e1", "start", "step-1"), edge("e2", "step-1", "end")],
+            config: None,
+            variables: None,
+            input_strict: None,
+            triggered_subworkflow_config: None,
+            metadata: None,
+            available_tools: None,
+            hooks: None,
+            layout: None,
+            created_at: now,
+            updated_at: now,
+        }
+    }
+
+    #[tokio::test]
+    async fn node_template_reports_dependents_and_blocks_delete() {
+        let ctx = make_ctx();
+        save_node_template(&ctx, &make_template("nt-dep", "llm"))
+            .await
+            .unwrap();
+        ctx.storage
+            .workflow
+            .save(&workflow_with_node_template("wf-dep", "nt-dep"))
+            .await
+            .unwrap();
+
+        let report = save_node_template(&ctx, &make_template("nt-dep", "llm"))
+            .await
+            .unwrap();
+        assert!(report
+            .dependents
+            .iter()
+            .any(|d| d.workflow_id == "wf-dep" && d.node_id == "step-1"));
+
+        let err = delete_node_template(&ctx, "nt-dep").await.unwrap_err();
+        assert!(matches!(err, crate::ApiError::Conflict(_)), "{err:?}");
     }
 }

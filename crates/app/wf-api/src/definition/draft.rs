@@ -366,10 +366,11 @@ pub async fn promote_draft(
             crate::agent::validate_agent_definition(ctx, &draft)?;
             preserve_formal_snapshot(ctx, DefinitionKind::Agent, id, "pre-promote").await?;
             let warnings = crate::agent::save_agent_template(ctx, &draft).await?;
-            let impact = crate::infra::dependency::check_update_impact(
+            let impact = crate::infra::dependency::apply_write_impact(
                 ctx,
-                crate::infra::dependency::DependencyKind::SubWorkflow,
+                DefinitionKind::Agent,
                 id,
+                "saved",
             )
             .await?;
             let _ = delete_draft(ctx, kind, id).await;
@@ -379,13 +380,7 @@ pub async fn promote_draft(
             let draft = crate::template::node_draft::get_draft(ctx, id).await?;
             crate::template::node_template::validate_template_full(&draft)?;
             preserve_formal_snapshot(ctx, DefinitionKind::Node, id, "pre-promote").await?;
-            crate::template::node_template::save_node_template(ctx, &draft).await?;
-            let impact = crate::infra::dependency::check_update_impact(
-                ctx,
-                crate::infra::dependency::DependencyKind::Node,
-                id,
-            )
-            .await?;
+            let impact = crate::template::node_template::save_node_template(ctx, &draft).await?;
             let _ = delete_draft(ctx, kind, id).await;
             Ok(PromotionOutcome {
                 warnings: Vec::new(),
@@ -397,10 +392,11 @@ pub async fn promote_draft(
             crate::trigger::template::validate_formal_save(ctx, &draft).await?;
             preserve_formal_snapshot(ctx, DefinitionKind::Trigger, id, "pre-promote").await?;
             crate::trigger::template::save(ctx, &draft).await?;
-            let impact = crate::infra::dependency::check_update_impact(
+            let impact = crate::infra::dependency::apply_write_impact(
                 ctx,
-                crate::infra::dependency::DependencyKind::Trigger,
+                DefinitionKind::Trigger,
                 id,
+                "saved",
             )
             .await?;
             let _ = delete_draft(ctx, kind, id).await;

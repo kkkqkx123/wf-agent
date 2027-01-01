@@ -7,8 +7,8 @@ use axum::extract::{Path, Query, State};
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use serde::{Deserialize, Serialize};
-use utoipa::{IntoParams, ToSchema};
+use serde::Deserialize;
+use utoipa::IntoParams;
 
 use crate::api::definition::drafts::ValidationIssueDoc;
 use crate::envelope::{error_response, ok};
@@ -127,58 +127,8 @@ pub(crate) async fn handle_delete_draft(
     }
 }
 
-/// Per-dependent revalidation result of a draft promotion.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub(crate) struct DependentImpactDoc {
-    workflow_id: String,
-    workflow_name: String,
-    node_id: String,
-    field: String,
-    level: String,
-    errors: Vec<String>,
-    warnings: Vec<String>,
-}
-
-/// Impact report returned when a draft is promoted to formal.
-#[derive(Debug, Clone, Serialize, ToSchema)]
-pub(crate) struct PromoteReportDoc {
-    resource_kind: String,
-    resource_id: String,
-    dependents: Vec<DependentImpactDoc>,
-    error_count: usize,
-    warning_count: usize,
-    pass_count: usize,
-}
-
-impl From<wf_api::infra::dependency::UpdateImpactReport> for PromoteReportDoc {
-    fn from(report: wf_api::infra::dependency::UpdateImpactReport) -> Self {
-        Self {
-            resource_kind: report.resource_kind.as_str().to_string(),
-            resource_id: report.resource_id,
-            dependents: report
-                .dependents
-                .into_iter()
-                .map(|d| DependentImpactDoc {
-                    workflow_id: d.workflow_id,
-                    workflow_name: d.workflow_name,
-                    node_id: d.node_id,
-                    field: d.field,
-                    level: match d.level {
-                        wf_api::infra::dependency::ImpactLevel::Pass => "pass",
-                        wf_api::infra::dependency::ImpactLevel::Warning => "warning",
-                        wf_api::infra::dependency::ImpactLevel::Error => "error",
-                    }
-                    .to_string(),
-                    errors: d.errors,
-                    warnings: d.warnings,
-                })
-                .collect(),
-            error_count: report.error_count,
-            warning_count: report.warning_count,
-            pass_count: report.pass_count,
-        }
-    }
-}
+pub(crate) use crate::api::system::dependencies::PromoteReportDoc;
+use crate::api::definition::drafts::PromotionDoc;
 
 #[utoipa::path(
     post,
@@ -186,7 +136,7 @@ impl From<wf_api::infra::dependency::UpdateImpactReport> for PromoteReportDoc {
     operation_id = "post_workflows_drafts_id_promote",
     tag = "workflow",
     params(IdPath),
-    responses((status = 200, description = "Promotion impact report", body = crate::envelope::ApiEnvelope<PromoteReportDoc>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Promotion report", body = crate::envelope::ApiEnvelope<PromotionDoc>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_promote_draft(
@@ -194,7 +144,15 @@ pub(crate) async fn handle_promote_draft(
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
     match wf_api::definition::draft::promote_draft(&state.ctx, KIND, &path.id).await {
-        Ok(outcome) => ok(PromoteReportDoc::from(outcome.impact)).into_response(),
+        Ok(outcome) => ok(PromotionDoc {
+            warnings: outcome
+                .warnings
+                .into_iter()
+                .map(ValidationIssueDoc::from)
+                .collect(),
+            impact: PromoteReportDoc::from(outcome.impact),
+        })
+        .into_response(),
         Err(e) => error_response(e),
     }
 }

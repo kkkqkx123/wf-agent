@@ -201,6 +201,10 @@ pub enum EventType {
     /// `action` (acquired/released/expired) and the holder identity. Pushes
     /// only carry the transition; holders re-read the lease over REST.
     DefinitionLockChanged,
+    /// A formal definition was saved or deleted. Metadata carries `kind`,
+    /// `definition_id` and `action` (saved/deleted). Pushes only carry the
+    /// transition; readers re-fetch the definition and its impact over REST.
+    DefinitionChanged,
     /// The git workbench state changed through the server write entry.
     /// Metadata carries `source` (action/watch) and the triggering action
     /// name. Pushes only carry the transition; the fingerprint stays the
@@ -428,6 +432,7 @@ impl EventType {
             EventType::WorkflowVariableInjected => "WORKFLOW_VARIABLE_INJECTED",
             EventType::PtyExited => "PTY_EXITED",
             EventType::DefinitionLockChanged => "DEFINITION_LOCK_CHANGED",
+            EventType::DefinitionChanged => "DEFINITION_CHANGED",
             EventType::GitChanged => "GIT_CHANGED",
             EventType::GitProgress => "GIT_PROGRESS",
             EventType::GitAskpass => "GIT_ASKPASS",

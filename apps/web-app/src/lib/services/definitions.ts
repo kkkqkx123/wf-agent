@@ -281,12 +281,30 @@ export async function validateDefinitionDraft(
 }
 
 /** Promote a draft to its formal definition. */
+/** Parse the uniform promotion response shared by every definition kind. */
+function toPromotion(value: unknown): DefinitionPromotion {
+	const row = isRecord(value) ? value : {};
+	const impact = isRecord(row.impact) ? row.impact : {};
+	const warnings = Array.isArray(row.warnings) ? row.warnings.map(toIssue) : [];
+	const dependents = Array.isArray(impact.dependents)
+		? impact.dependents.map(toDependent)
+		: [];
+	return {
+		warnings,
+		dependents,
+		errorCount: Number(impact.error_count ?? 0),
+		warningCount: Number(impact.warning_count ?? 0) + warnings.length,
+		passCount: Number(impact.pass_count ?? 0),
+	};
+}
+
 export async function promoteDefinitionDraft(
 	kind: DefinitionKind,
 	id: string,
 ): Promise<DefinitionPromotion> {
+	let data: unknown;
 	if (kind === 'workflow') {
-		const data = requireData(
+		data = requireData(
 			await call<PromoteReportDoc | null>(
 				client.POST('/api/v1/workflows/drafts/{id}/promote', {
 					params: { path: { id } },
@@ -294,16 +312,7 @@ export async function promoteDefinitionDraft(
 			),
 			`Promotion report missing for draft ${id}`,
 		);
-		return {
-			warnings: [],
-			dependents: (data.dependents ?? []).map(toDependent),
-			errorCount: data.error_count ?? 0,
-			warningCount: data.warning_count ?? 0,
-			passCount: data.pass_count ?? 0,
-		};
-	}
-	let data: unknown;
-	if (kind === 'agent') {
+	} else if (kind === 'agent') {
 		data = await call<unknown>(
 			client.POST('/api/v1/agents/drafts/{id}/promote', {
 				params: { path: { id } },
@@ -322,14 +331,7 @@ export async function promoteDefinitionDraft(
 			}),
 		);
 	}
-	const rows = Array.isArray(data) ? data : [];
-	return {
-		warnings: rows.map(toIssue),
-		dependents: [],
-		errorCount: 0,
-		warningCount: rows.length,
-		passCount: 0,
-	};
+	return toPromotion(data);
 }
 
 // ── versions ─────────────────────────────────────────────────────

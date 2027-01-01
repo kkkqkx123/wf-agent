@@ -204,6 +204,9 @@ fn impact_for_event(event: &wf_types::events::BaseEvent) -> FeedImpact {
         }
         T::GitChanged => FeedImpact::of(vec![ScreenKind::Git], true),
         T::DefinitionLockChanged => FeedImpact::of(vec![ScreenKind::EditSessions], false),
+        T::DefinitionChanged => {
+            FeedImpact::of(vec![ScreenKind::Workflow, ScreenKind::EditSessions], false)
+        }
         T::WorkspaceFileConflict => {
             FeedImpact::of(vec![ScreenKind::Conflicts, ScreenKind::Dashboard], false)
         }
@@ -289,6 +292,13 @@ mod tests {
 
         let impact = impact_for_event(&base_fixture(EventType::DefinitionLockChanged));
         assert_eq!(impact.screens, vec![ScreenKind::EditSessions]);
+        assert!(!impact.sidebar);
+
+        let impact = impact_for_event(&base_fixture(EventType::DefinitionChanged));
+        assert_eq!(
+            impact.screens,
+            vec![ScreenKind::Workflow, ScreenKind::EditSessions]
+        );
         assert!(!impact.sidebar);
     }
 

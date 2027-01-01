@@ -10,7 +10,8 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use crate::api::definition::drafts::ValidationIssueDoc;
+use crate::api::definition::drafts::{PromotionDoc, ValidationIssueDoc};
+use crate::api::system::dependencies::PromoteReportDoc;
 use crate::envelope::{error_response, ok};
 use crate::extract::IdPath;
 use crate::router::ApiState;
@@ -136,7 +137,7 @@ pub(crate) async fn handle_delete_draft(
     operation_id = "post_templates_node_drafts_id_promote",
     tag = "template",
     params(IdPath),
-    responses((status = 200, description = "Draft promoted", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Draft promoted", body = crate::envelope::ApiEnvelope<PromotionDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_promote_draft(
@@ -144,11 +145,14 @@ pub(crate) async fn handle_promote_draft(
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
     match wf_api::definition::draft::promote_draft(&state.ctx, KIND, &path.id).await {
-        Ok(outcome) => ok(outcome
-            .warnings
-            .into_iter()
-            .map(ValidationIssueDoc::from)
-            .collect::<Vec<_>>())
+        Ok(outcome) => ok(PromotionDoc {
+            warnings: outcome
+                .warnings
+                .into_iter()
+                .map(ValidationIssueDoc::from)
+                .collect(),
+            impact: PromoteReportDoc::from(outcome.impact),
+        })
         .into_response(),
         Err(e) => error_response(e),
     }

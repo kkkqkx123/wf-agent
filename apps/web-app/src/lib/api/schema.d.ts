@@ -12934,6 +12934,15 @@ export interface components {
             error?: null | components["schemas"]["ApiErrorBody"];
             success: boolean;
         };
+        ApiEnvelope_PromotionDoc: {
+            /** @description Uniform response of every draft promotion: non-blocking validation warnings plus the impact on definitions referencing the promoted one. */
+            data?: {
+                impact: components["schemas"]["PromoteReportDoc"];
+                warnings: components["schemas"]["ValidationIssueDoc"][];
+            };
+            error?: null | components["schemas"]["ApiErrorBody"];
+            success: boolean;
+        };
         ApiEnvelope_PromoteReportDoc: {
             /** @description Impact report returned when a draft is promoted to formal. */
             data?: {
@@ -16088,6 +16097,11 @@ export interface components {
             projects: components["schemas"]["ProjectEntry"][];
         };
         /** @description Impact report returned when a draft is promoted to formal. */
+        PromotionDoc: {
+            /** @description Uniform response of every draft promotion: non-blocking validation warnings plus the impact on definitions referencing the promoted one. */
+            impact: components["schemas"]["PromoteReportDoc"];
+            warnings: components["schemas"]["ValidationIssueDoc"][];
+        };
         PromoteReportDoc: {
             dependents: components["schemas"]["DependentImpactDoc"][];
             error_count: number;
@@ -27297,7 +27311,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromotionDoc"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */
@@ -52158,7 +52172,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
                 };
             };
             /** @description Invalid parameters */
@@ -63482,7 +63496,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
                 };
             };
             /** @description Invalid parameters */
@@ -63992,7 +64006,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromotionDoc"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */
@@ -64375,7 +64389,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
                 };
             };
             /** @description Invalid parameters */
@@ -66143,7 +66157,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_Value"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromotionDoc"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */
@@ -71990,7 +72004,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ApiEnvelope_PromoteReportDoc"];
+                    "application/json": components["schemas"]["ApiEnvelope_PromotionDoc"];
                 };
             };
             /** @description Unauthorized: missing or invalid API key */

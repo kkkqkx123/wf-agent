@@ -7,8 +7,8 @@ use axum::extract::{Query, State};
 use axum::response::IntoResponse;
 use axum::routing::get;
 use axum::Router;
-use serde::Deserialize;
-use utoipa::IntoParams;
+use serde::{Deserialize, Serialize};
+use utoipa::{IntoParams, ToSchema};
 
 use crate::envelope::{error_response, ok};
 use crate::router::ApiState;
@@ -19,6 +19,59 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route("/dependencies/impact", get(handle_impact))
         .route("/dependencies/audit", get(handle_audit))
         .route("/system/stale", get(handle_stale))
+}
+
+/// Per-dependent revalidation result of a definition write or promotion.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub(crate) struct DependentImpactDoc {
+    pub(crate) workflow_id: String,
+    pub(crate) workflow_name: String,
+    pub(crate) node_id: String,
+    pub(crate) field: String,
+    pub(crate) level: String,
+    pub(crate) errors: Vec<String>,
+    pub(crate) warnings: Vec<String>,
+}
+
+/// Impact report returned when a definition is saved or a draft is promoted.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub(crate) struct PromoteReportDoc {
+    pub(crate) resource_kind: String,
+    pub(crate) resource_id: String,
+    pub(crate) dependents: Vec<DependentImpactDoc>,
+    pub(crate) error_count: usize,
+    pub(crate) warning_count: usize,
+    pub(crate) pass_count: usize,
+}
+
+impl From<wf_api::infra::dependency::UpdateImpactReport> for PromoteReportDoc {
+    fn from(report: wf_api::infra::dependency::UpdateImpactReport) -> Self {
+        Self {
+            resource_kind: report.resource_kind.as_str().to_string(),
+            resource_id: report.resource_id,
+            dependents: report
+                .dependents
+                .into_iter()
+                .map(|d| DependentImpactDoc {
+                    workflow_id: d.workflow_id,
+                    workflow_name: d.workflow_name,
+                    node_id: d.node_id,
+                    field: d.field,
+                    level: match d.level {
+                        wf_api::infra::dependency::ImpactLevel::Pass => "pass",
+                        wf_api::infra::dependency::ImpactLevel::Warning => "warning",
+                        wf_api::infra::dependency::ImpactLevel::Error => "error",
+                    }
+                    .to_string(),
+                    errors: d.errors,
+                    warnings: d.warnings,
+                })
+                .collect(),
+            error_count: report.error_count,
+            warning_count: report.warning_count,
+            pass_count: report.pass_count,
+        }
+    }
 }
 
 #[derive(Deserialize, IntoParams)]

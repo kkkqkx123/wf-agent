@@ -21,3 +21,11 @@ impl From<wf_types::ValidationError> for ValidationIssueDoc {
         }
     }
 }
+
+/// Uniform response of every draft promotion: non-blocking validation
+/// warnings plus the impact on definitions referencing the promoted one.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub(crate) struct PromotionDoc {
+    pub(crate) warnings: Vec<ValidationIssueDoc>,
+    pub(crate) impact: crate::api::system::dependencies::PromoteReportDoc,
+}

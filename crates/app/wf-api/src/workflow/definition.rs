@@ -111,10 +111,11 @@ pub async fn save_workflow_with_impact(
     ctx.storage.workflow.save(&workflow).await?;
     upsert_workflow_registry(&ctx.registries, &workflow)?;
     ctx.clear_stale(&workflow.id.to_string());
-    crate::infra::dependency::check_update_impact(
+    crate::infra::dependency::apply_write_impact(
         ctx,
-        crate::infra::dependency::DependencyKind::SubWorkflow,
+        crate::definition::draft::DefinitionKind::Workflow,
         &workflow.id.to_string(),
+        "saved",
     )
     .await
 }
@@ -301,7 +302,17 @@ pub async fn delete_workflow(ctx: &ApiContext, id: &str) -> crate::ApiResult<boo
     )
     .await?;
 
-    ctx.storage.workflow.delete(id).await.map_err(Into::into)
+    let deleted = ctx.storage.workflow.delete(id).await?;
+    if deleted {
+        crate::infra::dependency::publish_resource_changed(
+            ctx,
+            crate::definition::draft::DefinitionKind::Workflow.as_str(),
+            id,
+            "deleted",
+        )
+        .await;
+    }
+    Ok(deleted)
 }
 
 pub async fn list_workflows(

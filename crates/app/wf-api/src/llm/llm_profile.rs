@@ -98,10 +98,12 @@ pub async fn update_with_impact(
     profile: &LlmProfile,
 ) -> ApiResult<crate::infra::dependency::UpdateImpactReport> {
     update(ctx, profile).await?;
-    crate::infra::dependency::check_update_impact(
+    crate::infra::dependency::apply_resource_impact(
         ctx,
         crate::infra::dependency::DependencyKind::Profile,
         &profile.id,
+        "profile",
+        "saved",
     )
     .await
 }

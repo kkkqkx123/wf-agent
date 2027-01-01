@@ -13,11 +13,18 @@
 		promoteDefinitionDraft,
 		validateDefinitionDraft,
 	} from '#lib/services/definitions';
+	import { getDependencyImpact } from '#lib/services/dependencies';
 	import { getWorkflowGraph } from '#lib/services/workflows';
 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
 	import { EditLockStore } from '#lib/stores/edit-lock.svelte';
 	import { toasts } from '#lib/stores/toast.svelte';
-	import type { DefinitionDraft, DefinitionKind, DefinitionVersion } from '#lib/types/models';
+	import type {
+		DefinitionDraft,
+		DefinitionKind,
+		DefinitionVersion,
+		DependentImpact,
+		PromoteReport,
+	} from '#lib/types/models';
 	import { t } from '#lib/i18n';
 
 	interface Props {
@@ -37,8 +44,34 @@
 	let versions = $state<DefinitionVersion[]>([]);
 	let nodes = $state<DisplayNode[]>([]);
 	let edges = $state<DisplayEdge[]>([]);
+	let impact = $state<PromoteReport | null>(null);
+	let impactLoading = $state(false);
 	let loading = $state(true);
 	let loadError = $state<string | null>(null);
+
+	function impactBadge(level: string): 'success' | 'warning' | 'danger' {
+		if (level === 'error') return 'danger';
+		if (level === 'warning') return 'warning';
+		return 'success';
+	}
+
+	function impactDetail(row: DependentImpact): string {
+		return [...row.errors, ...row.warnings].join('; ');
+	}
+
+	async function loadImpact(): Promise<void> {
+		impactLoading = true;
+		try {
+			impact = await getDependencyImpact(kind, definitionId);
+		} catch (e) {
+			toasts.error(
+				t('domain.definition.impactLoadFailed'),
+				e instanceof Error ? e.message : undefined,
+			);
+		} finally {
+			impactLoading = false;
+		}
+	}
 
 	async function load(): Promise<void> {
 		loading = true;
@@ -50,6 +83,11 @@
 			]);
 			drafts = loadedDrafts;
 			versions = loadedVersions;
+			try {
+				impact = await getDependencyImpact(kind, definitionId);
+			} catch {
+				impact = null;
+			}
 			// Only a workflow has a graph to diff; other kinds compare
 			// the fields that changed.
 			if (kind === 'workflow') {
@@ -90,12 +128,30 @@
 	async function promote(draftId: string): Promise<void> {
 		try {
 			const report = await promoteDefinitionDraft(kind, draftId);
+			impact = {
+				resourceKind: kind,
+				resourceId: definitionId,
+				dependents: report.dependents,
+				errorCount: report.errorCount,
+				warningCount: report.warningCount,
+				passCount: report.passCount,
+			};
 			toasts.success(
 				t('domain.definition.promoted', {
 					passed: report.passCount,
 					warnings: report.warningCount,
 				}),
 			);
+			if (report.dependents.length > 0) {
+				const message = t('domain.definition.impactSummary', {
+					count: report.dependents.length,
+					passed: report.passCount,
+					warnings: report.warningCount,
+					errors: report.errorCount,
+				});
+				if (report.errorCount > 0) toasts.warning(message);
+				else toasts.info(message);
+			}
 			await load();
 		} catch (e) {
 			toasts.error(
@@ -190,6 +246,49 @@
 			{edges}
 			onchanged={() => void load()}
 		/>
+
+		<Card title={t('domain.definition.impactTitle')}>
+			<div class="flex flex-wrap items-center gap-2 text-caption">
+				<Button
+					size="sm"
+					variant="outline"
+					disabled={impactLoading}
+					onclick={() => void loadImpact()}
+				>
+					{t('domain.definition.refreshImpact')}
+				</Button>
+				{#if impact && impact.dependents.length > 0}
+					<span class="text-muted-foreground">
+						{t('domain.definition.impactSummary', {
+							count: impact.dependents.length,
+							passed: impact.passCount,
+							warnings: impact.warningCount,
+							errors: impact.errorCount,
+						})}
+					</span>
+				{/if}
+			</div>
+			{#if impact && impact.dependents.length > 0}
+				<div class="mt-3 space-y-2">
+					{#each impact.dependents as row (`${row.workflowId}:${row.nodeId}:${row.field}`)}
+						<div class="flex flex-wrap items-center gap-2 text-caption">
+							<Badge variant={impactBadge(row.level)}>{row.level}</Badge>
+							<span>{row.workflowName || row.workflowId}</span>
+							<span class="text-micro text-muted-foreground">
+								{row.nodeId} · {row.field}
+							</span>
+							{#if impactDetail(row)}
+								<span class="text-micro text-muted-foreground">{impactDetail(row)}</span>
+							{/if}
+						</div>
+					{/each}
+				</div>
+			{:else if !impactLoading}
+				<p class="mt-2 text-caption text-muted-foreground">
+					{t('domain.definition.impactEmpty')}
+				</p>
+			{/if}
+		</Card>
 
 		<Card title={t('domain.definition.runsInExecutionDomain')}>
 			<p class="text-caption text-muted-foreground">

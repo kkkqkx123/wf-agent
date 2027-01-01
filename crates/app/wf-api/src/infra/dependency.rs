@@ -5,12 +5,14 @@
 //! audits. Delete protection in `reference.rs` stays unchanged; this module
 //! extends coverage to profiles, sub-workflows and triggers.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::Serialize;
 use wf_core::registry::Registry;
 use wf_storage::adapter::base::BaseStorageAdapter;
+use wf_types::events::{BaseEvent, EventType};
 
+use crate::definition::draft::DefinitionKind;
 use crate::infra::context::ApiContext;
 
 /// Resource kinds tracked by the reverse index.
@@ -394,9 +396,11 @@ fn agent_matches(
 
 /// Revalidate every dependent of `resource_id` and report pass/warn/error.
 ///
-/// Dependents are re-run through formal workflow validation with a fresh
-/// reference context. Agent template hits are reported as warnings when
-/// their own formal validation fails, since they have no graph to re-run.
+/// Each dependent workflow is loaded and formally validated once, with the
+/// outcome reused across all reference locations inside that workflow. Agent
+/// template hits are reported as warnings when their own formal validation
+/// fails, since they have no graph to re-run. This is a read-only audit:
+/// stale markers and events are applied by `apply_write_impact`.
 pub async fn check_update_impact(
     ctx: &ApiContext,
     kind: DependencyKind,
@@ -404,6 +408,7 @@ pub async fn check_update_impact(
 ) -> crate::ApiResult<UpdateImpactReport> {
     let dependents = find_dependents(ctx, kind, resource_id).await?;
     let mut impacts = Vec::new();
+    let mut workflow_checks: HashMap<String, Result<Vec<String>, String>> = HashMap::new();
     for entry in &dependents {
         if entry.node_id == "(agent-template)" {
             let agent_id = entry.workflow_id.trim_start_matches("agent:");
@@ -444,45 +449,47 @@ pub async fn check_update_impact(
             });
             continue;
         }
-        let workflow = ctx
-            .storage
-            .workflow
-            .load(&entry.workflow_id)
-            .await?
-            .ok_or_else(|| crate::ApiError::not_found("workflow", &entry.workflow_id))?;
-        match crate::workflow::validation::validate_workflow_for_publish(ctx, &workflow).await {
-            Ok(warnings) => {
-                let level = if warnings.is_empty() {
-                    ImpactLevel::Pass
-                } else {
-                    ImpactLevel::Warning
-                };
-                impacts.push(DependentImpact {
-                    workflow_id: entry.workflow_id.clone(),
-                    workflow_name: entry.workflow_name.clone(),
-                    node_id: entry.node_id.clone(),
-                    field: entry.field.clone(),
-                    level,
-                    errors: Vec::new(),
-                    warnings: warnings
+        if !workflow_checks.contains_key(&entry.workflow_id) {
+            let workflow = ctx
+                .storage
+                .workflow
+                .load(&entry.workflow_id)
+                .await?
+                .ok_or_else(|| crate::ApiError::not_found("workflow", &entry.workflow_id))?;
+            let outcome =
+                match crate::workflow::validation::validate_workflow_for_publish(ctx, &workflow)
+                    .await
+                {
+                    Ok(warnings) => Ok(warnings
                         .into_iter()
                         .map(|w| format!("{}: {}", w.field, w.message))
-                        .collect(),
-                });
-            }
-            Err(crate::ApiError::Validation(detail)) => {
-                impacts.push(DependentImpact {
-                    workflow_id: entry.workflow_id.clone(),
-                    workflow_name: entry.workflow_name.clone(),
-                    node_id: entry.node_id.clone(),
-                    field: entry.field.clone(),
-                    level: ImpactLevel::Error,
-                    errors: vec![detail],
-                    warnings: Vec::new(),
-                });
-            }
-            Err(e) => return Err(e),
+                        .collect()),
+                    Err(crate::ApiError::Validation(detail)) => Err(detail),
+                    Err(e) => return Err(e),
+                };
+            workflow_checks.insert(entry.workflow_id.clone(), outcome);
         }
+        let Some(outcome) = workflow_checks.get(&entry.workflow_id) else {
+            continue;
+        };
+        let (level, errors, warnings) = match outcome {
+            Ok(warnings) if warnings.is_empty() => (ImpactLevel::Pass, Vec::new(), Vec::new()),
+            Ok(warnings) => (ImpactLevel::Warning, Vec::new(), warnings.clone()),
+            Err(detail) => (
+                ImpactLevel::Error,
+                vec![detail.clone()],
+                Vec::new(),
+            ),
+        };
+        impacts.push(DependentImpact {
+            workflow_id: entry.workflow_id.clone(),
+            workflow_name: entry.workflow_name.clone(),
+            node_id: entry.node_id.clone(),
+            field: entry.field.clone(),
+            level,
+            errors,
+            warnings,
+        });
     }
     let error_count = impacts
         .iter()
@@ -496,11 +503,6 @@ pub async fn check_update_impact(
         .iter()
         .filter(|i| i.level == ImpactLevel::Pass)
         .count();
-    for impact in &impacts {
-        if impact.level == ImpactLevel::Error && !impact.workflow_id.starts_with("agent:") {
-            ctx.mark_stale(&impact.workflow_id);
-        }
-    }
     Ok(UpdateImpactReport {
         resource_kind: kind,
         resource_id: resource_id.to_string(),
@@ -509,6 +511,70 @@ pub async fn check_update_impact(
         warning_count,
         pass_count,
     })
+}
+
+/// Publish a transition on the shared event bus. Bus failures are logged
+/// without failing the write that already succeeded.
+pub async fn publish_resource_changed(ctx: &ApiContext, kind: &str, id: &str, action: &str) {
+    let mut metadata = HashMap::new();
+    metadata.insert("kind".to_string(), serde_json::json!(kind));
+    metadata.insert("definition_id".to_string(), serde_json::json!(id));
+    metadata.insert("action".to_string(), serde_json::json!(action));
+    let event = BaseEvent {
+        id: wf_common::generate_id(),
+        r#type: EventType::DefinitionChanged,
+        timestamp: crate::now(),
+        workflow_id: None,
+        execution_id: None,
+        agent_loop_id: None,
+        event_name: Some("definition.changed".to_string()),
+        metadata: Some(metadata),
+    };
+    if let Err(err) = crate::infra::events::dispatch(ctx, event).await {
+        tracing::warn!(
+            target: "wf_api",
+            kind,
+            id,
+            action,
+            %err,
+            "definition event dispatch failed"
+        );
+    }
+}
+
+/// Single write-side hook for any shared resource change: revalidate
+/// downstream dependents, mark broken workflows stale, and announce the
+/// transition so connected clients invalidate their cached views.
+pub async fn apply_resource_impact(
+    ctx: &ApiContext,
+    dependency_kind: DependencyKind,
+    resource_id: &str,
+    event_kind: &str,
+    action: &str,
+) -> crate::ApiResult<UpdateImpactReport> {
+    let report = check_update_impact(ctx, dependency_kind, resource_id).await?;
+    for impact in &report.dependents {
+        if impact.level == ImpactLevel::Error && !impact.workflow_id.starts_with("agent:") {
+            ctx.mark_stale(&impact.workflow_id);
+        }
+    }
+    publish_resource_changed(ctx, event_kind, resource_id, action).await;
+    Ok(report)
+}
+
+/// Definition-specific entry over `apply_resource_impact`.
+pub async fn apply_write_impact(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+    action: &str,
+) -> crate::ApiResult<UpdateImpactReport> {
+    let dependency_kind = match kind {
+        DefinitionKind::Workflow | DefinitionKind::Agent => DependencyKind::SubWorkflow,
+        DefinitionKind::Node => DependencyKind::Node,
+        DefinitionKind::Trigger => DependencyKind::Trigger,
+    };
+    apply_resource_impact(ctx, dependency_kind, id, kind.as_str(), action).await
 }
 
 /// One-click audit: revalidate every stored workflow formally and report
@@ -762,5 +828,25 @@ mod tests {
         assert!(audit
             .iter()
             .any(|i| i.workflow_id == "wf-stale" && i.level == ImpactLevel::Error));
+    }
+
+    #[tokio::test]
+    async fn read_only_impact_leaves_stale_to_the_write_hook() {
+        let ctx = make_ctx();
+        ctx.storage
+            .workflow
+            .save(&workflow_with_profile("wf-hook", "ghost"))
+            .await
+            .unwrap();
+        let report = check_update_impact(&ctx, DependencyKind::Profile, "ghost")
+            .await
+            .unwrap();
+        assert_eq!(report.error_count, 1);
+        assert!(!ctx.is_stale("wf-hook"));
+
+        apply_resource_impact(&ctx, DependencyKind::Profile, "ghost", "profile", "saved")
+            .await
+            .unwrap();
+        assert!(ctx.is_stale("wf-hook"));
     }
 }

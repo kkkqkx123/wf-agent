@@ -3,6 +3,9 @@ import { call, requireData } from '#lib/api/envelope';
 import { ApiHttpError } from '#lib/api/envelope';
 import type { GovernanceFlag, Template, TemplateKind } from '#lib/types/models';
 import { describeCoordinate } from '#lib/services/template-coordinate';
+import { toPromoteReport } from '#lib/services/dependencies';
+import { toasts } from '#lib/stores/toast.svelte';
+import { t } from '#lib/i18n';
 
 interface TemplateDto {
 	id?: string;
@@ -261,14 +264,29 @@ export async function saveTemplate(
 	const body = raw as Record<string, unknown>;
 	if (kind === 'node') {
 		const saved = id
-			? await call<string>(
+			? await call<unknown>(
 					client.PUT('/api/v1/templates/node/{id}', {
 						params: { path: { id } },
 						body,
 					}),
 				)
-			: await call<string>(client.POST('/api/v1/templates/node', { body }));
-		const result = saved ?? id ?? '';
+			: await call<unknown>(client.POST('/api/v1/templates/node', { body }));
+		const report = toPromoteReport(saved);
+		if (report.dependents.length > 0) {
+			const message = t('domain.definition.impactSummary', {
+				count: report.dependents.length,
+				passed: report.passCount,
+				warnings: report.warningCount,
+				errors: report.errorCount,
+			});
+			if (report.errorCount > 0) toasts.warning(message);
+			else toasts.success(message);
+		}
+		const savedId =
+			typeof saved === 'object' && saved !== null
+				? (saved as Record<string, unknown>).resource_id
+				: undefined;
+		const result = String(savedId ?? id ?? '');
 		if (!result) throw new Error('Template save returned no id');
 		return result;
 	}

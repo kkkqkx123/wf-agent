@@ -413,7 +413,7 @@ pub(crate) async fn handle_get_profile(
     tag = "llm",
     params(IdPath),
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<crate::api::system::dependencies::PromoteReportDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_update_profile(
@@ -432,7 +432,8 @@ pub(crate) async fn handle_update_profile(
                     "LLM profile updated; dependent resources now fail validation"
                 );
             }
-            ok(profile.id).into_response()
+            ok(crate::api::system::dependencies::PromoteReportDoc::from(report))
+                .into_response()
         }
         Err(e) => error_response(e),
     }

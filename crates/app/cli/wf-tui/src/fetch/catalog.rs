@@ -237,10 +237,16 @@ pub(super) async fn fetch_catalog(client: &WfClient) -> CliResult<(ScreenData, b
             rows.extend(items.into_iter().map(|item| {
                 let name = text_of(&item, &["name", "title", "display_name"]);
                 let id = text_of(&item, &["id"]);
-                let state = enabled_names
-                    .contains(&name)
-                    .then_some("enabled")
-                    .unwrap_or("disabled");
+                // Unknown beats a guessed enabled/disabled label: when the
+                // enabled list could not be fetched every skill status is
+                // unknown rather than falsely shown as disabled.
+                let state = if enabled_skills_failed {
+                    "unknown"
+                } else if enabled_names.contains(&name) {
+                    "enabled"
+                } else {
+                    "disabled"
+                };
                 CatalogRow {
                     kind: CatalogKind::Resources,
                     id: if id.is_empty() { name.clone() } else { id },

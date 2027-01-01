@@ -252,6 +252,37 @@ pub async fn register_agent_template(
 }
 
 pub async fn delete_agent_template(ctx: &ApiContext, id: &str) -> ApiResult<()> {
+    // Mirror `delete_workflow`: an agent still referenced as a sub-workflow
+    // cannot silently disappear and leave dangling references behind. Only
+    // the agent's own template view is excluded from the dependent set.
+    let dependents = crate::infra::dependency::find_dependents(
+        ctx,
+        crate::infra::dependency::DependencyKind::SubWorkflow,
+        id,
+    )
+    .await?;
+    let self_ref = format!("agent:{id}");
+    let blocking: Vec<_> = dependents
+        .into_iter()
+        .filter(|entry| {
+            entry.workflow_id != id
+                && !(entry.dependent_kind
+                    == crate::infra::dependency::DEPENDENT_KIND_AGENT_TEMPLATE
+                    && entry.workflow_id == self_ref)
+        })
+        .collect();
+    if !blocking.is_empty() {
+        let locations = blocking
+            .iter()
+            .take(8)
+            .map(|entry| format!("{} ({})", entry.workflow_id, entry.field))
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(ApiError::Conflict(format!(
+            "agent template '{id}' is still referenced by {} dependents: {locations}",
+            blocking.len()
+        )));
+    }
     let deleted = ctx
         .storage
         .agent
@@ -271,6 +302,13 @@ pub async fn delete_agent_template(ctx: &ApiContext, id: &str) -> ApiResult<()> 
     // storage-backed delete.
     let _ = ctx.registries.remove_agent_template(id);
     let _ = ctx.storage.template_usage.delete(id).await;
+    crate::infra::dependency::publish_resource_changed(
+        ctx,
+        crate::definition::draft::DefinitionKind::Agent.as_str(),
+        id,
+        "deleted",
+    )
+    .await;
     Ok(())
 }
 

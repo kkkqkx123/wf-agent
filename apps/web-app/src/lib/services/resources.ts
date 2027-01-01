@@ -1,7 +1,16 @@
 import { client } from '#lib/api/client';
 import { call, extractPage, requireData } from '#lib/api/envelope';
 import type { PageResult } from '#lib/api/envelope';
-import type { ModelProfile, Provider, Tool, ToolRun, Script, Skill } from '#lib/types/models';
+import type {
+	ModelProfile,
+	PromoteReport,
+	Provider,
+	Tool,
+	ToolRun,
+	Script,
+	Skill,
+} from '#lib/types/models';
+import { toPromoteReport } from '#lib/services/dependencies';
 
 /**
  * DTO shapes are local interfaces — the backend schemas in schema.d.ts
@@ -367,22 +376,40 @@ export async function listSkills(): Promise<Skill[]> {
 	return items.map((item) => toSkill(item, item.name !== undefined && enabledNames.has(item.name)));
 }
 
-export async function setSkillEnabled(name: string, enabled: boolean): Promise<void> {
+export async function setSkillEnabled(
+	name: string,
+	enabled: boolean,
+): Promise<PromoteReport | null> {
 	const init = { params: { path: { name } } };
-	await call<unknown>(
+	const data = await call<unknown>(
 		enabled
 			? client.POST('/api/v1/skills/{name}/enable', init)
 			: client.POST('/api/v1/skills/{name}/disable', init),
 	);
+	return reportOrNull(data);
 }
 
-export async function setToolEnabled(toolId: string, enabled: boolean): Promise<void> {
+export async function setToolEnabled(
+	toolId: string,
+	enabled: boolean,
+): Promise<PromoteReport | null> {
 	const init = { params: { path: { id: toolId } } };
-	await call<unknown>(
+	const data = await call<unknown>(
 		enabled
 			? client.POST('/api/v1/tools/{id}/enable', init)
 			: client.POST('/api/v1/tools/{id}/disable', init),
 	);
+	return reportOrNull(data);
+}
+
+/** Only a report-shaped response is surfaced; primitive or empty payloads
+ * carry no impact information. */
+function reportOrNull(data: unknown): PromoteReport | null {
+	if (data === null || data === undefined || typeof data !== 'object') return null;
+	const report = toPromoteReport(data);
+	return report.resourceKind || report.dependents.length > 0 || report.errorCount > 0
+		? report
+		: null;
 }
 
 interface ToolRunDto {

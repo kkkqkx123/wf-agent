@@ -46,9 +46,11 @@ export interface ListInvalidationOptions {
 }
 
 /**
- * Shared WS fan-in for list pages: one `global` plus one `notifications`
- * subscription drives dirty flags. Payloads stay metadata-only; pages keep
- * REST for rows and pagination, debounce reloads and only auto-reload when
+ * Shared filtered-SSE fan-in for list pages: the server-side `event_types`
+ * filter carries only dirty-list transitions, so execution noise and LLM
+ * deltas never reach the browser and no second WebSocket subscription is
+ * opened for the same fan-in. Payloads stay metadata-only; pages keep REST
+ * for rows and pagination, debounce reloads and only auto-reload when
  * visible and idle.
  */
 export function watchListInvalidation(options: ListInvalidationOptions): () => void {
@@ -64,7 +66,7 @@ export function watchListInvalidation(options: ListInvalidationOptions): () => v
 	};
 
 	return openRealtime({
-		dimensions: [{ global: true }, { notifications: true }],
+		dimensions: [{ global: true, eventTypes: [...LIST_DIRTY_TYPES] }],
 		onEvent: (event) => {
 			if (!isListDirtyEvent(event.type)) return;
 			pending = event;
@@ -100,15 +102,18 @@ export function parseDefinitionChange(event: EventRecord): DefinitionChangeMeta 
 
 /**
  * Definition-only invalidation for template, definition and resource
- * pages. One global subscription debounces `DEFINITION_CHANGED` events.
- * While the page is hidden the pending event is kept instead of dropped:
- * the visibility listener flushes it as soon as the page becomes visible
- * again, so a tab returned to view never shows stale rows until the next
- * event. Callers receive the event to filter by metadata when they only
- * care about specific definitions.
+ * pages. A server-filtered SSE stream carries only `DEFINITION_CHANGED`
+ * events and a debounce window coalesces bursts. Every event in the window
+ * is kept (never overwritten by a later one), so callers that filter by
+ * `kind` or `definition_id` cannot miss their change when a different
+ * definition lands in the same window. While the page is hidden the pending
+ * events are kept instead of dropped: the visibility listener flushes them
+ * as soon as the page becomes visible again.
  */
-export function watchDefinitionInvalidation(onDirty: (event: EventRecord) => void): () => void {
-	let pending: EventRecord | null = null;
+export function watchDefinitionInvalidation(
+	onDirty: (events: EventRecord[]) => void,
+): () => void {
+	let pending: EventRecord[] = [];
 	let timer: ReturnType<typeof setTimeout> | null = null;
 
 	const isHidden = (): boolean =>
@@ -116,15 +121,15 @@ export function watchDefinitionInvalidation(onDirty: (event: EventRecord) => voi
 
 	const flush = (): void => {
 		timer = null;
-		if (!pending) return;
+		if (pending.length === 0) return;
 		if (isHidden()) return;
-		const event = pending;
-		pending = null;
-		onDirty(event);
+		const events = pending;
+		pending = [];
+		onDirty(events);
 	};
 
 	const onVisibilityChange = (): void => {
-		if (!isHidden() && pending !== null && timer === null) flush();
+		if (!isHidden() && pending.length > 0 && timer === null) flush();
 	};
 
 	if (typeof document !== 'undefined') {
@@ -132,10 +137,10 @@ export function watchDefinitionInvalidation(onDirty: (event: EventRecord) => voi
 	}
 
 	const unsubscribe = openRealtime({
-		dimensions: [{ global: true }],
+		dimensions: [{ global: true, eventTypes: [DEFINITION_DIRTY_TYPE] }],
 		onEvent: (event) => {
 			if (event.type.trim().toUpperCase() !== DEFINITION_DIRTY_TYPE) return;
-			pending = event;
+			pending.push(event);
 			if (timer === null) timer = setTimeout(flush, INVALIDATION_DEBOUNCE_MS);
 		},
 		onState: () => undefined,
@@ -144,7 +149,7 @@ export function watchDefinitionInvalidation(onDirty: (event: EventRecord) => voi
 	return () => {
 		if (timer !== null) clearTimeout(timer);
 		timer = null;
-		pending = null;
+		pending = [];
 		if (typeof document !== 'undefined') {
 			document.removeEventListener('visibilitychange', onVisibilityChange);
 		}

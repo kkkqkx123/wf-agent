@@ -98,6 +98,9 @@ export class TemplateEditController {
 	createId = $state('');
 	createKind = $state<TemplateKind>('node');
 
+	/** In-flight lease acquire; save waits on it instead of racing. */
+	private acquirePromise: Promise<void> | null = null;
+
 	unsavedOpen = $state(false);
 	pendingNavUrl = $state<string | null>(null);
 
@@ -178,13 +181,12 @@ export class TemplateEditController {
 		this.validationState = 'idle';
 		this.serverIssues = [];
 		this.validatedText = null;
+		this.acquirePromise = this.acquireEditLock();
 		if (tab === 'graph') {
-			await this.acquireEditLock();
+			await this.acquirePromise;
 			this.consumePendingInsert();
 			this.graphRequest += 1;
-			return;
 		}
-		void this.acquireEditLock();
 	}
 
 	exitEdit(): void {
@@ -235,6 +237,12 @@ export class TemplateEditController {
 		this.lockStore = store;
 		store.watch(this.routeIdParam);
 		const ok = await store.acquire();
+		// Left edit mode or replaced by another acquire while waiting: drop
+		// the late-arriving lease instead of holding it invisibly.
+		if (this.lockStore !== store || !this.editMode) {
+			store.releaseAndDispose();
+			return;
+		}
 		if (!ok) {
 			toasts.warning(
 				t('page.templates.editLockedTitle'),
@@ -404,6 +412,7 @@ export class TemplateEditController {
 	async runSave(): Promise<void> {
 		const kind = this.kind;
 		if (!kind) return;
+		if (this.acquirePromise) await this.acquirePromise;
 		if (this.lockStore && !this.lockStore.canWrite) {
 			toasts.warning(
 				t('page.templates.saveBlocked'),
@@ -671,4 +680,13 @@ export class TemplateEditController {
 			void goto(target as ResolvedPathname);
 		}
 	}
+	/** Release the lease and stop timers when the route unmounts. */
+	dispose(): void {
+		this.acquirePromise = null;
+		if (this.lockStore) {
+			this.lockStore.releaseAndDispose();
+			this.lockStore = null;
+		}
+	}
+
 }

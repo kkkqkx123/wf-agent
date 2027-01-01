@@ -397,6 +397,13 @@ pub async fn set_published(ctx: &ApiContext, id: &str, published: bool) -> crate
         ctx.registries
             .workflows()
             .register_or_replace(entry.id.to_string(), Arc::new(entry));
+        crate::infra::dependency::publish_resource_changed(
+            ctx,
+            crate::definition::draft::DefinitionKind::Workflow.as_str(),
+            id,
+            "saved",
+        )
+        .await;
         return Ok(());
     };
     definition
@@ -408,6 +415,13 @@ pub async fn set_published(ctx: &ApiContext, id: &str, published: bool) -> crate
     ctx.registries
         .workflows()
         .register_or_replace(entry.id.to_string(), Arc::new(entry));
+    crate::infra::dependency::publish_resource_changed(
+        ctx,
+        crate::definition::draft::DefinitionKind::Workflow.as_str(),
+        id,
+        "saved",
+    )
+    .await;
     Ok(())
 }
 

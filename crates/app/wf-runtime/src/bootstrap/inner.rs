@@ -606,17 +606,19 @@ impl Runtime {
                 let mut restored = 0usize;
                 for definition in definitions {
                     let key = definition.id.to_string();
-                    if !registries.agent_templates().has(&key) {
-                        if let Err(e) = registries.register_agent_template(
-                            wf_api::template::template_library::library_entry(
-                                &registries,
-                                &definition,
-                            ),
-                        ) {
-                            warn!(error = %e, "hydrate persisted agent skipped");
-                        } else {
-                            restored += 1;
-                        }
+                    if registries.agent_templates().has(&key) {
+                        warn!(
+                            agent_id = %key,
+                            "persisted agent definition is shadowed by a predefined/plugin registry entry"
+                        );
+                        continue;
+                    }
+                    if let Err(e) = registries.register_agent_template(
+                        wf_api::template::template_library::library_entry(&registries, &definition),
+                    ) {
+                        warn!(error = %e, "hydrate persisted agent skipped");
+                    } else {
+                        restored += 1;
                     }
                 }
                 if restored > 0 {
@@ -632,6 +634,10 @@ impl Runtime {
                 for template in templates {
                     let key = template.id.to_string();
                     if registries.node_templates().has(&key) {
+                        warn!(
+                            node_template_id = %key,
+                            "persisted node template is shadowed by a predefined/plugin registry entry"
+                        );
                         continue;
                     }
                     let restored_template = wf_types::workflow::node_template::NodeTemplate {
@@ -672,14 +678,19 @@ impl Runtime {
                 let mut restored = 0usize;
                 for workflow in workflows {
                     let key = workflow.id.to_string();
-                    if !registries.workflows().has(&key) {
-                        if let Err(e) =
-                            wf_api::workflow::upsert_workflow_registry(&registries, &workflow)
-                        {
-                            warn!(error = %e, "hydrate persisted workflow skipped");
-                        } else {
-                            restored += 1;
-                        }
+                    if registries.workflows().has(&key) {
+                        warn!(
+                            workflow_id = %key,
+                            "persisted workflow is shadowed by a predefined/plugin registry entry"
+                        );
+                        continue;
+                    }
+                    if let Err(e) =
+                        wf_api::workflow::upsert_workflow_registry(&registries, &workflow)
+                    {
+                        warn!(error = %e, "hydrate persisted workflow skipped");
+                    } else {
+                        restored += 1;
                     }
                 }
                 if restored > 0 {

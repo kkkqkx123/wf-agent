@@ -22,11 +22,16 @@ function toSseOptions(dim: RealtimeDimension): {
 	checkpointOnly?: boolean;
 	filePath?: string;
 	snapshotId?: string;
+	eventTypes?: string[];
 } | null {
 	if ('executionId' in dim) return { executionId: dim.executionId };
 	if ('agentLoopId' in dim) return { agentLoopId: dim.agentLoopId };
 	if ('workflowId' in dim) return { workflowId: dim.workflowId };
-	if ('global' in dim) return {};
+	if ('global' in dim) {
+		return dim.eventTypes && dim.eventTypes.length > 0
+			? { eventTypes: dim.eventTypes }
+			: {};
+	}
 	if ('checkpoint' in dim) {
 		return {
 			checkpointOnly: true,

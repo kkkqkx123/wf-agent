@@ -108,6 +108,13 @@ pub async fn register_workflow_template(
         .register(entry.id.to_string(), Arc::new(entry))
         .map_err(|e| ApiError::Conflict(e.to_string()))?;
     ctx.clear_stale(&template.id.to_string());
+    let _ = crate::infra::dependency::apply_write_impact(
+        ctx,
+        crate::definition::draft::DefinitionKind::Workflow,
+        &template.id.to_string(),
+        "saved",
+    )
+    .await;
     Ok(())
 }
 
@@ -126,6 +133,13 @@ pub async fn delete_workflow_template(ctx: &ApiContext, id: &str) -> ApiResult<(
         .ok_or_else(|| not_found("workflow_template", id))?;
     clear_published(ctx, id).await?;
     let _ = ctx.storage.template_usage.delete(id).await;
+    crate::infra::dependency::publish_resource_changed(
+        ctx,
+        crate::definition::draft::DefinitionKind::Workflow.as_str(),
+        id,
+        "saved",
+    )
+    .await;
     Ok(())
 }
 
@@ -159,6 +173,13 @@ pub async fn update_workflow_template(
         .workflows()
         .register_or_replace(entry.id.to_string(), Arc::new(entry));
     ctx.clear_stale(&template.id.to_string());
+    let _ = crate::infra::dependency::apply_write_impact(
+        ctx,
+        crate::definition::draft::DefinitionKind::Workflow,
+        &template.id.to_string(),
+        "saved",
+    )
+    .await;
     Ok(())
 }
 

@@ -217,9 +217,13 @@ impl TuiApp {
         self.tasks.push(handle);
     }
 
-    /// Drop cached data for `kind` so the next request refetches.
+    /// Drop cached data for `kind` so the next request refetches, including
+    /// the interactive panels whose candidate rows mirror that screen.
     pub(crate) fn invalidate(&mut self, kind: ScreenKind) {
         self.app.screen.invalidate(kind);
+        for tab in self.sessions.iter_mut() {
+            tab.controller.invalidate_panel_caches(kind);
+        }
     }
 
     /// Detail key plus viewer title for the current selection when the

@@ -29,6 +29,7 @@
 		parseDefinitionChange,
 		watchDefinitionInvalidation,
 	} from '#lib/services/list-invalidation';
+	import { showImpactToast } from '#lib/services/dependencies';
 	import { message, t } from '#lib/i18n';
 	import { onMount, untrack } from 'svelte';
 	import { page } from '$app/state';
@@ -73,16 +74,21 @@
 	let activeSkill = $state<Skill | null>(null);
 
 	/** Resource kinds this page renders; other definition events stay out. */
-	const RESOURCE_EVENT_KINDS = new Set(['tool', 'script', 'skill', 'profile']);
+	const RESOURCE_EVENT_KINDS = new Set(['tool', 'script', 'skill', 'profile', 'auth']);
 
 	onMount(() => {
-		// Another tab or the TUI toggling a tool/skill or saving a profile
-		// broadcasts DEFINITION_CHANGED; refresh the visible section so this
-		// page converges without a manual reload. Events without a parsable
-		// kind reload conservatively.
-		return watchDefinitionInvalidation((event) => {
-			const kind = parseDefinitionChange(event).kind;
-			if (kind === null || RESOURCE_EVENT_KINDS.has(kind)) void reload();
+		// Another tab or the TUI toggling a tool/skill, saving a profile or
+		// completing auth broadcasts DEFINITION_CHANGED; refresh the visible
+		// section so this page converges without a manual reload. Every event
+		// in the debounce window is inspected so one unrelated definition
+		// cannot mask a resource change; events without a parsable kind
+		// reload conservatively.
+		return watchDefinitionInvalidation((events) => {
+			const relevant = events.some((event) => {
+				const kind = parseDefinitionChange(event).kind;
+				return kind === null || RESOURCE_EVENT_KINDS.has(kind);
+			});
+			if (relevant) void reload();
 		});
 	});
 
@@ -156,7 +162,8 @@
 		const previous = toolEnabled[id] ?? false;
 		toolEnabled = { ...toolEnabled, [id]: checked };
 		try {
-			await setToolEnabled(id, checked);
+			const report = await setToolEnabled(id, checked);
+			if (report) showImpactToast(report);
 		} catch (e) {
 			toolEnabled = { ...toolEnabled, [id]: previous };
 			toasts.error(
@@ -170,7 +177,8 @@
 		const previous = skillEnabled[name] ?? false;
 		skillEnabled = { ...skillEnabled, [name]: checked };
 		try {
-			await setSkillEnabled(name, checked);
+			const report = await setSkillEnabled(name, checked);
+			if (report) showImpactToast(report);
 		} catch (e) {
 			skillEnabled = { ...skillEnabled, [name]: previous };
 			toasts.error(

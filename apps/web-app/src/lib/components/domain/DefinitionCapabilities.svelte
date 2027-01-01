@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount, untrack } from 'svelte';
+	import { onDestroy, onMount, untrack } from 'svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
@@ -80,57 +80,66 @@
 		}
 	}
 
-	async function load(): Promise<void> {
-		loading = true;
-		loadError = null;
+	/**
+	 * Load every capability section. `silent` refreshes behind the existing
+	 * content (event-driven invalidation, post-write reconciliation) and
+	 * never swaps the panel back to a skeleton; only the initial load and an
+	 * explicit retry show the loading state. All independent requests run in
+	 * parallel.
+	 */
+	async function load(options: { silent?: boolean } = {}): Promise<void> {
+		const silent = options.silent === true;
+		if (!silent) {
+			loading = true;
+			loadError = null;
+		}
 		try {
-			const [loadedDrafts, loadedVersions, loadedLifecycle] = await Promise.all([
-				listDefinitionDrafts(kind, definitionId),
-				listDefinitionVersions(kind, definitionId),
-				getDefinitionLifecycle(kind, definitionId).catch(() => null),
-			]);
+			const graphRequest =
+				kind === 'workflow'
+					? getWorkflowGraph(definitionId).catch(() => null)
+					: Promise.resolve(null);
+			const [loadedDrafts, loadedVersions, loadedLifecycle, loadedImpact, graph] =
+				await Promise.all([
+					listDefinitionDrafts(kind, definitionId),
+					listDefinitionVersions(kind, definitionId),
+					getDefinitionLifecycle(kind, definitionId).catch(() => null),
+					getDependencyImpact(kind, definitionId).catch(() => null),
+					graphRequest,
+				]);
 			drafts = loadedDrafts;
 			versions = loadedVersions;
 			lifecycle = loadedLifecycle;
-			try {
-				impact = await getDependencyImpact(kind, definitionId);
-			} catch {
-				impact = null;
-			}
+			impact = loadedImpact;
 			// Only a workflow has a graph to diff; other kinds compare
 			// the fields that changed.
-			if (kind === 'workflow') {
-				try {
-					const graph = await getWorkflowGraph(definitionId);
-					// The workflow service speaks graph nodes and edges;
-					// the diff view speaks display nodes and edges.
-					nodes = graph.nodes.map((node) => ({
-						id: node.id,
-						label: node.label,
-						kind: node.kind,
-						status: node.status,
-						iteration: node.iteration,
-					}));
-					edges = graph.edges.map((edge) => ({
-						id: edge.id,
-						source: edge.from,
-						target: edge.to,
-						label: edge.label,
-						kind: edge.kind,
-						taken: edge.taken,
-					}));
-				} catch {
-					nodes = [];
-					edges = [];
-				}
+			if (graph) {
+				// The workflow service speaks graph nodes and edges;
+				// the diff view speaks display nodes and edges.
+				nodes = graph.nodes.map((node) => ({
+					id: node.id,
+					label: node.label,
+					kind: node.kind,
+					status: node.status,
+					iteration: node.iteration,
+				}));
+				edges = graph.edges.map((edge) => ({
+					id: edge.id,
+					source: edge.from,
+					target: edge.to,
+					label: edge.label,
+					kind: edge.kind,
+					taken: edge.taken,
+				}));
 			} else {
 				nodes = [];
 				edges = [];
 			}
 		} catch (e) {
-			loadError = e instanceof Error ? e.message : t('domain.definition.loadFailed');
+			if (!silent) {
+				loadError = e instanceof Error ? e.message : t('domain.definition.loadFailed');
+			}
 		} finally {
-			loading = false;
+			if (!silent) loading = false;
 		}
 	}
 
@@ -161,7 +170,7 @@
 				if (report.errorCount > 0) toasts.warning(message);
 				else toasts.info(message);
 			}
-			await load();
+			await load({ silent: true });
 		} catch (e) {
 			toasts.error(
 				t('domain.definition.promoteFailed'),
@@ -193,17 +202,22 @@
 		lock.watch(definitionId);
 	});
 
+	onDestroy(() => lock.releaseAndDispose());
+
 	onMount(() => {
 		void load();
 		// Another editor (or an upstream child change) invalidates the
 		// cached drafts, versions and impact: refresh them in place. Only
 		// events for this definition reload; payloads without metadata
 		// reload conservatively so older servers still converge.
-		return watchDefinitionInvalidation((event) => {
-			const change = parseDefinitionChange(event);
-			if (change.kind !== null && change.kind !== kind) return;
-			if (change.definitionId !== null && change.definitionId !== definitionId) return;
-			void load();
+		return watchDefinitionInvalidation((events) => {
+			const matched = events.some((event) => {
+				const change = parseDefinitionChange(event);
+				if (change.kind !== null && change.kind !== kind) return false;
+				if (change.definitionId !== null && change.definitionId !== definitionId) return false;
+				return true;
+			});
+			if (matched) void load({ silent: true });
 		});
 	});
 </script>
@@ -270,7 +284,7 @@
 			{versions}
 			{nodes}
 			{edges}
-			onchanged={() => void load()}
+			onchanged={() => void load({ silent: true })}
 		/>
 
 		<Card title={t('domain.definition.impactTitle')}>

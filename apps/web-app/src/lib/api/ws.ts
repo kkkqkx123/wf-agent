@@ -9,7 +9,7 @@ export type WsSubscription =
 	| { executionId: string; since?: string | null }
 	| { agentLoopId: string; since?: string | null }
 	| { workflowId: string; since?: string | null }
-	| { global: true; since?: string | null }
+	| { global: true; since?: string | null; eventTypes?: string[] }
 	| { notifications: true; since?: string | null }
 	| {
 			checkpoint: true;

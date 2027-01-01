@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onDestroy, onMount } from 'svelte';
 	import { beforeNavigate } from '$app/navigation';
 	import { page } from '$app/state';
 	import Icon from '#lib/ui/icons/Icon.svelte';
@@ -93,6 +93,9 @@
 		routeIdParam: () => routeIdParam,
 		loadDetail: (activeKind, id, view) => loadDetail(activeKind, id, view),
 	});
+
+	// Leaving the route must not leave a lease behind until its TTL expires.
+	onDestroy(() => controller.dispose());
 
 	// Mirror the editing state back to the address bar so the detail view is
 	// refresh-safe and shareable. Gated on the settled detail so the entry

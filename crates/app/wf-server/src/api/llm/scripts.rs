@@ -173,8 +173,8 @@ pub(crate) async fn handle_save_script(
     State(state): State<ApiState>,
     Json(script): Json<ScriptStorageMetadata>,
 ) -> impl IntoResponse {
-    match wf_api::llm::script::save_script(&state.ctx.storage, &script).await {
-        Ok(()) => ok(script.id.to_string()).into_response(),
+    match wf_api::llm::script::save_script_with_impact(&state.ctx, &script).await {
+        Ok(_) => ok(script.id.to_string()).into_response(),
         Err(e) => error_response(e),
     }
 }

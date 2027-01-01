@@ -286,8 +286,8 @@ pub(crate) async fn handle_save_tool(
     State(state): State<ApiState>,
     Json(tool): Json<ToolStorageMetadata>,
 ) -> impl IntoResponse {
-    match wf_api::llm::tool::save_tool(&state.ctx.storage, &tool).await {
-        Ok(()) => ok(tool.id.to_string()).into_response(),
+    match wf_api::llm::tool::save_tool_with_impact(&state.ctx, &tool).await {
+        Ok(_) => ok(tool.id.to_string()).into_response(),
         Err(e) => error_response(e),
     }
 }

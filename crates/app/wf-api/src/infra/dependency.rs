@@ -695,7 +695,30 @@ pub async fn apply_resource_impact(
     event_kind: &str,
     action: &str,
 ) -> crate::ApiResult<UpdateImpactReport> {
-    let report = check_update_impact(ctx, dependency_kind, resource_id).await?;
+    // The write that triggered this hook is already committed. A failing
+    // impact scan must never turn that committed write into an API error or
+    // suppress the change event other clients rely on; log the failure,
+    // skip stale marking, and still announce the transition.
+    let report = match check_update_impact(ctx, dependency_kind, resource_id).await {
+        Ok(report) => report,
+        Err(err) => {
+            tracing::warn!(
+                target: "wf_api",
+                dependency_kind = ?dependency_kind,
+                resource_id,
+                %err,
+                "post-write impact check failed; change event still published"
+            );
+            UpdateImpactReport {
+                resource_kind: dependency_kind,
+                resource_id: resource_id.to_string(),
+                dependents: Vec::new(),
+                error_count: 0,
+                warning_count: 0,
+                pass_count: 0,
+            }
+        }
+    };
     for impact in &report.dependents {
         let is_workflow =
             impact.dependent_kind == DEPENDENT_KIND_WORKFLOW || impact.dependent_kind.is_empty();

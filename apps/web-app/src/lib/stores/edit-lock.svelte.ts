@@ -61,6 +61,8 @@ export class EditLockStore {
 	holderId = $state<string | null>(null);
 	holderName = $state('');
 	refreshError = $state<string | null>(null);
+	/** An acquire request is in flight; writes wait until it settles. */
+	acquiring = $state(false);
 	/** A previously held lease changed hands or expired. Sticky until re-acquired or acknowledged. */
 	lockLost = $state(false);
 	/** Who holds the lease at loss time; empty when the lease simply expired. */
@@ -71,6 +73,7 @@ export class EditLockStore {
 	private ownerId = $state('');
 	private ownerName = $state('');
 	private leaseActive = false;
+	private acquireEpoch = 0;
 	private heartbeatTimer: number | null = null;
 	private pollTimer: number | null = null;
 	private unsubscribeLive: (() => void) | null = null;
@@ -89,6 +92,7 @@ export class EditLockStore {
 	}
 
 	get canWrite(): boolean {
+		if (this.acquiring) return false;
 		if (this.refreshError !== null) return false;
 		return this.held;
 	}
@@ -150,6 +154,8 @@ export class EditLockStore {
 
 	async acquire(): Promise<boolean> {
 		if (!this.definitionId) return false;
+		this.acquiring = true;
+		this.acquireEpoch += 1;
 		try {
 			const lock = await acquireDefinitionLock(this.kind, this.definitionId, {
 				ownerId: this.ownerId,
@@ -162,9 +168,16 @@ export class EditLockStore {
 			this.startHeartbeat();
 			return lock.ownerId === this.ownerId;
 		} catch (e) {
-			this.refreshError = e instanceof Error ? e.message : 'Lock failed.';
+			const message = e instanceof Error ? e.message : 'Lock failed.';
+			this.acquiring = false;
 			await this.refresh();
+			// Refresh clears the error once it reads a holder; keep the acquire
+			// failure visible so writes stay blocked with a meaningful reason.
+			this.refreshError = message;
 			return false;
+		} finally {
+			this.acquiring = false;
+			this.acquireEpoch += 1;
 		}
 	}
 
@@ -181,6 +194,12 @@ export class EditLockStore {
 		}
 		this.holderId = null;
 		this.holderName = '';
+	}
+
+	/** Release any held lease when the owner unmounts, then clear timers. */
+	releaseAndDispose(): void {
+		void this.release();
+		this.dispose();
 	}
 
 	dispose(): void {
@@ -230,12 +249,26 @@ export class EditLockStore {
 	}
 
 	private async refresh(): Promise<void> {
-		if (!this.definitionId) return;
+		const definitionId = this.definitionId;
+		if (!definitionId) return;
+		const epoch = this.acquireEpoch;
 		try {
-			const lock = await getDefinitionLock(this.kind, this.definitionId);
+			const lock = await getDefinitionLock(this.kind, definitionId);
+			// A refresh started before or during acquire can land after the
+			// acquire response and report the old holder; never let it
+			// overwrite an in-flight/just-completed acquire or a different
+			// definition selected while the request was open.
+			if (
+				this.definitionId !== definitionId ||
+				this.acquiring ||
+				epoch !== this.acquireEpoch
+			) {
+				return;
+			}
 			this.applyHolder(lock?.ownerId ?? null, lock?.ownerName ?? '');
 			this.refreshError = null;
 		} catch (e) {
+			if (this.definitionId !== definitionId || epoch !== this.acquireEpoch) return;
 			this.refreshError = e instanceof Error ? e.message : 'Lock query failed.';
 		}
 	}

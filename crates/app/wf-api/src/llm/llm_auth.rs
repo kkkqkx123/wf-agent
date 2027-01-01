@@ -118,7 +118,7 @@ pub async fn login_start(ctx: &ApiContext, provider_id: &str) -> ApiResult<(Stri
 pub async fn login_poll(ctx: &ApiContext, session_id: &str) -> ApiResult<LoginState> {
     let registry = auth_registry(ctx)?;
     let state = registry.login_poll(session_id).await.map_err(auth_error)?;
-    evict_on_completed(ctx, &state);
+    evict_on_completed(ctx, &state).await;
     Ok(state)
 }
 
@@ -135,15 +135,17 @@ pub async fn login_submit(
         .login_submit(session_id, input)
         .await
         .map_err(auth_error)?;
-    evict_on_completed(ctx, &state);
+    evict_on_completed(ctx, &state).await;
     Ok(state)
 }
 
 /// Drop cached clients for a just-completed login so the next request
-/// resolves the new credential.
-fn evict_on_completed(ctx: &ApiContext, state: &LoginState) {
+/// resolves the new credential, and announce the credential change so other
+/// clients refresh their cached auth status.
+async fn evict_on_completed(ctx: &ApiContext, state: &LoginState) {
     if let LoginState::Completed { provider_id, .. } = state {
         ctx.llm_gateway.evict_clients_for_auth(provider_id);
+        crate::infra::dependency::publish_resource_changed(ctx, "auth", provider_id, "saved").await;
     }
 }
 
@@ -199,6 +201,7 @@ pub async fn logout(ctx: &ApiContext, provider_id: &str) -> ApiResult<()> {
     let registry = auth_registry(ctx)?;
     registry.logout(provider_id).await.map_err(auth_error)?;
     ctx.llm_gateway.evict_clients_for_auth(provider_id);
+    crate::infra::dependency::publish_resource_changed(ctx, "auth", provider_id, "deleted").await;
     Ok(())
 }
 

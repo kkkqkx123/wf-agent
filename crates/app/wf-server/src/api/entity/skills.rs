@@ -236,7 +236,12 @@ pub(crate) async fn handle_scan_skills(
     State(state): State<ApiState>,
     Query(query): Query<SkillDirQuery>,
 ) -> impl IntoResponse {
-    match wf_api::entity::skill::scan_skills(&state.ctx, query.dir.as_deref().unwrap_or("")) {
+    match wf_api::entity::skill::scan_skills_with_event(
+        &state.ctx,
+        query.dir.as_deref().unwrap_or(""),
+    )
+    .await
+    {
         Ok(skills) => ok(skills).into_response(),
         Err(e) => error_response(e),
     }
@@ -254,7 +259,9 @@ pub(crate) async fn handle_reload_skills(
     State(state): State<ApiState>,
     Query(query): Query<SkillDirQuery>,
 ) -> impl IntoResponse {
-    match wf_api::entity::skill::reload(&state.ctx, query.dir.as_deref().unwrap_or("")) {
+    match wf_api::entity::skill::reload_with_event(&state.ctx, query.dir.as_deref().unwrap_or(""))
+        .await
+    {
         Ok(skills) => ok(skills).into_response(),
         Err(e) => error_response(e),
     }

@@ -175,6 +175,14 @@ pub fn scan_skills(ctx: &ApiContext, dir: &str) -> ApiResult<Vec<SkillMetadata>>
     Ok(loader.list_skills())
 }
 
+/// Scan a skills root and announce the resulting catalog change so other
+/// clients invalidate their cached resource views.
+pub async fn scan_skills_with_event(ctx: &ApiContext, dir: &str) -> ApiResult<Vec<SkillMetadata>> {
+    let skills = scan_skills(ctx, dir)?;
+    crate::infra::dependency::publish_resource_changed(ctx, "skill", "skills", "saved").await;
+    Ok(skills)
+}
+
 /// Reload a skills root directory: clear the caches, rescan the directory and
 /// return the refreshed skill list.
 pub fn reload(ctx: &ApiContext, dir: &str) -> ApiResult<Vec<SkillMetadata>> {
@@ -182,6 +190,13 @@ pub fn reload(ctx: &ApiContext, dir: &str) -> ApiResult<Vec<SkillMetadata>> {
     loader.clear_cache();
     loader.scan_path(std::path::Path::new(dir));
     Ok(loader.list_skills())
+}
+
+/// Reload a skills root and announce the resulting catalog change.
+pub async fn reload_with_event(ctx: &ApiContext, dir: &str) -> ApiResult<Vec<SkillMetadata>> {
+    let skills = reload(ctx, dir)?;
+    crate::infra::dependency::publish_resource_changed(ctx, "skill", "skills", "saved").await;
+    Ok(skills)
 }
 
 /// A prompt assembled from the enabled skills: the metadata prompt followed

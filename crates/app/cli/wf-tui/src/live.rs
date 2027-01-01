@@ -205,7 +205,10 @@ fn impact_for_event(event: &wf_types::events::BaseEvent) -> FeedImpact {
             FeedImpact::of(vec![ScreenKind::Dashboard, ScreenKind::Executions], false)
         }
         T::GitChanged => FeedImpact::of(vec![ScreenKind::Git], true),
-        T::DefinitionLockChanged => FeedImpact::of(vec![ScreenKind::EditSessions], false),
+        // The TUI has no definition-lock view; file edit sessions are
+        // unrelated to definition leases, so this transition invalidates
+        // nothing here.
+        T::DefinitionLockChanged => FeedImpact::empty(),
         T::DefinitionChanged => {
             let kind = event
                 .metadata
@@ -215,17 +218,15 @@ fn impact_for_event(event: &wf_types::events::BaseEvent) -> FeedImpact {
                 .unwrap_or_default();
             match kind {
                 "profile" => FeedImpact::of(vec![ScreenKind::Settings, ScreenKind::Catalog], false),
+                // Auth state is surfaced by the Settings/interactive panels,
+                // not by the file edit-sessions screen.
+                "auth" => FeedImpact::of(vec![ScreenKind::Settings], false),
                 "tool" | "script" | "skill" => {
                     FeedImpact::of(vec![ScreenKind::Workflow, ScreenKind::Catalog], false)
                 }
-                _ => FeedImpact::of(
-                    vec![
-                        ScreenKind::Workflow,
-                        ScreenKind::EditSessions,
-                        ScreenKind::Catalog,
-                    ],
-                    false,
-                ),
+                // Definition saves (workflow/agent/node/trigger) affect the
+                // workflow list and template catalog, never file sessions.
+                _ => FeedImpact::of(vec![ScreenKind::Workflow, ScreenKind::Catalog], false),
             }
         }
         T::WorkspaceFileConflict => {
@@ -269,11 +270,7 @@ mod tests {
         let impact = impact_for_event(&base_fixture(EventType::DefinitionChanged));
         assert_eq!(
             impact.screens,
-            vec![
-                ScreenKind::Workflow,
-                ScreenKind::EditSessions,
-                ScreenKind::Catalog,
-            ]
+            vec![ScreenKind::Workflow, ScreenKind::Catalog]
         );
     }
 
@@ -335,17 +332,12 @@ mod tests {
         assert!(impact.sidebar);
 
         let impact = impact_for_event(&base_fixture(EventType::DefinitionLockChanged));
-        assert_eq!(impact.screens, vec![ScreenKind::EditSessions]);
-        assert!(!impact.sidebar);
+        assert!(impact.is_empty());
 
         let impact = impact_for_event(&base_fixture(EventType::DefinitionChanged));
         assert_eq!(
             impact.screens,
-            vec![
-                ScreenKind::Workflow,
-                ScreenKind::EditSessions,
-                ScreenKind::Catalog
-            ]
+            vec![ScreenKind::Workflow, ScreenKind::Catalog]
         );
         assert!(!impact.sidebar);
     }
@@ -409,6 +401,6 @@ mod tests {
         assert!(is_live_screen(ScreenKind::Catalog));
         assert!(is_live_screen(ScreenKind::Dashboard));
         assert!(is_live_screen(ScreenKind::Git));
-        assert!(!is_live_screen(ScreenKind::Settings));
+        assert!(is_live_screen(ScreenKind::Settings));
     }
 }

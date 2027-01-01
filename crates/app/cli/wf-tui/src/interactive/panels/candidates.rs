@@ -10,6 +10,27 @@ use tui_components::panels::{
 };
 
 impl InteractiveController {
+    /// Drop the private candidate caches whose rows belong to a refreshed
+    /// screen so an open panel's next open refetches instead of serving the
+    /// 30-second TTL window.
+    pub(crate) fn invalidate_panel_caches(&mut self, kind: crate::screens::ScreenKind) {
+        use crate::screens::ScreenKind;
+        match kind {
+            ScreenKind::Settings => {
+                self.panel_profiles_at = None;
+                self.panel_auth_at = None;
+            }
+            ScreenKind::Catalog => {
+                self.panel_skills_at = None;
+                self.panel_workflows_at = None;
+            }
+            ScreenKind::Workflow => {
+                self.panel_workflows_at = None;
+            }
+            _ => {}
+        }
+    }
+
     /// Apply landed candidates to the cache and to the open panel. Results
     /// for a route the user already left are dropped.
     pub(crate) fn apply_panel_candidates(&mut self, route: FooterRoute, payload: PanelPayload) {

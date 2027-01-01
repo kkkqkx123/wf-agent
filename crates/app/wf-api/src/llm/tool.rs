@@ -184,6 +184,35 @@ pub async fn save_tool(ctx: &StorageContext, tool: &ToolStorageMetadata) -> crat
     Ok(())
 }
 
+/// Save tool metadata through the application context, keep any live
+/// registry view consistent, and report downstream impact. The write is
+/// already committed when this returns, so the announcement always fires.
+pub async fn save_tool_with_impact(
+    ctx: &ApiContext,
+    tool: &ToolStorageMetadata,
+) -> crate::ApiResult<crate::infra::dependency::UpdateImpactReport> {
+    save_tool(&ctx.storage, tool).await?;
+    // The metadata row may use its own row id while the live registry is
+    // keyed by `tool_id`; sync whichever view exists.
+    for candidate in [tool.tool_id.as_str(), tool.id.as_str()] {
+        if let Some(mut live) = ctx.tool_registry.get_tool(candidate) {
+            live.enabled = Some(tool.enabled);
+            if let Some(description) = &tool.description {
+                live.description = description.clone();
+            }
+            ctx.tool_registry.register_tool(live);
+        }
+    }
+    crate::infra::dependency::apply_resource_impact(
+        ctx,
+        crate::infra::dependency::DependencyKind::Tool,
+        tool.tool_id.as_str(),
+        "tool",
+        "saved",
+    )
+    .await
+}
+
 pub async fn get_tool(ctx: &StorageContext, id: &str) -> crate::ApiResult<ToolStorageMetadata> {
     ctx.tool
         .load(id)

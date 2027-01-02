@@ -500,6 +500,10 @@ mod tests {
         assert_eq!(plugin.manifest().id, "echo");
 
         let manager = crate::contributions::ContributionManager::new();
+        manager.start_registration_with_permissions(
+            "echo",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
         {
             let mut registrar = manager.as_registrar();
             plugin
@@ -539,6 +543,10 @@ mod tests {
         m.versioned_entry_points.insert(1, "plugin_v1.wasm".into());
         let plugin = load_wasm_plugin_with_base(&m, &dir).await.expect("load");
         let manager = crate::contributions::ContributionManager::new();
+        manager.start_registration_with_permissions(
+            "versioned",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
         {
             let mut registrar = manager.as_registrar();
             plugin

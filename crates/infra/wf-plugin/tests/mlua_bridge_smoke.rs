@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use wf_plugin::lua::bridge;
 use wf_plugin::lua::pool;
 use wf_plugin::ContributionRegistrar;
+use wf_plugin::PluginHookHandler;
 use wf_plugin::PluginNodeHandler;
 
 fn node_lua() -> mlua::Lua {
@@ -133,4 +134,34 @@ fn lua_backend_table_with_bad_shape_fails_loudly() {
         .expect("table must evaluate");
     let raw = bridge::from_lua_value(mlua::Value::Table(table));
     assert!(serde_json::from_value::<wf_plugin_sdk::PluginIntegrationBackend>(raw).is_err());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn lua_hook_handler_runs_on_current_thread_runtime() {
+    let lua = pool::create_state(
+        r#"
+        plugin = {
+          on_hook = function(arg)
+            return { seen = arg.data.value }
+          end
+        }
+        "#,
+    )
+    .expect("lua state must build");
+    let func: mlua::Function = lua
+        .globals()
+        .get::<mlua::Table>("plugin")
+        .unwrap()
+        .get("on_hook")
+        .unwrap();
+    let func_key = lua.create_registry_value(func).unwrap();
+    let handler = wf_plugin::lua::handlers::LuaHookHandler {
+        lua: Arc::new(Mutex::new(lua)),
+        func_key: Arc::new(Mutex::new(func_key)),
+        limits: pool::LuaExecutionLimits::default(),
+    };
+    let out = handler
+        .handle(serde_json::json!({"value": 7}), None)
+        .expect("current-thread runtime must not panic");
+    assert_eq!(out["seen"], 7);
 }

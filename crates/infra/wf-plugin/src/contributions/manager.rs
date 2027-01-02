@@ -424,7 +424,10 @@ mod tests {
     fn allow_policy_overrides_previous_owner() {
         let manager = ContributionManager::new();
         manager.set_override_policy(OverridePolicy::Allow);
-        manager.start_registration("p1");
+        manager.start_registration_with_permissions(
+            "p1",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
         manager
             .as_registrar()
             .register_tool(
@@ -443,7 +446,10 @@ mod tests {
                 },
             )
             .unwrap();
-        manager.start_registration("p2");
+        manager.start_registration_with_permissions(
+            "p2",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
         manager
             .as_registrar()
             .register_tool(
@@ -483,7 +489,10 @@ mod tests {
             }
         }
         let manager = ContributionManager::new();
-        manager.start_registration("p1");
+        manager.start_registration_with_permissions(
+            "p1",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
         let err = manager
             .as_registrar()
             .register_tool_type("  ", Arc::new(NoopTool))
@@ -508,7 +517,10 @@ mod tests {
             }
         }
         let manager = ContributionManager::new();
-        manager.start_registration("p1");
+        manager.start_registration_with_permissions(
+            "p1",
+            vec![crate::manifest::PluginPermission::LlmCodec],
+        );
         manager
             .as_registrar()
             .register_llm_provider("acme", Arc::new(NoopCodec))
@@ -575,7 +587,10 @@ mod tests {
     #[test]
     fn cli_command_registers_and_conflicts_forbid_reclaim() {
         let manager = ContributionManager::new();
-        manager.start_registration("p1");
+        manager.start_registration_with_permissions(
+            "p1",
+            vec![crate::manifest::PluginPermission::CliUi],
+        );
         manager
             .as_registrar()
             .register_cli_command(cli_command("review.run", "review"))
@@ -588,7 +603,10 @@ mod tests {
             .contributions_for("p1")
             .contains(&("cli-command".to_string(), "review.run".to_string())));
 
-        manager.start_registration("p2");
+        manager.start_registration_with_permissions(
+            "p2",
+            vec![crate::manifest::PluginPermission::CliUi],
+        );
         let err = manager
             .as_registrar()
             .register_cli_command(cli_command("review.run", "review"))
@@ -614,7 +632,10 @@ mod tests {
     #[test]
     fn cli_command_validation_rejects_unroutable_definitions() {
         let manager = ContributionManager::new();
-        manager.start_registration("p1");
+        manager.start_registration_with_permissions(
+            "p1",
+            vec![crate::manifest::PluginPermission::CliUi],
+        );
         let mut bad = cli_command("review.run", "review");
         bad.slash_name = None;
         let err = manager
@@ -628,7 +649,10 @@ mod tests {
     #[test]
     fn cli_surrogates_round_trip_and_unregister_by_owner() {
         let manager = ContributionManager::new();
-        manager.start_registration("p1");
+        manager.start_registration_with_permissions(
+            "p1",
+            vec![crate::manifest::PluginPermission::CliUi],
+        );
         manager
             .as_registrar()
             .register_completion_provider(PluginCompletionSource {
@@ -679,5 +703,42 @@ mod tests {
         assert!(manager.all_setting_fields().is_empty());
         assert!(manager.all_tool_summaries().is_empty());
         assert!(manager.all_markdown_transformers().is_empty());
+    }
+
+    #[test]
+    fn tool_registration_requires_tool_permission() {
+        fn builtin_tool() -> wf_types::tool::Tool {
+            wf_types::tool::Tool {
+                id: "perm_tool".into(),
+                name: "perm_tool".into(),
+                description: String::new(),
+                tool_type: wf_types::tool::ToolType::BuiltIn,
+                parameters: None,
+                metadata: None,
+                config: None,
+                enabled: None,
+                strict: None,
+                default_timeout_ms: None,
+            }
+        }
+
+        let manager = ContributionManager::new();
+        manager.start_registration("p1");
+        let err = manager
+            .as_registrar()
+            .register_tool("perm_tool", builtin_tool())
+            .unwrap_err();
+        assert!(matches!(err, PluginError::InvalidContribution { .. }));
+        assert!(err.to_string().contains("`tool`"), "unexpected: {err}");
+
+        manager.start_registration_with_permissions(
+            "p1",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
+        manager
+            .as_registrar()
+            .register_tool("perm_tool", builtin_tool())
+            .unwrap();
+        assert!(manager.get_tool("perm_tool").is_some());
     }
 }

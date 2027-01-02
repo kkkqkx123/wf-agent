@@ -706,7 +706,10 @@ mod tests {
 
         // The newly declared contribution registers and runs.
         let manager = crate::contributions::ContributionManager::new();
-        manager.start_registration("redecl");
+        manager.start_registration_with_permissions(
+            "redecl",
+            vec![crate::manifest::PluginPermission::Tool],
+        );
         {
             let mut registrar = manager.as_registrar();
             plugin

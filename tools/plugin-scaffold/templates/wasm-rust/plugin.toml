@@ -4,3 +4,4 @@
 id = "{{PLUGIN_ID}}"
 version = "1.0.0"
 entry_point = "{{SNAKE_ID}}.wasm"
+permissions = ["tool"]

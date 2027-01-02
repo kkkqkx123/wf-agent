@@ -8,19 +8,28 @@ use crate::plugin::Plugin;
 
 pub fn load_native_plugin(manifest: &PluginManifest) -> PluginResult<Arc<dyn Plugin>> {
     let base_path = determine_native_base_path(manifest)?;
-    load_native_plugin_at(manifest, &base_path)
+    load_native_plugin_at(manifest, &base_path, 0)
 }
 
 pub fn load_native_plugin_with_base(
     manifest: &PluginManifest,
     base: &Path,
 ) -> PluginResult<Arc<dyn Plugin>> {
-    load_native_plugin_at(manifest, base)
+    load_native_plugin_at(manifest, base, 0)
+}
+
+pub fn load_native_plugin_with_base_and_timeout(
+    manifest: &PluginManifest,
+    base: &Path,
+    dispatch_timeout_ms: u64,
+) -> PluginResult<Arc<dyn Plugin>> {
+    load_native_plugin_at(manifest, base, dispatch_timeout_ms)
 }
 
 fn load_native_plugin_at(
     manifest: &PluginManifest,
     base_path: &Path,
+    dispatch_timeout_ms: u64,
 ) -> PluginResult<Arc<dyn Plugin>> {
     validate_plugin_id(&manifest.id)?;
     validate_entry_point(&manifest.entry_point)?;
@@ -49,7 +58,7 @@ fn load_native_plugin_at(
             .map_err(|e| PluginError::LoadFailed(format!("cannot load {:?}: {}", lib_path, e)))?
     };
 
-    let plugin = NativePlugin::new(manifest.clone(), lib)?;
+    let plugin = NativePlugin::with_dispatch_timeout(manifest.clone(), lib, dispatch_timeout_ms)?;
     Ok(Arc::new(plugin) as Arc<dyn Plugin>)
 }
 

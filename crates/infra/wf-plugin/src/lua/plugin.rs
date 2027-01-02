@@ -605,9 +605,7 @@ impl Plugin for LuaPlugin {
                         serde_json::from_value(raw).map_err(|e| {
                             PluginError::InvalidContribution {
                                 plugin_id: String::new(),
-                                message: format!(
-                                    "invalid tool description at index {index}: {e}"
-                                ),
+                                message: format!("invalid tool description at index {index}: {e}"),
                             }
                         })?;
                     tool_descriptions.push(description);
@@ -645,6 +643,11 @@ impl Plugin for LuaPlugin {
         };
 
         for tool in lua_tools {
+            crate::manifest::validate_declared_tool(
+                &self.manifest.id,
+                &self.manifest.permissions,
+                &tool,
+            )?;
             let id = tool.id.clone();
             registrar.register_tool(&id, tool)?;
         }

@@ -52,8 +52,7 @@ impl PluginHookHandler for LuaHookHandler {
         let limits = self.limits;
         let invoke = move || {
             super::bridge::with_guarded_lua(&lua, limits, |locked| {
-                let func: mlua::Function =
-                    super::bridge::registry_function(locked, &func_key)?;
+                let func: mlua::Function = super::bridge::registry_function(locked, &func_key)?;
                 let arg = locked
                     .create_table()
                     .map_err(|e| PluginError::LuaError(e.to_string()))?;
@@ -73,13 +72,17 @@ impl PluginHookHandler for LuaHookHandler {
                 Ok(super::bridge::from_lua_value(result))
             })
         };
-        // Codec precedent: offload through the blocking pool while a
-        // runtime is present; run inline only with no runtime at all.
+        // Offload through the blocking pool only on a multi-thread runtime:
+        // `block_in_place` panics on a current-thread runtime, so that case
+        // runs inline (the Lua instruction hook still enforces its limits)
+        // just like the no-runtime case.
         match tokio::runtime::Handle::try_current() {
-            Ok(handle) => tokio::task::block_in_place(|| {
-                handle.block_on(super::bridge::run_lua_blocking(invoke))
-            }),
-            Err(_) => invoke(),
+            Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+                tokio::task::block_in_place(|| {
+                    handle.block_on(super::bridge::run_lua_blocking(invoke))
+                })
+            }
+            _ => invoke(),
         }
     }
 }
@@ -92,8 +95,7 @@ impl PluginNodeHandler for LuaNodeHandler {
         let limits = self.limits;
         super::bridge::run_lua_blocking(move || {
             super::bridge::with_guarded_lua(&lua, limits, |locked| {
-                let func: mlua::Function =
-                    super::bridge::registry_function(locked, &func_key)?;
+                let func: mlua::Function = super::bridge::registry_function(locked, &func_key)?;
                 let ctx_tbl = super::bridge::create_lua_handler_table(locked)?;
                 super::bridge::set_table_str(&ctx_tbl, "node_id", &ctx.node_id)?;
                 super::bridge::set_table_value(
@@ -131,8 +133,7 @@ impl PluginToolExecutor for LuaToolExecutor {
         let runtime_config = wf_common::lock::read_ok(self.runtime_config.read()).clone();
         super::bridge::run_lua_blocking(move || {
             super::bridge::with_guarded_lua(&lua, limits, |locked| {
-                let func: mlua::Function =
-                    super::bridge::registry_function(locked, &func_key)?;
+                let func: mlua::Function = super::bridge::registry_function(locked, &func_key)?;
                 let ctx_tbl = super::bridge::create_lua_handler_table(locked)?;
                 super::bridge::set_table_value(
                     &ctx_tbl,
@@ -169,8 +170,7 @@ impl PluginEventHandler for LuaEventHandler {
         let runtime_config = wf_common::lock::read_ok(self.runtime_config.read()).clone();
         super::bridge::run_lua_blocking(move || {
             super::bridge::with_guarded_lua(&lua, limits, |locked| {
-                let func: mlua::Function =
-                    super::bridge::registry_function(locked, &func_key)?;
+                let func: mlua::Function = super::bridge::registry_function(locked, &func_key)?;
                 let evt_tbl = super::bridge::create_lua_handler_table(locked)?;
                 super::bridge::set_table_str(&evt_tbl, "event_type", &event.event_type)?;
                 super::bridge::set_table_value(

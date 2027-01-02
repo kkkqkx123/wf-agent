@@ -38,7 +38,7 @@ use crate::plugin::Plugin as PluginTrait;
 mod gen {
     wasmtime::component::bindgen!({
         world: "plugin",
-        path: ["wit/plugin.wit"],
+        path: ["../../foundation/wf-plugin-sdk/wit/plugin.wit"],
         async: true,
     });
 }
@@ -234,7 +234,12 @@ impl PluginTrait for ComponentPlugin {
                 }),
             )?;
         }
-        super::shared::register_decl_tools(&decl.tools, &decl.tool_descriptions, registrar)?;
+        super::shared::register_decl_tools(
+            &self.inner.manifest,
+            &decl.tools,
+            &decl.tool_descriptions,
+            registrar,
+        )?;
         for backend in &decl.integration_backends {
             registrar.register_integration_backend(backend.clone())?;
         }

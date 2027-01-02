@@ -22,6 +22,23 @@ where
         .map_err(|e| PluginError::LuaError(format!("lua task panicked: {e}")))?
 }
 
+/// Run a synchronous Lua trait method from possibly-async context. Only a
+/// multi-thread runtime can use `block_in_place`; on a current-thread
+/// runtime (or with no runtime) the closure runs inline, where the Lua
+/// instruction hook still enforces time and memory limits.
+pub fn run_lua_sync<F, T>(f: F) -> PluginResult<T>
+where
+    F: FnOnce() -> PluginResult<T> + Send + 'static,
+    T: Send + 'static,
+{
+    match tokio::runtime::Handle::try_current() {
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread => {
+            tokio::task::block_in_place(|| handle.block_on(run_lua_blocking(f)))
+        }
+        _ => f(),
+    }
+}
+
 pub fn with_guarded_lua<T>(
     lua: &Arc<Mutex<mlua::Lua>>,
     limits: super::pool::LuaExecutionLimits,

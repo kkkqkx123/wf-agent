@@ -1,8 +1,10 @@
 use std::ffi::CString;
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use async_trait::async_trait;
 use serde_json::Value;
+use wf_plugin_sdk::HandlerKind;
 use wf_types::MiddlewarePhase;
 
 use crate::context::PluginContext;
@@ -24,10 +26,21 @@ pub struct NativePlugin {
     /// or `on_config_change`); tool and event adapters copy it into their
     /// dispatch payloads because the host bridge only carries `args`/`data`.
     runtime_config: Arc<RwLock<Value>>,
+    /// Per-call dispatch timeout in milliseconds; 0 disables the timeout
+    /// while still keeping FFI calls off async worker threads.
+    dispatch_timeout_ms: u64,
 }
 
 impl NativePlugin {
     pub fn new(manifest: PluginManifest, lib: libloading::Library) -> PluginResult<Self> {
+        Self::with_dispatch_timeout(manifest, lib, 0)
+    }
+
+    pub fn with_dispatch_timeout(
+        manifest: PluginManifest,
+        lib: libloading::Library,
+        dispatch_timeout_ms: u64,
+    ) -> PluginResult<Self> {
         let abi = load_abi_info(&lib)?;
         let loaded_manifest: PluginManifest =
             toml::from_str(&String::from_utf8_lossy(&abi.manifest_bytes))
@@ -45,6 +58,7 @@ impl NativePlugin {
             _lib: Arc::new(lib),
             abi,
             runtime_config: Arc::new(RwLock::new(Value::Null)),
+            dispatch_timeout_ms,
         })
     }
 
@@ -103,6 +117,8 @@ impl Plugin for NativePlugin {
             dispatch,
             runtime_config: self.runtime_config.clone(),
             first_error: None,
+            plugin_id: self.manifest.id.clone(),
+            dispatch_timeout_ms: self.dispatch_timeout_ms,
         };
         let boxed = Box::new(registrar_with_dispatch);
         let context_ptr = Box::into_raw(boxed) as *mut std::ffi::c_void;
@@ -177,6 +193,10 @@ struct RegistrarWithDispatch<'a> {
     /// per-call status codes, so the error is captured here and surfaced
     /// to the engine once the guest returns.
     first_error: Option<PluginError>,
+    /// Owning plugin id, used to attribute dispatch timeouts.
+    plugin_id: String,
+    /// Per-call dispatch timeout in milliseconds; 0 disables the timeout.
+    dispatch_timeout_ms: u64,
 }
 
 impl RegistrarWithDispatch<'_> {
@@ -327,6 +347,34 @@ fn dispatch_call(
     }
 }
 
+/// Run a blocking native dispatch on the blocking pool. The guest call may
+/// block indefinitely, so it must never run on an async worker thread. When
+/// `timeout_ms` is non-zero the caller is released with `Timeout` after the
+/// deadline; the underlying blocking thread cannot be killed and finishes
+/// naturally (native plugins are trusted first-party code by policy).
+async fn dispatch_call_async(
+    plugin_id: String,
+    dispatch: Option<DispatchFn>,
+    handler_type: &'static str,
+    handler_name: String,
+    input_json: String,
+    timeout_ms: u64,
+) -> PluginResult<Vec<u8>> {
+    let task = tokio::task::spawn_blocking(move || {
+        dispatch_call(dispatch, handler_type, &handler_name, &input_json)
+    });
+    if timeout_ms == 0 {
+        return task
+            .await
+            .map_err(|e| PluginError::NativeError(format!("native dispatch task failed: {e}")))?;
+    }
+    match tokio::time::timeout(Duration::from_millis(timeout_ms), task).await {
+        Ok(joined) => joined
+            .map_err(|e| PluginError::NativeError(format!("native dispatch task failed: {e}")))?,
+        Err(_) => Err(PluginError::Timeout { plugin_id }),
+    }
+}
+
 // ============================================================
 // FFI registration stubs — pass dispatch function to handlers
 // ============================================================
@@ -346,6 +394,8 @@ extern "C" fn ffi_register_node_type(
         Arc::new(NativeNodeHandler {
             type_name: name_str,
             dispatch,
+            plugin_id: registrar_ctx.plugin_id.clone(),
+            dispatch_timeout_ms: registrar_ctx.dispatch_timeout_ms,
         }),
     );
     registrar_ctx.record(result)
@@ -367,6 +417,8 @@ extern "C" fn ffi_register_tool_type(
             type_name: name_str,
             dispatch,
             runtime_config: registrar_ctx.runtime_config.clone(),
+            plugin_id: registrar_ctx.plugin_id.clone(),
+            dispatch_timeout_ms: registrar_ctx.dispatch_timeout_ms,
         }),
     );
     registrar_ctx.record(result)
@@ -428,6 +480,8 @@ extern "C" fn ffi_register_event_handler(
             event_type: event_str,
             dispatch,
             runtime_config: registrar_ctx.runtime_config.clone(),
+            plugin_id: registrar_ctx.plugin_id.clone(),
+            dispatch_timeout_ms: registrar_ctx.dispatch_timeout_ms,
         }),
     );
     registrar_ctx.record(result)
@@ -450,6 +504,8 @@ extern "C" fn ffi_register_middleware(
         Arc::new(NativeMiddlewareHandler {
             phase: phase_str,
             dispatch,
+            plugin_id: registrar_ctx.plugin_id.clone(),
+            dispatch_timeout_ms: registrar_ctx.dispatch_timeout_ms,
         }),
     );
     registrar_ctx.record(result)
@@ -1054,7 +1110,9 @@ extern "C" fn ffi_register_workspace_directory(
             return registrar_ctx.record(result);
         }
     };
-    let result = registrar_ctx.registrar.register_workspace_directory(declaration);
+    let result = registrar_ctx
+        .registrar
+        .register_workspace_directory(declaration);
     registrar_ctx.record(result)
 }
 
@@ -1065,12 +1123,16 @@ extern "C" fn ffi_register_workspace_directory(
 pub struct NativeNodeHandler {
     type_name: String,
     dispatch: Option<DispatchFn>,
+    plugin_id: String,
+    dispatch_timeout_ms: u64,
 }
 
 pub struct NativeToolExecutor {
     type_name: String,
     dispatch: Option<DispatchFn>,
     runtime_config: Arc<RwLock<Value>>,
+    plugin_id: String,
+    dispatch_timeout_ms: u64,
 }
 
 pub struct NativeLlmCodec {
@@ -1088,7 +1150,7 @@ impl NativeLlmCodec {
             .map_err(|e| PluginError::NativeError(format!("serialize codec input: {e}")))?;
         let output = dispatch_call(
             self.dispatch,
-            "llm-codec",
+            HandlerKind::LlmCodec.as_str(),
             &format!("{}/{op}", self.name),
             &input_json,
         )?;
@@ -1157,7 +1219,7 @@ impl NativeLlmAuth {
             .map_err(|e| PluginError::NativeError(format!("serialize auth input: {e}")))?;
         let output = dispatch_call(
             self.dispatch,
-            "llm-auth",
+            HandlerKind::LlmAuth.as_str(),
             &format!("{}/{op}", self.name),
             &input_json,
         )?;
@@ -1199,11 +1261,15 @@ pub struct NativeEventHandler {
     event_type: String,
     dispatch: Option<DispatchFn>,
     runtime_config: Arc<RwLock<Value>>,
+    plugin_id: String,
+    dispatch_timeout_ms: u64,
 }
 
 pub struct NativeMiddlewareHandler {
     phase: String,
     dispatch: Option<DispatchFn>,
+    plugin_id: String,
+    dispatch_timeout_ms: u64,
 }
 
 #[async_trait]
@@ -1211,7 +1277,15 @@ impl PluginNodeHandler for NativeNodeHandler {
     async fn execute(&self, ctx: PluginExecutionContext) -> PluginResult<PluginNodeResult> {
         let input_json = serde_json::to_string(&ctx)
             .map_err(|e| PluginError::NativeError(format!("serialize ctx: {}", e)))?;
-        let output = dispatch_call(self.dispatch, "node", &self.type_name, &input_json)?;
+        let output = dispatch_call_async(
+            self.plugin_id.clone(),
+            self.dispatch,
+            HandlerKind::Node.as_str(),
+            self.type_name.clone(),
+            input_json,
+            self.dispatch_timeout_ms,
+        )
+        .await?;
         serde_json::from_slice::<PluginNodeResult>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize result: {}", e)))
     }
@@ -1224,7 +1298,15 @@ impl PluginToolExecutor for NativeToolExecutor {
         ctx.config = wf_common::lock::read_ok(self.runtime_config.read()).clone();
         let input_json = serde_json::to_string(&ctx)
             .map_err(|e| PluginError::NativeError(format!("serialize ctx: {}", e)))?;
-        let output = dispatch_call(self.dispatch, "tool", &self.type_name, &input_json)?;
+        let output = dispatch_call_async(
+            self.plugin_id.clone(),
+            self.dispatch,
+            HandlerKind::Tool.as_str(),
+            self.type_name.clone(),
+            input_json,
+            self.dispatch_timeout_ms,
+        )
+        .await?;
         serde_json::from_slice::<PluginToolResult>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize result: {}", e)))
     }
@@ -1237,7 +1319,15 @@ impl PluginEventHandler for NativeEventHandler {
         event.config = wf_common::lock::read_ok(self.runtime_config.read()).clone();
         let input_json = serde_json::to_string(&event)
             .map_err(|e| PluginError::NativeError(format!("serialize event: {}", e)))?;
-        dispatch_call(self.dispatch, "event", &self.event_type, &input_json)?;
+        dispatch_call_async(
+            self.plugin_id.clone(),
+            self.dispatch,
+            HandlerKind::Event.as_str(),
+            self.event_type.clone(),
+            input_json,
+            self.dispatch_timeout_ms,
+        )
+        .await?;
         Ok(())
     }
 }
@@ -1247,7 +1337,15 @@ impl PluginMiddlewareHandler for NativeMiddlewareHandler {
     async fn handle(&self, context: Value, next: NextFn) -> PluginResult<Value> {
         let ctx_json = serde_json::to_string(&context)
             .map_err(|e| PluginError::NativeError(format!("serialize context: {}", e)))?;
-        let output = dispatch_call(self.dispatch, "mw", &self.phase, &ctx_json)?;
+        let output = dispatch_call_async(
+            self.plugin_id.clone(),
+            self.dispatch,
+            HandlerKind::Middleware.as_str(),
+            self.phase.clone(),
+            ctx_json,
+            self.dispatch_timeout_ms,
+        )
+        .await?;
         // Middleware answers with a boolean (legacy) or a `{proceed,
         // context}` envelope; the rewritten context threads downstream.
         let response: Value = serde_json::from_slice(&output).unwrap_or(Value::Null);
@@ -1285,7 +1383,7 @@ impl PluginLlmImages for NativeLlmImages {
             .map_err(|e| PluginError::NativeError(format!("serialize images input: {e}")))?;
         let output = dispatch_call(
             self.dispatch,
-            "llm-images",
+            HandlerKind::LlmImages.as_str(),
             &format!("{}/generate_images", self.name),
             &input_json,
         )?;
@@ -1307,7 +1405,12 @@ impl PluginTextAnalyzer for NativeTextAnalyzer {
     fn analyze(&self, text: String) -> PluginResult<Vec<String>> {
         let input_json = serde_json::to_string(&serde_json::json!({ "text": text }))
             .map_err(|e| PluginError::NativeError(format!("serialize analyzer input: {e}")))?;
-        let output = dispatch_call(self.dispatch, "text-analyzer", &self.name, &input_json)?;
+        let output = dispatch_call(
+            self.dispatch,
+            HandlerKind::TextAnalyzer.as_str(),
+            &self.name,
+            &input_json,
+        )?;
         serde_json::from_slice::<Vec<String>>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize analyzer output: {e}")))
     }
@@ -1329,7 +1432,12 @@ impl PluginVectorEncoding for NativeVectorEncoding {
             "options": options,
         }))
         .map_err(|e| PluginError::NativeError(format!("serialize encoding input: {e}")))?;
-        let output = dispatch_call(self.dispatch, "vector-encoding", &self.name, &input_json)?;
+        let output = dispatch_call(
+            self.dispatch,
+            HandlerKind::VectorEncoding.as_str(),
+            &self.name,
+            &input_json,
+        )?;
         serde_json::from_slice::<Value>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize encoding output: {e}")))
     }
@@ -1351,7 +1459,12 @@ impl PluginMetadataExtractor for NativeMetadataExtractor {
             "options": options,
         }))
         .map_err(|e| PluginError::NativeError(format!("serialize extractor input: {e}")))?;
-        let output = dispatch_call(self.dispatch, "metadata-extractor", &self.name, &input_json)?;
+        let output = dispatch_call(
+            self.dispatch,
+            HandlerKind::MetadataExtractor.as_str(),
+            &self.name,
+            &input_json,
+        )?;
         serde_json::from_slice::<Value>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize extractor output: {e}")))
     }
@@ -1373,7 +1486,12 @@ impl PluginChunkSplitter for NativeChunkSplitter {
             "options": options,
         }))
         .map_err(|e| PluginError::NativeError(format!("serialize splitter input: {e}")))?;
-        let output = dispatch_call(self.dispatch, "chunk-splitter", &self.name, &input_json)?;
+        let output = dispatch_call(
+            self.dispatch,
+            HandlerKind::ChunkSplitter.as_str(),
+            &self.name,
+            &input_json,
+        )?;
         serde_json::from_slice::<Value>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize splitter output: {e}")))
     }
@@ -1388,7 +1506,12 @@ impl PluginRouteSelector for NativeRouteSelector {
     fn select(&self, input: Value) -> PluginResult<Value> {
         let input_json = serde_json::to_string(&input)
             .map_err(|e| PluginError::NativeError(format!("serialize selector input: {e}")))?;
-        let output = dispatch_call(self.dispatch, "route-selector", &self.name, &input_json)?;
+        let output = dispatch_call(
+            self.dispatch,
+            HandlerKind::RouteSelector.as_str(),
+            &self.name,
+            &input_json,
+        )?;
         serde_json::from_slice::<Value>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize selector output: {e}")))
     }
@@ -1403,7 +1526,12 @@ impl PluginPostprocessor for NativePostprocessor {
     fn process(&self, input: Value) -> PluginResult<Value> {
         let input_json = serde_json::to_string(&input)
             .map_err(|e| PluginError::NativeError(format!("serialize postprocessor input: {e}")))?;
-        let output = dispatch_call(self.dispatch, "postprocessor", &self.name, &input_json)?;
+        let output = dispatch_call(
+            self.dispatch,
+            HandlerKind::Postprocessor.as_str(),
+            &self.name,
+            &input_json,
+        )?;
         serde_json::from_slice::<Value>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize postprocessor output: {e}")))
     }
@@ -1418,7 +1546,12 @@ impl PluginEvalJudge for NativeEvalJudge {
     fn judge(&self, input: Value) -> PluginResult<Value> {
         let input_json = serde_json::to_string(&input)
             .map_err(|e| PluginError::NativeError(format!("serialize judge input: {e}")))?;
-        let output = dispatch_call(self.dispatch, "eval-judge", &self.name, &input_json)?;
+        let output = dispatch_call(
+            self.dispatch,
+            HandlerKind::EvalJudge.as_str(),
+            &self.name,
+            &input_json,
+        )?;
         serde_json::from_slice::<Value>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize judge output: {e}")))
     }
@@ -1437,8 +1570,46 @@ impl PluginHookHandler for NativeHookHandler {
         });
         let input_json = serde_json::to_string(&input)
             .map_err(|e| PluginError::NativeError(format!("serialize hook input: {e}")))?;
-        let output = dispatch_call(self.dispatch, "hook", &self.name, &input_json)?;
+        let output = dispatch_call(
+            self.dispatch,
+            HandlerKind::Hook.as_str(),
+            &self.name,
+            &input_json,
+        )?;
         serde_json::from_slice::<Value>(&output)
             .map_err(|e| PluginError::NativeError(format!("deserialize hook output: {e}")))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    extern "C" fn slow_dispatch(
+        _handler_type: *const std::os::raw::c_char,
+        _handler_name: *const std::os::raw::c_char,
+        _input_json: *const std::os::raw::c_char,
+        _output_buf: *mut u8,
+        _output_len: *mut usize,
+    ) -> i32 {
+        std::thread::sleep(Duration::from_millis(500));
+        0
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn async_dispatch_times_out_without_blocking_worker() {
+        let result = dispatch_call_async(
+            "slow-plugin".to_string(),
+            Some(slow_dispatch as DispatchFn),
+            HandlerKind::Node.as_str(),
+            "slow".to_string(),
+            "{}".to_string(),
+            10,
+        )
+        .await;
+        assert!(
+            matches!(result, Err(PluginError::Timeout { .. })),
+            "expected timeout, got {result:?}"
+        );
     }
 }

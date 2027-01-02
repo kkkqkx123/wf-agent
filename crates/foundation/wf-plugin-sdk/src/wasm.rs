@@ -3,7 +3,7 @@
 //! The contract has two guest surfaces with identical contribution
 //! semantics: the core-module `wf_*` export contract below (linear-memory
 //! string passing) and the component-model `wf:plugin/plugin` WIT world
-//! (`crates/infra/wf-plugin/wit/plugin.wit`, WASI p2 context). JSON is the
+//! (`crates/foundation/wf-plugin-sdk/wit/plugin.wit`, WASI p2 context). JSON is the
 //! only data encoding on both paths, so guests in any language can
 //! implement the contract without shared bindings.
 //!
@@ -18,7 +18,7 @@
 pub const WF_WASM_ABI_VERSION_V1: u32 = 1;
 
 /// WIT world implemented by the component-model host
-/// (`wasm/component.rs` against `wit/plugin.wit`). Compatibility compares
+/// (`wasm/component.rs` against the sdk WIT world). Compatibility compares
 /// only the major version; the full string stays pinned while minor
 /// differences use feature detection.
 pub const WF_WASM_WORLD: &str = "wf:plugin@1.0.0";

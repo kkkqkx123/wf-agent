@@ -61,7 +61,7 @@ async fn verify(dir: PathBuf) -> Result<(), String> {
         .await
         .map_err(|e| format!("on_activate: {e}"))?;
 
-    manager.start_registration(&manifest.id);
+    manager.start_registration_with_permissions(&manifest.id, manifest.permissions.clone());
     {
         let mut registrar = manager.as_registrar();
         plugin

@@ -11,7 +11,7 @@
 * 引擎层：`crates/infra/wf-plugin/src/engine/config.rs`（三后端开关与全局限额）、`src/engine/loader.rs`（类型推断、门控、模块分发）、`src/guard.rs`（外层超时与恐慌隔离）、`src/signing.rs` 与 `src/package.rs`（供应链）、`src/dependency.rs`（版本依赖）、`src/registry.rs`（注册表）。
 * 原生后端：`src/native/loader.rs`（路径收敛）、`src/native/abi.rs`（符号解析与版本协商）、`src/native/plugin.rs`（贡献转发与分发），示例见 `examples/native-c/`。
 * 脚本后端：`src/lua/loader.rs`、`src/lua/pool.rs`（限额解析）、`src/lua/bridge.rs`（钩子装配）、`src/lua/plugin.rs`，沙箱基座见 `wf-sandbox` 的受限解释器策略。
-* 沙箱后端：`src/wasm/loader.rs`、`src/wasm/abi.rs`（核心模块协商）、`src/wasm/component.rs`（组件模型世界）、`src/wasm/policy.rs`（限额与授权解析）、`src/wasm/pool.rs`（会话复用），世界定义见 `wit/plugin.wit`，示例见 `examples/wasm-echo`、`examples/wasm-go`、`examples/wasm-python`。
+* 沙箱后端：`src/wasm/loader.rs`、`src/wasm/abi.rs`（核心模块协商）、`src/wasm/component.rs`（组件模型世界）、`src/wasm/policy.rs`（限额与授权解析）、`src/wasm/pool.rs`（会话复用），世界定义见 `crates/foundation/wf-plugin-sdk/wit/plugin.wit`，示例见 `examples/wasm-echo`、`examples/wasm-go`、`examples/wasm-python`。
 * 桥接层：`src/contributions/bridge.rs`、`src/contributions/manager.rs`、`src/contributions/registrar.rs`、`src/manifest.rs`（清单工具同步）。
 
 ## 1. 形态总览与特性矩阵

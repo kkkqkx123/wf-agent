@@ -14,7 +14,7 @@ Wasm 插件有两条加载路径，宿主按二进制头部自动分流，上层
 
 - **Core Module**（默认）：标准的 Core Module（非 Component），以 JSON 为唯一的
   数据编码，与宿主通过线性内存传递字符串（本指南第二、三节描述的即此路径）。
-- **Component Model**：用 WIT（`crates/infra/wf-plugin/wit/plugin.wit`，
+- **Component Model**：用 WIT（`crates/foundation/wf-plugin-sdk/wit/plugin.wit`，
   `wf:plugin/plugin` 世界）编译出的 Component，走强类型绑定 + WASI p2 上下文，
   但 `register`/`dispatch` 的载荷仍为 JSON 字符串，与 Core 路径语义相同。
   生命周期钩子行为有一处差异：`on-deactivate`/`on-unload` 无输入参数，

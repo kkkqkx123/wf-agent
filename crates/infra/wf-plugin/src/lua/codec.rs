@@ -41,12 +41,7 @@ fn call_lua_codec_fn(
             Ok(super::bridge::from_lua_value(result))
         })
     };
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            tokio::task::block_in_place(|| handle.block_on(super::bridge::run_lua_blocking(invoke)))
-        }
-        Err(_) => invoke(),
-    }
+    super::bridge::run_lua_sync(invoke)
 }
 
 impl PluginLlmCodec for LuaLlmCodec {
@@ -168,12 +163,7 @@ fn call_lua_auth_fn(
             Ok(super::bridge::from_lua_value(result))
         })
     };
-    match tokio::runtime::Handle::try_current() {
-        Ok(handle) => {
-            tokio::task::block_in_place(|| handle.block_on(super::bridge::run_lua_blocking(invoke)))
-        }
-        Err(_) => invoke(),
-    }
+    super::bridge::run_lua_sync(invoke)
 }
 
 impl PluginLlmAuth for LuaLlmAuth {

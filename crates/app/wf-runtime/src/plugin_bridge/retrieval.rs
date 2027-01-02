@@ -263,7 +263,10 @@ mod tests {
             crate::plugin_bridge::integration::IntegrationHost::default(),
         );
         let manager = ContributionManager::new();
-        manager.start_registration("p9");
+        manager.start_registration_with_permissions(
+            "p9",
+            vec![wf_plugin::PluginPermission::VectorEncoding],
+        );
         manager
             .as_registrar()
             .register_text_analyzer("bridge-test-analyzer", Arc::new(BridgeAnalyzer))

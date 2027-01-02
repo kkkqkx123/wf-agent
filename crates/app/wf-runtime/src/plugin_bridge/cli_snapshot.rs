@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn cli_snapshot_projects_all_five_contribution_kinds_sorted() {
         let manager = Arc::new(ContributionManager::new());
-        manager.start_registration("p1");
+        manager.start_registration_with_permissions("p1", vec![wf_plugin::PluginPermission::CliUi]);
         manager
             .as_registrar()
             .register_cli_command(snapshot_command("zeta.run", "zeta"))
@@ -247,7 +247,7 @@ mod tests {
     #[test]
     fn cli_snapshot_revision_changes_with_content() {
         let manager = Arc::new(ContributionManager::new());
-        manager.start_registration("p1");
+        manager.start_registration_with_permissions("p1", vec![wf_plugin::PluginPermission::CliUi]);
         let source = WfPluginHandlerSource::new(manager.clone());
         let empty = source.cli_snapshot();
         assert!(empty.is_empty());

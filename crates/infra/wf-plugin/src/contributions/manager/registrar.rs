@@ -29,6 +29,52 @@ impl RegistrarGuard<'_> {
             None => Ok(()),
         }
     }
+
+    fn has_permission(&self, permission: crate::manifest::PluginPermission) -> bool {
+        wf_common::lock::read_ok(self.manager.current_plugin_permissions.read())
+            .contains(&permission)
+    }
+
+    /// Reject a contribution when the plugin's manifest did not declare the
+    /// capability it requires. Every backend registers through this guard,
+    /// so one check covers native, Lua and wasm alike.
+    fn require_permission(
+        &self,
+        plugin_id: &str,
+        permission: crate::manifest::PluginPermission,
+        what: &str,
+    ) -> PluginResult<()> {
+        if self.has_permission(permission) {
+            return Ok(());
+        }
+        let message = format!(
+            "{what} needs the `{}` permission, which the manifest does not declare",
+            permission.as_str()
+        );
+        tracing::warn!(plugin_id, "{message}");
+        Err(PluginError::InvalidContribution {
+            plugin_id: plugin_id.to_owned(),
+            message,
+        })
+    }
+
+    /// LLM codecs accept either the fine-grained `llm_codec` permission or
+    /// the coarse `llm` permission, matching manifest provider sync.
+    fn require_codec_permission(&self, plugin_id: &str, what: &str) -> PluginResult<()> {
+        if self.has_permission(crate::manifest::PluginPermission::LlmCodec)
+            || self.has_permission(crate::manifest::PluginPermission::Llm)
+        {
+            return Ok(());
+        }
+        let message = format!(
+            "{what} needs the `llm_codec` (or `llm`) permission, which the manifest does not declare"
+        );
+        tracing::warn!(plugin_id, "{message}");
+        Err(PluginError::InvalidContribution {
+            plugin_id: plugin_id.to_owned(),
+            message,
+        })
+    }
 }
 
 impl ContributionRegistrar for RegistrarGuard<'_> {
@@ -67,6 +113,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
         executor: Arc<dyn PluginToolExecutor>,
     ) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::Tool,
+            &format!("tool type '{type_name}'"),
+        )?;
         self.validate(&plugin_id, ContributionType::ToolType, type_name)?;
         self.manager
             .check_conflict(ContributionType::ToolType.as_str(), type_name, || {
@@ -83,6 +134,7 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
         codec: Arc<dyn PluginLlmCodec>,
     ) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        self.require_codec_permission(&plugin_id, &format!("llm codec '{name}'"))?;
         self.validate(&plugin_id, ContributionType::LlmFormat, name)?;
         self.manager
             .check_conflict(ContributionType::LlmFormat.as_str(), name, || {
@@ -96,6 +148,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
 
     fn register_llm_auth(&mut self, name: &str, auth: Arc<dyn PluginLlmAuth>) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::LlmAuth,
+            &format!("llm auth '{name}'"),
+        )?;
         self.validate(&plugin_id, ContributionType::LlmAuth, name)?;
         self.manager
             .check_conflict(ContributionType::LlmAuth.as_str(), name, || {
@@ -113,6 +170,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
         images: Arc<dyn PluginLlmImages>,
     ) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::LlmImages,
+            &format!("llm images '{name}'"),
+        )?;
         self.validate(&plugin_id, ContributionType::LlmImages, name)?;
         self.manager
             .check_conflict(ContributionType::LlmImages.as_str(), name, || {
@@ -129,6 +191,18 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
         definition: wf_types::llm::LlmProviderDefinition,
     ) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        let has_codec = self.has_permission(crate::manifest::PluginPermission::LlmCodec)
+            || self.has_permission(crate::manifest::PluginPermission::Llm);
+        let has_auth = definition.auth.is_some()
+            && self.has_permission(crate::manifest::PluginPermission::LlmAuth);
+        if !has_codec && !has_auth {
+            let message = format!(
+                "provider definition '{}' needs the `llm_codec` permission, or `llm_auth` for an auth-only entry",
+                definition.id
+            );
+            tracing::warn!(plugin_id, "{message}");
+            return Err(PluginError::InvalidContribution { plugin_id, message });
+        }
         if definition.id.trim().is_empty() {
             return Err(PluginError::InvalidContribution {
                 plugin_id,
@@ -236,6 +310,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
         description: ToolDescriptionData,
     ) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::ToolDescription,
+            &format!("tool description '{id}'"),
+        )?;
         self.validate(&plugin_id, ContributionType::ToolDescription, id)?;
         self.manager
             .check_conflict(ContributionType::ToolDescription.as_str(), id, || {
@@ -251,6 +330,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
 
     fn register_tool(&mut self, id: &str, tool: ToolDef) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::Tool,
+            &format!("tool '{id}'"),
+        )?;
         self.validate(&plugin_id, ContributionType::Tool, id)?;
         self.manager
             .check_conflict(ContributionType::Tool.as_str(), id, || {
@@ -272,16 +356,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
         // The `integration` permission gates the whole backend: without it
         // a plugin can still contribute plain tools, but never a shared
         // subprocess or endpoint under a common prefix.
-        let granted = wf_common::lock::read_ok(self.manager.current_plugin_permissions.read())
-            .contains(&crate::manifest::PluginPermission::Integration);
-        if !granted {
-            let message = format!(
-                "integration backend '{}' needs the `integration` permission, which the manifest does not declare",
-                backend.name
-            );
-            tracing::warn!(plugin_id, "{message}");
-            return Err(PluginError::InvalidContribution { plugin_id, message });
-        }
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::Integration,
+            &format!("integration backend '{}'", backend.name),
+        )?;
         let key = backend.name.clone();
         self.validate(&plugin_id, ContributionType::IntegrationBackend, &key)?;
         self.manager
@@ -299,6 +378,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
         analyzer: Arc<dyn PluginTextAnalyzer>,
     ) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::VectorEncoding,
+            &format!("text analyzer '{name}'"),
+        )?;
         self.validate(&plugin_id, ContributionType::TextAnalyzer, name)?;
         self.manager
             .check_conflict(ContributionType::TextAnalyzer.as_str(), name, || {
@@ -315,6 +399,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
         encoding: Arc<dyn PluginVectorEncoding>,
     ) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::VectorEncoding,
+            &format!("vector encoding '{name}'"),
+        )?;
         self.validate(&plugin_id, ContributionType::VectorEncoding, name)?;
         self.manager
             .check_conflict(ContributionType::VectorEncoding.as_str(), name, || {
@@ -427,6 +516,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             return Err(PluginError::InvalidContribution { plugin_id, message });
         }
         let key = command.id.clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::CliUi,
+            &format!("cli command '{}'", key),
+        )?;
         self.validate(&plugin_id, ContributionType::CliCommand, &key)?;
         self.manager
             .check_conflict(ContributionType::CliCommand.as_str(), &key, || {
@@ -443,6 +537,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             return Err(PluginError::InvalidContribution { plugin_id, message });
         }
         let key = source.id.clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::CliUi,
+            &format!("completion provider '{}'", key),
+        )?;
         self.validate(&plugin_id, ContributionType::CompletionProvider, &key)?;
         self.manager
             .check_conflict(ContributionType::CompletionProvider.as_str(), &key, || {
@@ -459,6 +558,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             return Err(PluginError::InvalidContribution { plugin_id, message });
         }
         let key = field.key.clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::CliUi,
+            &format!("setting field '{}'", key),
+        )?;
         self.validate(&plugin_id, ContributionType::SettingField, &key)?;
         self.manager
             .check_conflict(ContributionType::SettingField.as_str(), &key, || {
@@ -475,6 +579,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             return Err(PluginError::InvalidContribution { plugin_id, message });
         }
         let key = summary.tool_name.clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::CliUi,
+            &format!("tool summary '{}'", key),
+        )?;
         self.validate(&plugin_id, ContributionType::ToolSummary, &key)?;
         self.manager
             .check_conflict(ContributionType::ToolSummary.as_str(), &key, || {
@@ -491,6 +600,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             return Err(PluginError::InvalidContribution { plugin_id, message });
         }
         let key = rule.id.clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::CliUi,
+            &format!("markdown rule '{}'", key),
+        )?;
         self.validate(&plugin_id, ContributionType::MarkdownTransformer, &key)?;
         self.manager.check_conflict(
             ContributionType::MarkdownTransformer.as_str(),
@@ -508,6 +622,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
             return Err(PluginError::InvalidContribution { plugin_id, message });
         }
         let key = contribution.id.clone();
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::CliUi,
+            &format!("ui slot '{}'", key),
+        )?;
         self.validate(&plugin_id, ContributionType::UiSlot, &key)?;
         self.manager
             .check_conflict(ContributionType::UiSlot.as_str(), &key, || {
@@ -556,13 +675,11 @@ impl ContributionRegistrar for RegistrarGuard<'_> {
     }
     fn register_workspace_directory(&mut self, declaration: serde_json::Value) -> PluginResult<()> {
         let plugin_id = wf_common::lock::read_ok(self.manager.current_plugin_id.read()).clone();
-        let granted = wf_common::lock::read_ok(self.manager.current_plugin_permissions.read())
-            .contains(&crate::manifest::PluginPermission::Filesystem);
-        if !granted {
-            let message = "workspace directory declaration needs the `filesystem` permission, which the manifest does not declare".to_string();
-            tracing::warn!(plugin_id, "{message}");
-            return Err(PluginError::InvalidContribution { plugin_id, message });
-        }
+        self.require_permission(
+            &plugin_id,
+            crate::manifest::PluginPermission::Filesystem,
+            "workspace directory declaration",
+        )?;
         let id = declaration
             .get("id")
             .and_then(|value| value.as_str())

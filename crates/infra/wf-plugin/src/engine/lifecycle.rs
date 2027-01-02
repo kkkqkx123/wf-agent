@@ -276,11 +276,19 @@ impl PluginEngine {
                 logger: PluginLogger,
                 contribution_manager: self.contribution_manager.clone(),
             };
-            if let Err(e) = instance.on_deactivate(&ctx).await {
+            if let Err(e) = self
+                .guard
+                .execute(plugin_id, instance.on_deactivate(&ctx))
+                .await
+            {
                 tracing::warn!(plugin_id, "on_deactivate failed: {}", e);
                 failures.push(format!("on_deactivate: {e}"));
             }
-            if let Err(e) = instance.on_unload(&ctx).await {
+            if let Err(e) = self
+                .guard
+                .execute(plugin_id, instance.on_unload(&ctx))
+                .await
+            {
                 tracing::warn!(plugin_id, "on_unload failed: {}", e);
                 failures.push(format!("on_unload: {e}"));
             }
@@ -569,9 +577,10 @@ mod tests {
         let instance = Arc::new(NoopInstance {
             manifest: manifest.clone(),
         });
+        let permissions = manifest.permissions.clone();
         registry.register(manifest, instance).expect("registers");
         let manager = Arc::new(ContributionManager::new());
-        manager.start_registration("inline");
+        manager.start_registration_with_permissions("inline", permissions);
         PluginEngine::new(
             registry,
             manager,

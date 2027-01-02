@@ -4,7 +4,10 @@ use super::*;
 use crate::contributions::ContributionManager;
 use crate::manifest::PluginType;
 
-const TEST_WIT: &str = include_str!("../../../wit/plugin.wit");
+const TEST_WIT: &str = include_str!(concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../foundation/wf-plugin-sdk/wit/plugin.wit"
+));
 
 /// Hand-written core-module guest implementing the `wf:plugin/plugin`
 /// world with canonical-ABI exports. `register` declares three tools;
@@ -177,7 +180,7 @@ fn test_manifest(id: &str, wasm: wf_plugin_sdk::manifest::WasmConfig) -> PluginM
         dependencies: Default::default(),
         optional_dependencies: Default::default(),
         contributions: vec![],
-        permissions: vec![],
+        permissions: vec![crate::manifest::PluginPermission::Tool],
         config_schema: None,
         config: None,
         hooks: None,
@@ -365,7 +368,10 @@ async fn component_full_lifecycle_end_to_end() {
     plugin.on_activate(&ctx).await.expect("on-activate");
 
     let manager = ContributionManager::new();
-    manager.start_registration("comp-e2e");
+    manager.start_registration_with_permissions(
+        "comp-e2e",
+        vec![crate::manifest::PluginPermission::Tool],
+    );
     {
         let mut registrar = manager.as_registrar();
         plugin
@@ -407,7 +413,10 @@ async fn component_dispatch_error_surfaces_as_wasm_error() {
         .expect("component loads");
 
     let manager = ContributionManager::new();
-    manager.start_registration("comp-boom");
+    manager.start_registration_with_permissions(
+        "comp-boom",
+        vec![crate::manifest::PluginPermission::Tool],
+    );
     {
         let mut registrar = manager.as_registrar();
         plugin
@@ -558,7 +567,10 @@ async fn component_spin_guest_times_out() {
     .expect("component loads");
 
     let manager = ContributionManager::new();
-    manager.start_registration("comp-spin");
+    manager.start_registration_with_permissions(
+        "comp-spin",
+        vec![crate::manifest::PluginPermission::Tool],
+    );
     {
         let mut registrar = manager.as_registrar();
         plugin
@@ -629,7 +641,10 @@ async fn component_pooled_dispatch_roundtrips() {
     .expect("component loads");
 
     let manager = ContributionManager::new();
-    manager.start_registration("comp-pooled-e2e");
+    manager.start_registration_with_permissions(
+        "comp-pooled-e2e",
+        vec![crate::manifest::PluginPermission::Tool],
+    );
     {
         let mut registrar = manager.as_registrar();
         plugin

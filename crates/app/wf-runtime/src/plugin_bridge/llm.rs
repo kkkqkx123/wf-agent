@@ -108,7 +108,8 @@ mod tests {
         );
 
         let manager = ContributionManager::new();
-        manager.start_registration("p1");
+        manager
+            .start_registration_with_permissions("p1", vec![wf_plugin::PluginPermission::LlmCodec]);
         manager
             .as_registrar()
             .register_llm_provider("acme-codec", Arc::new(NoopCodec))

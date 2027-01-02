@@ -3,6 +3,7 @@ name = "Python Echo Plugin"
 version = "1.0.0"
 description = "Minimal component-model wasm guest written in Python (componentize-py)."
 entry_point = "plugin.wasm"
+permissions = ["tool"]
 
 [wasm]
 fuel_limit = 5000000

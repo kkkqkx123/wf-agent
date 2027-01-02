@@ -3,4 +3,5 @@
 id = "native-echo-c"
 version = "1.0.0"
 entry_point = "native_echo.so"
+permissions = ["tool"]
 plugin_type = "native"

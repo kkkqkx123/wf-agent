@@ -1,4 +1,5 @@
 use super::*;
+use wf_plugin_sdk::HandlerKind;
 
 pub struct WasmLlmCodec {
     pub(crate) inner: Arc<WasmPluginInner>,
@@ -10,16 +11,21 @@ impl WasmLlmCodec {
         let input_json = super::super::shared::encode_call_input(&input, "llm codec input")?;
         let inner = self.inner.clone();
         let handler = format!("{}/{}", self.name, op);
-        let output = match tokio::runtime::Handle::try_current() {
-            Ok(handle) => tokio::task::block_in_place(|| {
-                handle.block_on(invoke_dispatch(&inner, "llm-codec", &handler, &input_json))
-            })?,
-            Err(_) => {
-                return Err(PluginError::WasmError(
-                    "llm codec requires a tokio runtime".to_string(),
-                ));
+        let output = super::super::shared::run_blocking_on_runtime(move || async move {
+            invoke_dispatch(
+                &inner,
+                HandlerKind::LlmCodec.as_str(),
+                &handler,
+                &input_json,
+            )
+            .await
+        })
+        .map_err(|e| match e {
+            PluginError::WasmError(msg) if msg == "sync dispatch requires a tokio runtime" => {
+                PluginError::WasmError("llm codec requires a tokio runtime".to_string())
             }
-        };
+            other => other,
+        })?;
         super::super::shared::decode_call_output(&output, "llm codec output")
     }
 }
@@ -82,16 +88,15 @@ impl WasmLlmAuth {
         let input_json = super::super::shared::encode_call_input(&input, "llm auth input")?;
         let inner = self.inner.clone();
         let handler = format!("{}/{}", self.name, op);
-        let output = match tokio::runtime::Handle::try_current() {
-            Ok(handle) => tokio::task::block_in_place(|| {
-                handle.block_on(invoke_dispatch(&inner, "llm-auth", &handler, &input_json))
-            })?,
-            Err(_) => {
-                return Err(PluginError::WasmError(
-                    "llm auth requires a tokio runtime".to_string(),
-                ));
+        let output = super::super::shared::run_blocking_on_runtime(move || async move {
+            invoke_dispatch(&inner, HandlerKind::LlmAuth.as_str(), &handler, &input_json).await
+        })
+        .map_err(|e| match e {
+            PluginError::WasmError(msg) if msg == "sync dispatch requires a tokio runtime" => {
+                PluginError::WasmError("llm auth requires a tokio runtime".to_string())
             }
-        };
+            other => other,
+        })?;
         super::super::shared::decode_call_output(&output, "llm auth output")
     }
 }

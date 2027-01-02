@@ -235,7 +235,11 @@ pub(crate) async fn load_plugin_module(
         #[cfg(not(feature = "lua"))]
         PluginType::Lua => Err(backend_not_compiled(PluginType::Lua)),
         #[cfg(feature = "native")]
-        PluginType::Native => crate::native::loader::load_native_plugin_with_base(manifest, base),
+        PluginType::Native => crate::native::loader::load_native_plugin_with_base_and_timeout(
+            manifest,
+            base,
+            options.guard_timeout_ms,
+        ),
         #[cfg(not(feature = "native"))]
         PluginType::Native => Err(backend_not_compiled(PluginType::Native)),
         #[cfg(feature = "wasm")]

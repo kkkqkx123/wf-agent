@@ -137,7 +137,10 @@ mod tests {
 
     fn manager_with_tool(plugin_id: &str, type_name: &str, tool_id: &str) -> ContributionManager {
         let manager = ContributionManager::new();
-        manager.start_registration(plugin_id);
+        manager.start_registration_with_permissions(
+            plugin_id,
+            vec![wf_plugin::PluginPermission::Tool],
+        );
         manager
             .as_registrar()
             .register_tool_type(type_name, Arc::new(EchoExecutor))

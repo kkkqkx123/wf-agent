@@ -74,7 +74,10 @@ async fn verify(dir: PathBuf) -> Result<(), String> {
         .get_tool_executor("echo")
         .ok_or_else(|| "tool 'echo' was not registered".to_string())?;
     let out = executor
-        .execute(PluginToolContext { args: json!({}) })
+        .execute(PluginToolContext {
+            args: json!({}),
+            config: serde_json::Value::Null,
+        })
         .await
         .map_err(|e| format!("dispatch echo: {e}"))?;
     println!(

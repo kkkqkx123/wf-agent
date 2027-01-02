@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
 use serde_json::Value;
 use std::collections::HashMap;
 
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginType {
@@ -27,6 +30,7 @@ impl PluginType {
 /// and native declarations are admission and audit input only (blocklist
 /// matching plus sandbox library removal for lua, nothing at runtime for
 /// native). Never read a permission as a cross-backend security boundary.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(rename_all = "snake_case")]
 pub enum PluginPermission {
@@ -57,11 +61,12 @@ pub enum PluginPermission {
     Tool,
     /// Contribute tool descriptions (`tool-description` contribution).
     ToolDescription,
-    /// Touch the context-compression channel: receive the compression
-    /// signal as a hook and register a compaction engine. This is the only
-    /// gate on that channel, because compression decides what the model is
-    /// allowed to see, so operators can refuse it through the permission
-    /// blocklist without touching other capabilities.
+    /// Receive the compression signal as a synchronous hook. Compaction
+    /// engines are registered process-internally and are not part of any
+    /// plugin ABI; this permission only gates the hook signal, because
+    /// compression decides what the model is allowed to see, so operators
+    /// can refuse it through the permission blocklist without touching
+    /// other capabilities.
     Compaction,
     /// Register a handler at a chat session gate hook (turn, title or
     /// recap generation). This subdivides gate admission the same way
@@ -116,6 +121,7 @@ impl PluginPermission {
     }
 }
 
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PluginManifest {
@@ -214,6 +220,7 @@ pub struct PluginManifest {
 ///
 /// Mirrors `wf_types::llm::LlmProviderDefinition` without depending on
 /// `wf-types`: the host converts each entry at sync time.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct PluginLlmProviderDefinition {
     pub id: String,
@@ -267,6 +274,7 @@ pub struct PluginLlmProviderDefinition {
 /// Manifest-side reference from a provider definition to a registered auth
 /// implementation. Mirrors `wf_types::llm::ProviderAuthRef`; maps stay
 /// generic JSON so this crate keeps no dependency on `wf-types`.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginProviderAuthRef {
     /// Name of the registered auth implementation (built-in id or plugin
@@ -286,6 +294,7 @@ pub struct PluginProviderAuthRef {
 }
 
 /// Model discovery description in the plugin manifest.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluginModelDiscovery {
@@ -311,6 +320,7 @@ pub enum PluginModelDiscovery {
 }
 
 /// Model entry in a manifest static list.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct PluginModelInfo {
     pub id: String,
@@ -330,6 +340,7 @@ pub struct PluginModelInfo {
 /// `memory_max_mb` and `max_module_bytes` of `Some(0)` fall back to their
 /// built-ins, and an over-large `store_pool_size` is clamped.
 /// Capabilities not granted here stay disabled.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct WasmConfig {
     /// Linear-memory cap in MiB. Defaults to `WASM_DEFAULT_MEMORY_MAX_MB`;
@@ -384,6 +395,7 @@ pub struct WasmConfig {
 /// fail loading: `timeout_ms: Some(0)` disables the hook deadline (the
 /// outer guard still applies), and `memory_limit_kb: Some(0)` falls back
 /// to the built-in default because memory has no outer backstop.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct LuaConfig {
     /// Per-call wall-clock timeout in ms enforced via the interpreter hook.
@@ -630,5 +642,23 @@ entry_point = "main.lua"
         assert!(manifest.setting_fields.is_empty());
         assert!(manifest.tool_summaries.is_empty());
         assert!(manifest.markdown_rules.is_empty());
+    }
+}
+
+#[cfg(all(test, feature = "schema"))]
+mod schema_tests {
+    use super::*;
+
+    #[test]
+    fn manifest_schema_matches_checked_in_snapshot() {
+        let generated = serde_json::to_value(schemars::schema_for!(PluginManifest))
+            .expect("schema serializes");
+        let checked_in: serde_json::Value =
+            serde_json::from_str(include_str!("../schema/plugin-manifest.schema.json"))
+                .expect("snapshot json parses");
+        assert_eq!(
+            generated, checked_in,
+            "regenerate with `cargo run -p wf-plugin-sdk --features schema --example export_schema > crates/foundation/wf-plugin-sdk/schema/plugin-manifest.schema.json`"
+        );
     }
 }

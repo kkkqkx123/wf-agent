@@ -45,7 +45,10 @@ impl wf_tools::WebSearchBackend for PluginWebSearchBackend {
         });
         let output = self
             .executor
-            .execute(PluginToolContext { args })
+            .execute(PluginToolContext {
+                args,
+                config: serde_json::Value::Null,
+            })
             .await
             .map_err(|error| WebSearchError::Backend(self.id.clone(), error.to_string()))?
             .result;
@@ -106,7 +109,10 @@ impl WebFetchBackend for PluginWebFetchBackend {
         });
         let output = self
             .executor
-            .execute(PluginToolContext { args })
+            .execute(PluginToolContext {
+                args,
+                config: serde_json::Value::Null,
+            })
             .await
             .map_err(|error| WebFetchError::Transport(error.to_string()))?
             .result;

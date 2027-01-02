@@ -21,6 +21,8 @@ static mut HEAP_USED: usize = 0;
 
 const HEAP_CAP: usize = 65536;
 const DECL: &[u8] = br#"{"tool_types":["echo"]}"#;
+/// ABI majors this guest speaks; ABI one is the only released version.
+static SUPPORTED_ABI_VERSIONS: [u32; 1] = [1];
 const RESULT: &[u8] = br#"{"result":{"echo":true}}"#;
 
 #[panic_handler]
@@ -75,6 +77,16 @@ pub extern "C" fn wf_heap_reset() -> u32 {
         addr_of_mut!(HEAP_USED).write(0);
     }
     0
+}
+
+/// ABI handshake: the host calls this before `wf_register` and refuses to
+/// load a guest that does not export it. Returns packed `(ptr, len)` for a
+/// u32 array that lives in the static data segment, so it needs no heap.
+#[no_mangle]
+pub extern "C" fn wf_supported_abi_versions() -> u64 {
+    let ptr = SUPPORTED_ABI_VERSIONS.as_ptr() as u32 as u64;
+    let len = SUPPORTED_ABI_VERSIONS.len() as u64;
+    ptr | (len << 32)
 }
 
 #[no_mangle]

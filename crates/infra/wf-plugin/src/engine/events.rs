@@ -35,6 +35,7 @@ impl PluginEngine {
                         let data = crate::contributions::PluginEventData {
                             event_type: event.event_type().to_string(),
                             data: event.payload(),
+                            config: serde_json::Value::Null,
                         };
                         for handler in manager.get_event_handlers(data.event_type.as_str()) {
                             if let Err(e) = handler.handle(data.clone()).await {

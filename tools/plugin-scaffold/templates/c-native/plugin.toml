@@ -1,0 +1,6 @@
+# Native plugins must declare the backend explicitly; rename the suffix to
+# dylib on macOS or dll on Windows and keep it aligned with plugin.c.
+id = "{{PLUGIN_ID}}"
+version = "1.0.0"
+entry_point = "{{SNAKE_ID}}.so"
+plugin_type = "native"

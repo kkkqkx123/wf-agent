@@ -107,6 +107,7 @@ impl PluginTrait for ComponentPlugin {
     }
 
     async fn on_load(&self, ctx: &PluginContext) -> PluginResult<()> {
+        self.inner.remember_config(&ctx.config);
         let config = config_json(&ctx.config)?;
         invoke_component_hook(
             &self.inner,
@@ -124,6 +125,7 @@ impl PluginTrait for ComponentPlugin {
     }
 
     async fn on_activate(&self, ctx: &PluginContext) -> PluginResult<()> {
+        self.inner.remember_config(&ctx.config);
         let config = config_json(&ctx.config)?;
         invoke_component_hook(
             &self.inner,
@@ -141,6 +143,7 @@ impl PluginTrait for ComponentPlugin {
     }
 
     async fn on_config_change(&self, config: &Value) -> PluginResult<()> {
+        self.inner.remember_config(config);
         let config = config_json(config)?;
         invoke_component_hook(
             &self.inner,

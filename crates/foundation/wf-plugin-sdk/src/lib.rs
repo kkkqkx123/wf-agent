@@ -9,6 +9,7 @@
 pub mod config;
 pub mod contributions;
 pub mod error;
+pub mod handler_kind;
 pub mod manifest;
 pub mod native;
 pub mod plugin;
@@ -29,6 +30,7 @@ pub use contributions::{
     PluginVectorEncoding,
 };
 pub use error::{PluginError, PluginResult};
+pub use handler_kind::HandlerKind;
 pub use manifest::{
     PluginLlmProviderDefinition, PluginManifest, PluginModelDiscovery, PluginModelInfo,
     PluginPermission, PluginProviderAuthRef, PluginType, WasmConfig, WASM_DEFAULT_FUEL_LIMIT,

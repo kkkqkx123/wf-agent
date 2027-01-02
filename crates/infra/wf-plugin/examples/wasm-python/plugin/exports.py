@@ -36,8 +36,12 @@ class Contributions(exports.Contributions):
             node_types=[],
             tool_types=["echo"],
             llm_providers=[],
+            llm_auths=[],
             event_handlers=[],
             middleware=[],
+            tools=[],
+            tool_descriptions=[],
+            integration_backends=[],
         )
 
     def dispatch(

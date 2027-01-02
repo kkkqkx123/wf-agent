@@ -1,5 +1,5 @@
 use std::ffi::CString;
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use serde_json::Value;
@@ -20,6 +20,10 @@ pub struct NativePlugin {
     manifest: PluginManifest,
     _lib: Arc<libloading::Library>,
     abi: PluginAbiResult,
+    /// Latest plugin runtime configuration (from `on_load`, `on_activate`,
+    /// or `on_config_change`); tool and event adapters copy it into their
+    /// dispatch payloads because the host bridge only carries `args`/`data`.
+    runtime_config: Arc<RwLock<Value>>,
 }
 
 impl NativePlugin {
@@ -40,7 +44,12 @@ impl NativePlugin {
             manifest,
             _lib: Arc::new(lib),
             abi,
+            runtime_config: Arc::new(RwLock::new(Value::Null)),
         })
+    }
+
+    fn remember_config(&self, config: &Value) {
+        wf_common::lock::write_ok(self.runtime_config.write()).clone_from(config);
     }
 }
 
@@ -51,6 +60,7 @@ impl Plugin for NativePlugin {
     }
 
     async fn on_load(&self, ctx: &PluginContext) -> PluginResult<()> {
+        self.remember_config(&ctx.config);
         call_hook_fn(self.abi.on_load, self.abi.negotiated_abi_version, ctx)
     }
 
@@ -59,6 +69,7 @@ impl Plugin for NativePlugin {
     }
 
     async fn on_activate(&self, ctx: &PluginContext) -> PluginResult<()> {
+        self.remember_config(&ctx.config);
         call_hook_fn(self.abi.on_activate, self.abi.negotiated_abi_version, ctx)
     }
 
@@ -67,6 +78,7 @@ impl Plugin for NativePlugin {
     }
 
     async fn on_config_change(&self, config: &serde_json::Value) -> PluginResult<()> {
+        self.remember_config(config);
         call_config_hook_fn(
             self.abi.on_config_change,
             self.abi.negotiated_abi_version,
@@ -89,6 +101,7 @@ impl Plugin for NativePlugin {
         let registrar_with_dispatch = RegistrarWithDispatch {
             registrar,
             dispatch,
+            runtime_config: self.runtime_config.clone(),
             first_error: None,
         };
         let boxed = Box::new(registrar_with_dispatch);
@@ -127,6 +140,8 @@ impl Plugin for NativePlugin {
             register_eval_judge: Some(ffi_register_eval_judge),
             register_hook_handler: Some(ffi_register_hook_handler),
             register_integration_backend: Some(ffi_register_integration_backend),
+            register_ui_slot: Some(ffi_register_ui_slot),
+            register_workspace_directory: Some(ffi_register_workspace_directory),
         };
 
         let result =
@@ -153,6 +168,10 @@ impl Plugin for NativePlugin {
 struct RegistrarWithDispatch<'a> {
     registrar: &'a mut dyn ContributionRegistrar,
     dispatch: Option<DispatchFn>,
+    /// Runtime configuration snapshot shared with the owning `NativePlugin`
+    /// so tool and event adapters registered during this call can attach it
+    /// to their dispatch payloads.
+    runtime_config: Arc<RwLock<Value>>,
     /// First contribution registration failure observed across the FFI
     /// calls of one `register_contributions` invocation. The C ABI reports
     /// per-call status codes, so the error is captured here and surfaced
@@ -347,6 +366,7 @@ extern "C" fn ffi_register_tool_type(
         Arc::new(NativeToolExecutor {
             type_name: name_str,
             dispatch,
+            runtime_config: registrar_ctx.runtime_config.clone(),
         }),
     );
     registrar_ctx.record(result)
@@ -407,6 +427,7 @@ extern "C" fn ffi_register_event_handler(
         Arc::new(NativeEventHandler {
             event_type: event_str,
             dispatch,
+            runtime_config: registrar_ctx.runtime_config.clone(),
         }),
     );
     registrar_ctx.record(result)
@@ -989,6 +1010,54 @@ extern "C" fn ffi_register_integration_backend(
     registrar_ctx.record(result)
 }
 
+extern "C" fn ffi_register_ui_slot(
+    ctx_ptr: *mut std::ffi::c_void,
+    slot_json: *const std::os::raw::c_char,
+) -> i32 {
+    if ctx_ptr.is_null() || slot_json.is_null() {
+        return 1;
+    }
+    let registrar_ctx = unsafe { registrar_from_ctx(ctx_ptr) };
+    let raw = unsafe { ptr_to_string(slot_json) };
+    let parsed: Result<PluginSlotContribution, _> = serde_json::from_str(&raw);
+    let slot = match parsed {
+        Ok(s) => s,
+        Err(e) => {
+            let result = Err(PluginError::InvalidContribution {
+                plugin_id: String::new(),
+                message: format!("invalid ui-slot JSON: {e}"),
+            });
+            return registrar_ctx.record(result);
+        }
+    };
+    let result = registrar_ctx.registrar.register_ui_slot(slot);
+    registrar_ctx.record(result)
+}
+
+extern "C" fn ffi_register_workspace_directory(
+    ctx_ptr: *mut std::ffi::c_void,
+    directory_json: *const std::os::raw::c_char,
+) -> i32 {
+    if ctx_ptr.is_null() || directory_json.is_null() {
+        return 1;
+    }
+    let registrar_ctx = unsafe { registrar_from_ctx(ctx_ptr) };
+    let raw = unsafe { ptr_to_string(directory_json) };
+    let parsed: Result<serde_json::Value, _> = serde_json::from_str(&raw);
+    let declaration = match parsed {
+        Ok(v) => v,
+        Err(e) => {
+            let result = Err(PluginError::InvalidContribution {
+                plugin_id: String::new(),
+                message: format!("invalid workspace directory JSON: {e}"),
+            });
+            return registrar_ctx.record(result);
+        }
+    };
+    let result = registrar_ctx.registrar.register_workspace_directory(declaration);
+    registrar_ctx.record(result)
+}
+
 // ============================================================
 // Handler structs with dispatch
 // ============================================================
@@ -1001,6 +1070,7 @@ pub struct NativeNodeHandler {
 pub struct NativeToolExecutor {
     type_name: String,
     dispatch: Option<DispatchFn>,
+    runtime_config: Arc<RwLock<Value>>,
 }
 
 pub struct NativeLlmCodec {
@@ -1128,6 +1198,7 @@ impl PluginLlmAuth for NativeLlmAuth {
 pub struct NativeEventHandler {
     event_type: String,
     dispatch: Option<DispatchFn>,
+    runtime_config: Arc<RwLock<Value>>,
 }
 
 pub struct NativeMiddlewareHandler {
@@ -1149,6 +1220,8 @@ impl PluginNodeHandler for NativeNodeHandler {
 #[async_trait]
 impl PluginToolExecutor for NativeToolExecutor {
     async fn execute(&self, ctx: PluginToolContext) -> PluginResult<PluginToolResult> {
+        let mut ctx = ctx;
+        ctx.config = wf_common::lock::read_ok(self.runtime_config.read()).clone();
         let input_json = serde_json::to_string(&ctx)
             .map_err(|e| PluginError::NativeError(format!("serialize ctx: {}", e)))?;
         let output = dispatch_call(self.dispatch, "tool", &self.type_name, &input_json)?;
@@ -1160,6 +1233,8 @@ impl PluginToolExecutor for NativeToolExecutor {
 #[async_trait]
 impl PluginEventHandler for NativeEventHandler {
     async fn handle(&self, event: PluginEventData) -> PluginResult<()> {
+        let mut event = event;
+        event.config = wf_common::lock::read_ok(self.runtime_config.read()).clone();
         let input_json = serde_json::to_string(&event)
             .map_err(|e| PluginError::NativeError(format!("serialize event: {}", e)))?;
         dispatch_call(self.dispatch, "event", &self.event_type, &input_json)?;

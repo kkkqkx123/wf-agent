@@ -6,8 +6,10 @@
 // (`wf-plugin-sdk/src/wasm.rs`) remains supported: guests may target either
 // contract, and both paths expose the same `Plugin` trait surface upstairs.
 //
-// Versioning: major version encoded in the package name (`wf:plugin@1`).
-// Incompatible world changes require a new major version; minor differences use feature detection.
+// Versioning: major version encoded in the package name (`wf:plugin@1.0.0`).
+// Incompatible world changes require a new major version and a new
+// world; minor differences use feature detection. Guest and host must
+// agree on the interface names below.
 
 package wf:plugin@1.0.0;
 
@@ -32,12 +34,21 @@ interface contributions {
     }
 
     /// Contribution declaration, mirroring `wf_register` JSON today.
+    /// `tools` / `tool-descriptions` carry `Tool` / `ToolDescriptionData`
+    /// JSON documents; older guests omit them (default empty).
+    /// Retrieval extensions are native-only and intentionally absent here.
     record declaration {
         node-types: list<string>,
         tool-types: list<string>,
         llm-providers: list<string>,
+        llm-auths: list<string>,
         event-handlers: list<string>,
         middleware: list<middleware-decl>,
+        tools: list<string>,
+        tool-descriptions: list<string>,
+        /// External integration backends as `PluginIntegrationBackend`
+        /// JSON documents; older guests omit them (default empty).
+        integration-backends: list<string>,
     }
 
     register: func() -> declaration;

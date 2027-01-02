@@ -12,13 +12,13 @@ use crate::error::{PluginError, PluginResult};
 
 pub struct LuaLlmCodec {
     pub lua: Arc<Mutex<mlua::Lua>>,
-    pub table_key: Arc<mlua::RegistryKey>,
+    pub table_key: Arc<Mutex<mlua::RegistryKey>>,
     pub limits: super::pool::LuaExecutionLimits,
 }
 
 fn call_lua_codec_fn(
     lua: &Arc<Mutex<mlua::Lua>>,
-    table_key: &Arc<mlua::RegistryKey>,
+    table_key: &Arc<Mutex<mlua::RegistryKey>>,
     limits: super::pool::LuaExecutionLimits,
     func_name: &'static str,
     args: Vec<Value>,
@@ -27,9 +27,7 @@ fn call_lua_codec_fn(
     let table_key = table_key.clone();
     let invoke = move || -> PluginResult<Value> {
         super::bridge::with_guarded_lua(&lua, limits, |locked| {
-            let table: mlua::Table = locked
-                .registry_value(&table_key)
-                .map_err(|e| PluginError::LuaError(e.to_string()))?;
+            let table: mlua::Table = super::bridge::registry_table(locked, &table_key)?;
             let func: mlua::Function = table
                 .get(func_name)
                 .map_err(|e| PluginError::LuaError(format!("codec missing '{func_name}': {e}")))?;
@@ -141,13 +139,13 @@ impl PluginLlmCodec for LuaLlmCodec {
 
 pub struct LuaLlmAuth {
     pub lua: Arc<Mutex<mlua::Lua>>,
-    pub table_key: Arc<mlua::RegistryKey>,
+    pub table_key: Arc<Mutex<mlua::RegistryKey>>,
     pub limits: super::pool::LuaExecutionLimits,
 }
 
 fn call_lua_auth_fn(
     lua: &Arc<Mutex<mlua::Lua>>,
-    table_key: &Arc<mlua::RegistryKey>,
+    table_key: &Arc<Mutex<mlua::RegistryKey>>,
     limits: super::pool::LuaExecutionLimits,
     func_name: &'static str,
     args: Vec<Value>,
@@ -156,9 +154,7 @@ fn call_lua_auth_fn(
     let table_key = table_key.clone();
     let invoke = move || -> PluginResult<Value> {
         super::bridge::with_guarded_lua(&lua, limits, |locked| {
-            let table: mlua::Table = locked
-                .registry_value(&table_key)
-                .map_err(|e| PluginError::LuaError(e.to_string()))?;
+            let table: mlua::Table = super::bridge::registry_table(locked, &table_key)?;
             let func: mlua::Function = table
                 .get(func_name)
                 .map_err(|e| PluginError::LuaError(format!("auth missing '{func_name}': {e}")))?;

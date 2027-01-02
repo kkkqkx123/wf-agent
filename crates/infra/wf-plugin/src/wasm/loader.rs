@@ -197,6 +197,7 @@ async fn load_wasm_plugin_at(
         decl: std::sync::RwLock::new(Default::default()),
         stats,
         pool,
+        runtime_config: std::sync::RwLock::new(serde_json::Value::Null),
     };
     let decl = fetch_declaration(&inner).await?;
     *wf_common::lock::write_ok(inner.decl.write()) = decl;
@@ -511,6 +512,7 @@ mod tests {
         let out = executor
             .execute(crate::contributions::PluginToolContext {
                 args: serde_json::json!({"q": 1}),
+                config: serde_json::Value::Null,
             })
             .await
             .expect("tool executes");

@@ -378,6 +378,7 @@ async fn component_full_lifecycle_end_to_end() {
     let result = executor
         .execute(PluginToolContext {
             args: serde_json::json!({}),
+            config: serde_json::Value::Null,
         })
         .await
         .expect("dispatch");
@@ -391,6 +392,7 @@ async fn component_full_lifecycle_end_to_end() {
     let again = executor
         .execute(PluginToolContext {
             args: serde_json::json!({}),
+            config: serde_json::Value::Null,
         })
         .await
         .expect("second dispatch");
@@ -418,6 +420,7 @@ async fn component_dispatch_error_surfaces_as_wasm_error() {
     let err = executor
         .execute(PluginToolContext {
             args: serde_json::json!({}),
+            config: serde_json::Value::Null,
         })
         .await
         .expect_err("guest Err must fail");
@@ -460,6 +463,7 @@ async fn component_middleware_legacy_output_passes_context_through() {
         decl: std::sync::RwLock::new(WasmContributionDecl::default()),
         stats,
         pool,
+        runtime_config: std::sync::RwLock::new(serde_json::Value::Null),
     });
     let handler = ComponentMiddlewareHandler {
         inner,
@@ -522,6 +526,7 @@ async fn component_register_call_records_fuel() {
         decl: std::sync::RwLock::new(WasmContributionDecl::default()),
         stats: stats.clone(),
         pool,
+        runtime_config: std::sync::RwLock::new(serde_json::Value::Null),
     };
     fetch_component_declaration(&inner)
         .await
@@ -566,6 +571,7 @@ async fn component_spin_guest_times_out() {
     let err = executor
         .execute(PluginToolContext {
             args: serde_json::json!({}),
+            config: serde_json::Value::Null,
         })
         .await
         .expect_err("spinning guest must time out");
@@ -637,6 +643,7 @@ async fn component_pooled_dispatch_roundtrips() {
         let result = executor
             .execute(PluginToolContext {
                 args: serde_json::json!({}),
+                config: serde_json::Value::Null,
             })
             .await
             .expect("pooled dispatch");

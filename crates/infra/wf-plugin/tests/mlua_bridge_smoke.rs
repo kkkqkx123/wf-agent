@@ -61,7 +61,7 @@ async fn node_handler_call_and_get_resolve_return_types() {
 
     let handler = wf_plugin::lua::handlers::LuaNodeHandler {
         lua: Arc::new(Mutex::new(lua)),
-        func_key: Arc::new(func_key),
+        func_key: Arc::new(Mutex::new(func_key)),
         limits: pool::LuaExecutionLimits::default(),
     };
     let ctx = wf_plugin::contributions::PluginExecutionContext {

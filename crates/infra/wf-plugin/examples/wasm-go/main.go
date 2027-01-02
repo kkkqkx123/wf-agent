@@ -39,11 +39,15 @@ func init() {
 
 	contributions.Exports.Register = func() contributions.Declaration {
 		return contributions.Declaration{
-			NodeTypes:     cm.ToList([]string{}),
-			ToolTypes:     cm.ToList([]string{"echo"}),
-			LlmProviders:  cm.ToList([]string{}),
-			EventHandlers: cm.ToList([]string{}),
-			Middleware:    cm.ToList([]contributions.MiddlewareDecl{}),
+			NodeTypes:           cm.ToList([]string{}),
+			ToolTypes:           cm.ToList([]string{"echo"}),
+			LlmProviders:        cm.ToList([]string{}),
+			LlmAuths:            cm.ToList([]string{}),
+			EventHandlers:       cm.ToList([]string{}),
+			Middleware:          cm.ToList([]contributions.MiddlewareDecl{}),
+			Tools:               cm.ToList([]string{}),
+			ToolDescriptions:    cm.ToList([]string{}),
+			IntegrationBackends: cm.ToList([]string{}),
 		}
 	}
 	contributions.Exports.Dispatch = func(handlerType, handlerName, inputJSON string) cm.Result[string, string, string] {

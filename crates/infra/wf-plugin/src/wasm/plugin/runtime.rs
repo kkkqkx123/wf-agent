@@ -8,6 +8,16 @@ pub(crate) struct WasmPluginInner {
     pub(crate) decl: RwLock<WasmContributionDecl>,
     pub(crate) stats: Arc<WasmStats>,
     pub(crate) pool: SessionPool,
+    /// Latest plugin runtime configuration (from `on_load`, `on_activate`, or
+    /// `on_config_change`), attached to tool and event dispatch payloads so
+    /// guests can read it without relying on state surviving across calls.
+    pub(crate) runtime_config: RwLock<Value>,
+}
+
+impl WasmPluginInner {
+    pub(crate) fn remember_config(&self, config: &Value) {
+        wf_common::lock::write_ok(self.runtime_config.write()).clone_from(config);
+    }
 }
 
 pub struct WasmPlugin {
@@ -119,6 +129,7 @@ impl Plugin for WasmPlugin {
     }
 
     async fn on_load(&self, ctx: &PluginContext) -> PluginResult<()> {
+        self.inner.remember_config(&ctx.config);
         let input = hook_input(&self.inner, &ctx.config)?;
         invoke_hook(&self.inner, export::ON_LOAD, &input).await
     }
@@ -129,6 +140,7 @@ impl Plugin for WasmPlugin {
     }
 
     async fn on_activate(&self, ctx: &PluginContext) -> PluginResult<()> {
+        self.inner.remember_config(&ctx.config);
         let input = hook_input(&self.inner, &ctx.config)?;
         invoke_hook(&self.inner, export::ON_ACTIVATE, &input).await
     }
@@ -139,6 +151,7 @@ impl Plugin for WasmPlugin {
     }
 
     async fn on_config_change(&self, config: &Value) -> PluginResult<()> {
+        self.inner.remember_config(config);
         let input = hook_input(&self.inner, config)?;
         invoke_hook(&self.inner, export::ON_CONFIG_CHANGE, &input).await
     }

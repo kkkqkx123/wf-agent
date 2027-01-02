@@ -43,6 +43,12 @@ npm --prefix "$WEB_APP" run format:check
 section "rust lints (clippy, all targets and features)"
 cargo clippy --all-targets --all-features --manifest-path "$ROOT/Cargo.toml"
 
+section "plugin bindings (cross-language contract drift)"
+python3 "$ROOT/tools/ci/check-plugin-bindings.py"
+
+section "plugin examples (build and end-to-end)"
+bash "$ROOT/tools/ci/check-plugin-examples.sh"
+
 section "deploy templates (drift check, no writes)"
 bash "$ROOT/scripts/sync-deploy.sh" --check
 

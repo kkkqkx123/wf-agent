@@ -21,101 +21,111 @@ pub struct PluginContextC {
     pub config_json: *const c_char,
 }
 
-#[repr(C)]
-pub struct ContributionRegistrarC {
-    pub abi_version: u32,
-    pub context: *mut std::ffi::c_void,
-    pub register_node_type:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
-    pub register_tool_type:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
-    pub register_llm_provider:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+/// Callback type for name-keyed behavioral contributions: the host stores
+/// the handler under `name` and dispatches by that name later.
+pub type RegisterNameFn =
+    Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>;
+
+/// Callback type for JSON-document contributions: the host parses the
+/// NUL-terminated JSON payload into its typed contribution.
+pub type RegisterJsonFn =
+    Option<extern "C" fn(ctx: *mut std::ffi::c_void, payload_json: *const c_char) -> i32>;
+
+/// Callback type for middleware registration, which also carries a priority.
+pub type RegisterMiddlewareFn =
+    Option<extern "C" fn(ctx: *mut std::ffi::c_void, phase: *const c_char, priority: i32) -> i32>;
+
+/// Generate `ContributionRegistrarC` and its ordered callback-name list from
+/// one field list. Keeping both in one place means the C header mirror test
+/// can compare the hand-written header against the actual struct layout.
+macro_rules! define_contribution_registrar {
+    ($( $(#[$meta:meta])* $field:ident : $ty:ty ),* $(,)?) => {
+        #[repr(C)]
+        pub struct ContributionRegistrarC {
+            pub abi_version: u32,
+            pub context: *mut std::ffi::c_void,
+            $(
+                $(#[$meta])*
+                pub $field: $ty,
+            )*
+        }
+
+        /// Callback field names of [`ContributionRegistrarC`] in struct order.
+        ///
+        /// `c-api/wf_plugin.h` mirrors this struct by hand; the SDK test
+        /// compares the header's callback list element by element against
+        /// this constant so a missing, extra, or reordered slot fails loudly.
+        pub const CONTRIBUTION_REGISTRAR_CALLBACKS: &[&str] = &[$(stringify!($field)),*];
+    };
+}
+
+define_contribution_registrar! {
+    /// Register a node executor under `name`; dispatched on `node`.
+    register_node_type: RegisterNameFn,
+    /// Register a tool executor under `name`; dispatched on `tool`.
+    register_tool_type: RegisterNameFn,
+    /// Register a model codec under `name`; dispatched on `llm-codec`.
+    register_llm_provider: RegisterNameFn,
     /// Register a provider authentication implementation under `name`;
     /// dispatched on the `llm-auth` handler type.
-    pub register_llm_auth:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
-    pub register_event_handler:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, event_type: *const c_char) -> i32>,
-    pub register_middleware: Option<
-        extern "C" fn(ctx: *mut std::ffi::c_void, phase: *const c_char, priority: i32) -> i32,
-    >,
+    register_llm_auth: RegisterNameFn,
+    register_event_handler: RegisterNameFn,
+    register_middleware: RegisterMiddlewareFn,
     /// Declarative tool definition (`wf_types::tool::Tool` JSON, null-terminated).
-    pub register_tool:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, tool_json: *const c_char) -> i32>,
+    register_tool: RegisterJsonFn,
     /// Declarative tool description (`ToolDescriptionData` JSON, null-terminated).
-    pub register_tool_description:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, description_json: *const c_char) -> i32>,
+    register_tool_description: RegisterJsonFn,
     /// Declarative CLI command (`PluginCliCommand` JSON, null-terminated).
-    pub register_cli_command:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, command_json: *const c_char) -> i32>,
+    register_cli_command: RegisterJsonFn,
     /// Static completion source (`PluginCompletionSource` JSON, null-terminated).
-    pub register_completion_source:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, source_json: *const c_char) -> i32>,
+    register_completion_source: RegisterJsonFn,
     /// Settings row (`PluginSettingField` JSON, null-terminated).
-    pub register_setting_field:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, field_json: *const c_char) -> i32>,
+    register_setting_field: RegisterJsonFn,
     /// Tool summary templates (`PluginToolSummary` JSON, null-terminated).
-    pub register_tool_summary:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, summary_json: *const c_char) -> i32>,
+    register_tool_summary: RegisterJsonFn,
     /// Markdown rewrite rule (`PluginMarkdownRule` JSON, null-terminated).
-    pub register_markdown_rule:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, rule_json: *const c_char) -> i32>,
+    register_markdown_rule: RegisterJsonFn,
     /// Image generation implementation under `name`; dispatched on
     /// the `llm-images` handler type.
-    pub register_llm_images:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    register_llm_images: RegisterNameFn,
     /// Declarative LLM connection template (`LlmProviderDefinition` JSON).
-    pub register_llm_provider_definition:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, definition_json: *const c_char) -> i32>,
+    register_llm_provider_definition: RegisterJsonFn,
     /// Declarative workflow (`WorkflowTemplate` JSON, null-terminated).
-    pub register_workflow:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, workflow_json: *const c_char) -> i32>,
+    register_workflow: RegisterJsonFn,
     /// Declarative prompt (`Template` JSON, null-terminated).
-    pub register_prompt:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, prompt_json: *const c_char) -> i32>,
+    register_prompt: RegisterJsonFn,
     /// Declarative fragment (`SystemPromptFragment` JSON, null-terminated).
-    pub register_fragment:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, fragment_json: *const c_char) -> i32>,
+    register_fragment: RegisterJsonFn,
     /// Declarative agent template (`AgentTemplate` JSON, null-terminated).
-    pub register_agent_template:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, agent_json: *const c_char) -> i32>,
+    register_agent_template: RegisterJsonFn,
     /// Declarative node template (`NodeTemplate` JSON, null-terminated).
-    pub register_node_template:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, node_json: *const c_char) -> i32>,
+    register_node_template: RegisterJsonFn,
     /// Declarative trigger (`TriggerTemplate` JSON, null-terminated).
-    pub register_trigger:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, trigger_json: *const c_char) -> i32>,
+    register_trigger: RegisterJsonFn,
     /// Full-text analyzer under `name`; dispatched on `text-analyzer`.
-    pub register_text_analyzer:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    register_text_analyzer: RegisterNameFn,
     /// Vector encoding under `name`; dispatched on `vector-encoding`.
-    pub register_vector_encoding:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    register_vector_encoding: RegisterNameFn,
     /// Ingest metadata enrichment under `name`; dispatched on `metadata-extractor`.
-    pub register_metadata_extractor:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    register_metadata_extractor: RegisterNameFn,
     /// Semantic chunk splitting under `name`; dispatched on `chunk-splitter`.
-    pub register_chunk_splitter:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    register_chunk_splitter: RegisterNameFn,
     /// Semantic route selection under `name`; dispatched on `route-selector`.
-    pub register_route_selector:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    register_route_selector: RegisterNameFn,
     /// Diversity postprocessing under `name`; dispatched on `postprocessor`.
-    pub register_postprocessor:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    register_postprocessor: RegisterNameFn,
     /// Answer scoring under `name`; dispatched on `eval-judge`.
-    pub register_eval_judge:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    register_eval_judge: RegisterNameFn,
     /// Sync hook handler under `name`; dispatched on `hook`.
-    pub register_hook_handler:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, name: *const c_char) -> i32>,
+    register_hook_handler: RegisterNameFn,
     /// Declarative external integration backend (`PluginIntegrationBackend`
-    /// JSON, null-terminated). Appended after the hook channel so plugins
-    /// built against the older header keep working: they simply never read
-    /// this slot.
-    pub register_integration_backend:
-        Option<extern "C" fn(ctx: *mut std::ffi::c_void, backend_json: *const c_char) -> i32>,
+    /// JSON, null-terminated).
+    register_integration_backend: RegisterJsonFn,
+    /// Declarative UI slot contribution (`PluginSlotContribution` JSON,
+    /// null-terminated).
+    register_ui_slot: RegisterJsonFn,
+    /// Declarative persistent directory policy (JSON, null-terminated).
+    register_workspace_directory: RegisterJsonFn,
 }
 
 /// Host dispatch function: calls a registered handler by type and name.

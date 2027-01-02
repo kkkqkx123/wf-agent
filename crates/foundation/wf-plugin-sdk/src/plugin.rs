@@ -18,7 +18,7 @@ use crate::manifest::PluginManifest;
 use crate::native::{ContributionRegistrarC, PluginContextC, WF_ABI_VERSION_V1};
 use crate::{
     PluginCliCommand, PluginCompletionSource, PluginIntegrationBackend, PluginMarkdownRule,
-    PluginSettingField, PluginToolSummary,
+    PluginSettingField, PluginSlotContribution, PluginToolSummary,
 };
 
 /// Author-side registration handle passed to [`WfNativePlugin::register`].
@@ -226,6 +226,17 @@ impl NativeRegistrar {
         if let Ok(json) = serde_json::to_string(rule) {
             self.record("markdown-transformer", &json);
         }
+    }
+
+    /// Register a declarative UI slot contribution; the host renders its
+    /// declared rows inside the named slot.
+    pub fn register_ui_slot(&self, slot: &PluginSlotContribution) {
+        self.record_json("ui-slot", &serde_json::to_value(slot).unwrap_or_default());
+    }
+
+    /// Register a declarative persistent directory policy as generic JSON.
+    pub fn register_workspace_directory(&self, declaration: &serde_json::Value) {
+        self.record_json("workspace-directory", declaration);
     }
 
     /// All recorded contributions in registration order.
@@ -487,6 +498,10 @@ pub mod __private {
                 "integration-backend" => {
                     host.register_integration_backend.map(|f| f(ctx, first_ptr))
                 }
+                "ui-slot" => host.register_ui_slot.map(|f| f(ctx, first_ptr)),
+                "workspace-directory" => host
+                    .register_workspace_directory
+                    .map(|f| f(ctx, first_ptr)),
                 _ => None,
             };
             if matches!(ok, Some(code) if code != 0) {
@@ -919,28 +934,76 @@ mod tests {
         assert_eq!(recorded[0].first, "claude-subscription");
     }
 
+    /// Extract the callback field names from the header's registrar struct
+    /// block, in source order.
+    fn header_registrar_callbacks(header: &str) -> Vec<String> {
+        let start = header
+            .find("typedef struct WfContributionRegistrar {")
+            .expect("header carries the registrar struct");
+        let rest = &header[start..];
+        let end = rest
+            .find("} WfContributionRegistrar;")
+            .expect("registrar struct terminator");
+        let body = &rest[..end];
+        let mut names = Vec::new();
+        for line in body.lines() {
+            let Some(open) = line.find("(*") else { continue };
+            let after = &line[open + 2..];
+            let Some(close) = after.find(')') else { continue };
+            let name = &after[..close];
+            if !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                names.push(name.to_string());
+            }
+        }
+        names
+    }
+
     #[test]
-    fn header_mirror_covers_new_registrar_symbols() {
+    fn registrar_records_ui_slot_and_workspace_directory() {
+        let registrar = NativeRegistrar::new();
+        registrar.register_ui_slot(&PluginSlotContribution {
+            id: "demo.panel".into(),
+            slot: "sidebar".into(),
+            order: 1,
+            rows: vec![],
+        });
+        registrar.register_workspace_directory(&json!({"path": "cache", "mode": "read"}));
+        let recorded = registrar.recorded();
+        assert_eq!(recorded.len(), 2);
+        assert_eq!(recorded[0].kind, "ui-slot");
+        assert!(recorded[0].first.contains("demo.panel"));
+        assert_eq!(recorded[1].kind, "workspace-directory");
+        assert!(recorded[1].first.contains("path"));
+    }
+
+    #[test]
+    fn header_mirror_matches_registrar_field_order() {
         let header = include_str!("../c-api/wf_plugin.h");
+        let header_names = header_registrar_callbacks(header);
+        let rust_names: Vec<String> = crate::native::CONTRIBUTION_REGISTRAR_CALLBACKS
+            .iter()
+            .map(|name| (*name).to_string())
+            .collect();
+        assert!(
+            !rust_names.is_empty(),
+            "registrar field list must not be empty"
+        );
+        assert_eq!(
+            header_names, rust_names,
+            "C header registrar callbacks must match ContributionRegistrarC in count and order"
+        );
         for symbol in [
-            "register_llm_images",
-            "register_llm_provider_definition",
-            "register_workflow",
-            "register_prompt",
-            "register_fragment",
-            "register_agent_template",
-            "register_node_template",
-            "register_trigger",
-            "register_text_analyzer",
-            "register_vector_encoding",
-            "register_metadata_extractor",
-            "register_chunk_splitter",
-            "register_route_selector",
-            "register_postprocessor",
-            "register_eval_judge",
-            "register_hook_handler",
-            "register_integration_backend",
+            "WfPluginContext",
             "WfContributionRegistrar",
+            "WF_ABI_VERSION_V1",
+            "wf_plugin_supported_abi_versions",
+            "wf_plugin_get_manifest",
+            "wf_plugin_on_load",
+            "wf_plugin_on_activate",
+            "wf_plugin_on_deactivate",
+            "wf_plugin_on_unload",
+            "wf_plugin_on_config_change",
+            "wf_plugin_register_contributions",
             "wf_plugin_dispatch_handler",
         ] {
             assert!(header.contains(symbol), "header missing {symbol}");

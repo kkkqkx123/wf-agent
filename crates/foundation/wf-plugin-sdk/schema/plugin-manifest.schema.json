@@ -1,0 +1,1208 @@
+{
+  "$defs": {
+    "LuaConfig": {
+      "description": "Execution limits for `Lua` plugins.\n\nEvery field is optional; the host falls back to engine-global defaults\nand then to conservative built-ins when a field is absent. Limits never\nfail loading: `timeout_ms: Some(0)` disables the hook deadline (the\nouter guard still applies), and `memory_limit_kb: Some(0)` falls back\nto the built-in default because memory has no outer backstop.",
+      "properties": {
+        "memory_limit_kb": {
+          "default": null,
+          "description": "Interpreter memory cap in KiB. Defaults to\n`LUA_DEFAULT_MEMORY_LIMIT_KB`; `Some(0)` falls back to that default.",
+          "format": "uint",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "default": null,
+          "description": "Per-call wall-clock timeout in ms enforced via the interpreter hook.\nDefaults to `LUA_DEFAULT_TIMEOUT_MS`; `Some(0)` disables the hook\ndeadline.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "PluginCliCommand": {
+      "description": "One user-facing command contributed by a plugin: slash entry, palette\nrow and help line share this definition. The plugin id owns the\nnamespace: two plugins registering one id is a conflict, never an\noverride. Execution dispatch stays server-side; the CLI resolves the\nname and routes arguments through the host command protocol.",
+      "properties": {
+        "description": {
+          "description": "One-line description for palette filtering and help.",
+          "type": "string"
+        },
+        "group": {
+          "description": "Palette group and help section.",
+          "type": "string"
+        },
+        "id": {
+          "description": "Stable command id (`<plugin>.<verb>`); doubles as the registry key.",
+          "type": "string"
+        },
+        "key_binding": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginKeyBinding"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Real key binding the host installs by command id; absent means the\nplugin declares no key. Distinct from the display-only `key_hint`."
+        },
+        "key_hint": {
+          "description": "Display-only default key hint (`\"ctrl+k\"`); the host keymap wins\nand launcher-owned keys are never granted through this field.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "palette": {
+          "default": true,
+          "description": "Whether the command appears in the command palette.",
+          "type": "boolean"
+        },
+        "slash_aliases": {
+          "default": [],
+          "description": "Extra slash spellings, all without the leading slash.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "slash_argument": {
+          "default": "",
+          "description": "Argument syntax shown in help (`\"\"` when the command takes none).",
+          "type": "string"
+        },
+        "slash_name": {
+          "description": "Slash name without the leading slash (`None` hides the slash entry\nwhile keeping the palette row).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "description": "Short display title for palette rows and help.",
+          "type": "string"
+        },
+        "when": {
+          "$ref": "#/$defs/PluginCliCondition",
+          "default": {
+            "hide_when_overlay": false,
+            "require_connected": false,
+            "roles": [],
+            "screens": []
+          },
+          "description": "Applicability condition evaluated by the host."
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "group",
+        "description"
+      ],
+      "type": "object"
+    },
+    "PluginCliCondition": {
+      "description": "Applicability condition for a CLI command. Every listed screen or role\nadmits the command; empty lists admit everywhere. The host evaluates\nthe conjunction; unknown future fields must be ignored, never assumed.",
+      "properties": {
+        "hide_when_overlay": {
+          "default": false,
+          "description": "Hide the command while any overlay or modal is open.",
+          "type": "boolean"
+        },
+        "require_connected": {
+          "default": false,
+          "description": "Only offer the command while connected to the server.",
+          "type": "boolean"
+        },
+        "roles": {
+          "default": [],
+          "description": "Identity roles admitting the command (`owner`, `guest`; empty\nmeans every role).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "screens": {
+          "default": [],
+          "description": "Screen names admitting the command (empty means every screen).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "type": "object"
+    },
+    "PluginCompletionItem": {
+      "description": "One completion source contributed by a plugin: a set of trigger\ncharacters plus the static items offered under them. The host tries\nsources in registration order and shows the first hit; dynamic\nproviders re-register on change instead of holding callbacks.",
+      "properties": {
+        "description": {
+          "description": "One-line description shown beside the label.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "description": "Display label (defaults to the value in the host).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "description": "Text inserted on accept.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ],
+      "type": "object"
+    },
+    "PluginCompletionSource": {
+      "description": "Static completion source; `id` is the registry key.",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "default": [],
+          "description": "Items offered while the trigger is active.",
+          "items": {
+            "$ref": "#/$defs/PluginCompletionItem"
+          },
+          "type": "array"
+        },
+        "trigger_chars": {
+          "description": "Trigger characters activating this source (`#`, `@`, `/`).",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "trigger_chars"
+      ],
+      "type": "object"
+    },
+    "PluginIntegrationBackend": {
+      "description": "One shared external capability contributed by a plugin.",
+      "properties": {
+        "allowed_tools": {
+          "default": [],
+          "description": "Tool allowlist intersected with the discovered catalogue.\nEmpty means the whole catalogue. Entries name full tool ids.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "description": {
+          "description": "Human-readable summary for status surfaces.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "Backend name; doubles as the registry key and the fallback tool\nprefix (`\"{name}_\"`).",
+          "type": "string"
+        },
+        "risk_level": {
+          "description": "Default risk for tools that carry none (`read_only` / `write` /\n`execute`). Unknown levels fail closed to `execute` at the bridge.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "timeout_ms": {
+          "default": 30000,
+          "description": "Per-call overall timeout in milliseconds.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tool_prefix": {
+          "default": "",
+          "description": "Prefix namespacing this backend's tools away from host tool ids.\nEmpty falls back to `\"{name}_\"` via [`Self::effective_prefix`].",
+          "type": "string"
+        },
+        "transport": {
+          "$ref": "#/$defs/PluginIntegrationTransport",
+          "description": "How the capability is reached."
+        }
+      },
+      "required": [
+        "name",
+        "transport"
+      ],
+      "type": "object"
+    },
+    "PluginIntegrationTransport": {
+      "description": "Where one integration backend is reached.",
+      "oneOf": [
+        {
+          "description": "Spawn a subprocess per call. The host owns supervision and\ntimeouts; the guest never manages the process directly.",
+          "properties": {
+            "args": {
+              "default": [],
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "command": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "subprocess",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "command"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Talk to an already reachable HTTP endpoint.",
+          "properties": {
+            "kind": {
+              "const": "endpoint",
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PluginKeyBinding": {
+      "description": "A real key binding a plugin declares for one of its commands. Unlike the\ndisplay-only `key_hint`, the host installs this into the keymap override\nlayer by command id. Modifiers are lowercase and the base key is either\na named key (`enter`, `esc`, ...) or a single character; the host parses\nthe chord string and rejects anything it cannot route.",
+      "properties": {
+        "context": {
+          "description": "Keymap context name; absent or `global` targets the global layer.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "key": {
+          "description": "Chord description such as `ctrl+k`, `alt+shift+s` or a single `g`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "PluginLlmProviderDefinition": {
+      "description": "Declarative LLM connection template in the plugin manifest.\n\nMirrors `wf_types::llm::LlmProviderDefinition` without depending on\n`wf-types`: the host converts each entry at sync time.",
+      "properties": {
+        "api_version": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "auth": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginProviderAuthRef"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Authentication declaration binding this provider to a registered\nauth implementation (built-in id or the plugin's own `llm-auth`\ncontribution). Absent means static key authentication."
+        },
+        "base_url": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "compat": {
+          "default": null,
+          "description": "Optional provider compatibility opinions, mirrored as JSON for host\nvalidation. Absent keeps the codec defaults."
+        },
+        "default_headers": {
+          "additionalProperties": true,
+          "default": null,
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "description": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "env": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": null,
+          "description": "Optional per-provider environment overlay shadowing the process\nenvironment during auth resolution.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "format": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "identity": {
+          "default": null,
+          "description": "Optional client identity headers, mirrored as JSON for host\nvalidation."
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "default": null,
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "model_discovery": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/PluginModelDiscovery"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "no_proxy": {
+          "default": null,
+          "description": "Hosts that bypass `proxy`.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "proxy": {
+          "default": null,
+          "description": "Optional proxy URL (http/https/socks5) applied to the HTTP client.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "rate_limit": {
+          "default": null,
+          "description": "Optional rate-limit policy, mirrored as JSON for host validation."
+        },
+        "transport": {
+          "default": null,
+          "description": "Optional connection-level HTTP transport tuning, mirrored as JSON\nfor host validation."
+        }
+      },
+      "required": [
+        "id",
+        "format"
+      ],
+      "type": "object"
+    },
+    "PluginMarkdownRule": {
+      "description": "One literal Markdown rewrite applied to transcript surfaces before the\nhost renders. Rules run in registration order; each sees the previous\nrule's output. Literal replacement only, so a rule can never diverge\ninto backtracking or capture-group surprises.",
+      "properties": {
+        "id": {
+          "description": "Rule id; doubles as the registry key.",
+          "type": "string"
+        },
+        "pattern": {
+          "description": "Literal text to replace (never empty, never a pattern).",
+          "type": "string"
+        },
+        "replacement": {
+          "default": "",
+          "description": "Replacement text.",
+          "type": "string"
+        },
+        "surfaces": {
+          "default": [],
+          "description": "Surfaces the rule runs on (`user`, `assistant`, `thinking`,\n`custom`, `summary`); empty means every surface.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "pattern"
+      ],
+      "type": "object"
+    },
+    "PluginModelDiscovery": {
+      "description": "Model discovery description in the plugin manifest.",
+      "oneOf": [
+        {
+          "properties": {
+            "json_path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "models_endpoint",
+              "type": "string"
+            },
+            "path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "headers": {
+              "additionalProperties": true,
+              "default": null,
+              "type": [
+                "object",
+                "null"
+              ]
+            },
+            "json_path": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "kind": {
+              "const": "custom_endpoint",
+              "type": "string"
+            },
+            "method": {
+              "default": null,
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "url"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "static_list",
+              "type": "string"
+            },
+            "models": {
+              "items": {
+                "$ref": "#/$defs/PluginModelInfo"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "kind",
+            "models"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "kind": {
+              "const": "disabled",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PluginModelInfo": {
+      "description": "Model entry in a manifest static list.",
+      "properties": {
+        "context_window_size": {
+          "default": null,
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "id": {
+          "type": "string"
+        },
+        "metadata": {
+          "additionalProperties": true,
+          "default": null,
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "name": {
+          "default": null,
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id"
+      ],
+      "type": "object"
+    },
+    "PluginPermission": {
+      "description": "Declared capability a plugin may touch. Enforcement differs by backend:\nwasm guests get runtime capability enforcement (WASI grants), while lua\nand native declarations are admission and audit input only (blocklist\nmatching plus sandbox library removal for lua, nothing at runtime for\nnative). Never read a permission as a cross-backend security boundary.",
+      "oneOf": [
+        {
+          "enum": [
+            "filesystem",
+            "network",
+            "shell",
+            "environment",
+            "llm"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "llm_codec",
+          "description": "Register a low-level LLM wire-format codec (`llm-provider`\ncontribution). Subdivides the coarse `llm` permission so a plugin\nthat only contributes prompts cannot register formats.",
+          "type": "string"
+        },
+        {
+          "const": "llm_auth",
+          "description": "Contribute a provider authentication implementation (`llm-auth`\ncontribution: login / refresh / resolve). Implies network access to\nthe provider's OAuth endpoints; credentials are persisted by the\nhost's credential store, never by the plugin itself.",
+          "type": "string"
+        },
+        {
+          "const": "llm_images",
+          "description": "Contribute an image generation implementation (`llm-images`\ncontribution: `generate_images`). Like `llm-auth`, implementations\nthat hit the network must run on the native backend; Lua/Wasm\nsandboxes have no HTTP and can only serve deterministic test doubles.",
+          "type": "string"
+        },
+        {
+          "const": "llm_discovery",
+          "description": "Perform LLM model discovery over the network for a contributed\nprovider (default models endpoint or custom endpoint). Subdivides\n`network` so discovery can be granted without general socket access.",
+          "type": "string"
+        },
+        {
+          "const": "tool",
+          "description": "Contribute declarative tool definitions (`tool` contribution).",
+          "type": "string"
+        },
+        {
+          "const": "tool_description",
+          "description": "Contribute tool descriptions (`tool-description` contribution).",
+          "type": "string"
+        },
+        {
+          "const": "compaction",
+          "description": "Receive the compression signal as a synchronous hook. Compaction\nengines are registered process-internally and are not part of any\nplugin ABI; this permission only gates the hook signal, because\ncompression decides what the model is allowed to see, so operators\ncan refuse it through the permission blocklist without touching\nother capabilities.",
+          "type": "string"
+        },
+        {
+          "const": "chat_gate",
+          "description": "Register a handler at a chat session gate hook (turn, title or\nrecap generation). This subdivides gate admission the same way\n`compaction` does: those handlers can deny user-visible session\nsteps, so operators can refuse them through the permission\nblocklist without touching other capabilities.",
+          "type": "string"
+        },
+        {
+          "const": "vector_encoding",
+          "description": "Contribute text analysis and vector encodings (`text-analyzer` and\n`vector-encoding` contributions: tokenizers, sparse and\nmulti-vector encoders). Pure computation only, no network access.",
+          "type": "string"
+        },
+        {
+          "const": "cli_ui",
+          "description": "Contribute declarative CLI surface (`cli-command`,\n`completion-provider`, `setting-field`, `tool-summary` and\n`markdown-transformer` contributions). Declarative only: the host\nrenders every contribution, sandboxed backends never construct UI.",
+          "type": "string"
+        },
+        {
+          "const": "cli_dialog",
+          "description": "Request host-mediated dialogs (confirm / select / text input).\nThe host presents the prompt with its own widgets and returns the\nanswer; the plugin never touches the terminal directly.",
+          "type": "string"
+        },
+        {
+          "const": "integration",
+          "description": "Contribute external integration backends (`integration-backend`\ncontributions: one shared subprocess or endpoint plus the tool\nprefix exposed for it). Subdivides `network` and `shell` so an\noperator can grant one external tool set without opening general\nsocket or process access.",
+          "type": "string"
+        }
+      ]
+    },
+    "PluginProviderAuthRef": {
+      "description": "Manifest-side reference from a provider definition to a registered auth\nimplementation. Mirrors `wf_types::llm::ProviderAuthRef`; maps stay\ngeneric JSON so this crate keeps no dependency on `wf-types`.",
+      "properties": {
+        "is_subscription": {
+          "default": null,
+          "description": "True when access through this provider is subscription-backed.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "method": {
+          "default": null,
+          "description": "Authentication method the declaration expects (`api_key` / `oauth`).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "params": {
+          "additionalProperties": true,
+          "default": null,
+          "description": "Provider-specific auth parameters (endpoints, client id, scopes,\nflow). Never carries secrets; passed to the named implementation\nverbatim at login time.",
+          "type": [
+            "object",
+            "null"
+          ]
+        },
+        "provider": {
+          "description": "Name of the registered auth implementation (built-in id or plugin\ncontribution name).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider"
+      ],
+      "type": "object"
+    },
+    "PluginSettingField": {
+      "description": "One settings row contributed by a plugin. Values live under the\nvisitor's `plugins.<plugin>.<key>` namespace; changing one redraws\nevery settings card through the host, never through plugin code.",
+      "properties": {
+        "fallback": {
+          "description": "Value used when nothing is stored.",
+          "type": "string"
+        },
+        "key": {
+          "description": "Dotted key (`<plugin>.<name>`); doubles as the registry key.",
+          "type": "string"
+        },
+        "label": {
+          "description": "Display label for the settings row.",
+          "type": "string"
+        },
+        "values": {
+          "default": [],
+          "description": "Allowed values; empty means free-form text.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "fallback"
+      ],
+      "type": "object"
+    },
+    "PluginSlotContribution": {
+      "description": "A plugin's declarative content for one named UI slot.\n\nMirrors the snapshot wire shape field for field. Activation registers\n`rows` into `slot` at `order`; deactivation removes exactly this `id`.",
+      "properties": {
+        "id": {
+          "description": "Stable registry key (`<plugin>.<name>`).",
+          "type": "string"
+        },
+        "order": {
+          "default": 0,
+          "description": "Stacking order within the slot.",
+          "format": "int32",
+          "type": "integer"
+        },
+        "rows": {
+          "default": [],
+          "description": "Structured rows the host renders top to bottom.",
+          "items": {
+            "$ref": "#/$defs/PluginSlotRow"
+          },
+          "type": "array"
+        },
+        "slot": {
+          "description": "Slot name the host renders into (e.g. `sidebar`).",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "slot"
+      ],
+      "type": "object"
+    },
+    "PluginSlotRow": {
+      "description": "One structured row in a declarative UI slot contribution.\n\nRows are literal text the host renders; the plugin never supplies a\ndrawing callback, so a sandboxed plugin gains no rendering surface.",
+      "oneOf": [
+        {
+          "description": "Heading row.",
+          "properties": {
+            "kind": {
+              "const": "title",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Label followed by a value.",
+          "properties": {
+            "key": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "key_value",
+              "type": "string"
+            },
+            "value": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "key",
+            "value"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Deterministic progress row; `percent` is clamped to `0..=100` by the host.",
+          "properties": {
+            "kind": {
+              "const": "progress",
+              "type": "string"
+            },
+            "label": {
+              "type": "string"
+            },
+            "percent": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "label",
+            "percent"
+          ],
+          "type": "object"
+        },
+        {
+          "description": "Icon glyph followed by a text label.",
+          "properties": {
+            "icon": {
+              "type": "string"
+            },
+            "kind": {
+              "const": "icon_text",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "icon",
+            "text"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "PluginToolSummary": {
+      "description": "Declarative tool-call and tool-result summaries for one tool. The host\nsubstitutes `{args}` (compact argument text) and `{result}` (truncated\nresult text) into the templates and renders the outcome with the\ntheme; unknown placeholders stay verbatim so typos stay visible.",
+      "properties": {
+        "call_template": {
+          "default": "",
+          "description": "Template for the pending/running call line.",
+          "type": "string"
+        },
+        "result_template": {
+          "default": "",
+          "description": "Template for the settled result line.",
+          "type": "string"
+        },
+        "tool_name": {
+          "description": "Tool name this summary renders; doubles as the registry key.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tool_name"
+      ],
+      "type": "object"
+    },
+    "PluginType": {
+      "enum": [
+        "lua",
+        "native",
+        "wasm"
+      ],
+      "type": "string"
+    },
+    "WasmConfig": {
+      "description": "Execution limits and WASI capability grants for `Wasm` plugins.\n\nEvery field is optional; the host falls back to engine-global defaults\nand then to conservative built-ins when a field is absent. Limits never\nfail loading: `call_timeout_ms: Some(0)` disables the epoch deadline,\n`memory_max_mb` and `max_module_bytes` of `Some(0)` fall back to their\nbuilt-ins, and an over-large `store_pool_size` is clamped.\nCapabilities not granted here stay disabled.",
+      "properties": {
+        "allow_network": {
+          "default": null,
+          "description": "Whether guest network access is allowed. Always denied in this\nphase: setting it to `true` fails plugin loading with a clear\nerror, so manifests must leave it absent or `false`. Even with the\n`network` permission present the host grants no socket access.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "allowed_dirs": {
+          "default": null,
+          "description": "Host directories preopened for the guest. Requires the `filesystem`\npermission; empty means no filesystem access.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "allowed_env_prefixes": {
+          "default": null,
+          "description": "Environment variable name prefixes visible to the guest. Requires\nthe `environment` permission; empty means a minimal environment.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "allowed_write_dirs": {
+          "default": null,
+          "description": "Host directories preopened with write access. Requires the\n`filesystem` permission; a directory listed here is readable and\nwritable even when it also appears in `allowed_dirs`. Empty means\nthe guest cannot write to the host filesystem.",
+          "items": {
+            "type": "string"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "call_timeout_ms": {
+          "default": null,
+          "description": "Per-call wall-clock timeout in ms enforced via epoch interruption.\n`None` falls back to the engine guard timeout; `Some(0)` disables\nthe epoch deadline.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "fuel_limit": {
+          "default": null,
+          "description": "Fuel budget per guest call. Defaults to `WASM_DEFAULT_FUEL_LIMIT`.\n`0` disables metering.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_module_bytes": {
+          "default": null,
+          "description": "Maximum accepted `.wasm` module size in bytes.\nDefaults to `WASM_DEFAULT_MAX_MODULE_BYTES`; `Some(0)` falls back\nto that default.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "memory_max_mb": {
+          "default": null,
+          "description": "Linear-memory cap in MiB. Defaults to `WASM_DEFAULT_MEMORY_MAX_MB`;\n`Some(0)` falls back to that default.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "store_pool_size": {
+          "default": null,
+          "description": "Number of idle guest sessions retained for reuse. `None` or `0`\ndisables pooling: every call builds a fresh store. Pooling only\ntakes effect when the guest exports `wf_heap_reset`.",
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "properties": {
+    "cli_commands": {
+      "default": [],
+      "description": "Inline declarative CLI commands. Honored by the engine on\nactivation exactly like programmatic `cli-command` registrations\n(same validation, same conflict policy) and read directly by the\nTUI local loader, so one declaration serves both the server\nsnapshot and machine-local plugins without running any code.",
+      "items": {
+        "$ref": "#/$defs/PluginCliCommand"
+      },
+      "type": "array"
+    },
+    "completion_sources": {
+      "default": [],
+      "description": "Inline declarative completion sources (same dual path as commands).",
+      "items": {
+        "$ref": "#/$defs/PluginCompletionSource"
+      },
+      "type": "array"
+    },
+    "config": {
+      "default": null
+    },
+    "config_schema": {
+      "default": null,
+      "description": "Optional JSON Schema (Draft 2020-12 subset: `type: object`, `required`,\n`properties.<k>.type`) describing the plugin's `config` payload. When\npresent the host validates configs against it; absent means free-form."
+    },
+    "contributions": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "dependencies": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "entry_point": {
+      "type": "string"
+    },
+    "hooks": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": null,
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "id": {
+      "type": "string"
+    },
+    "integration_backends": {
+      "default": [],
+      "description": "Declarative external integration backends. Each entry names one\nshared subprocess or endpoint plus the tool prefix exposed for it.\nSynced into the contribution manager on activation exactly like\nmanifest tools (same validation, same conflict policy); the\n`integration` permission gates the whole list.",
+      "items": {
+        "$ref": "#/$defs/PluginIntegrationBackend"
+      },
+      "type": "array"
+    },
+    "llm_providers": {
+      "default": [],
+      "description": "Declarative connection templates contributed by the plugin. Each\nentry is written into the host provider registry on activation\n(linked with the `llm-provider` codec contribution) and removed\nsymmetrically on deactivation. The shape mirrors\n`wf_types::llm::LlmProviderDefinition`; maps stay generic JSON so\nthis crate keeps no dependency on `wf-types`.",
+      "items": {
+        "$ref": "#/$defs/PluginLlmProviderDefinition"
+      },
+      "type": "array"
+    },
+    "lua": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/LuaConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Lua-only execution limits. Ignored for other types."
+    },
+    "markdown_rules": {
+      "default": [],
+      "description": "Inline declarative Markdown rewrite rules (same dual path).",
+      "items": {
+        "$ref": "#/$defs/PluginMarkdownRule"
+      },
+      "type": "array"
+    },
+    "name": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "optional_dependencies": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "default": {},
+      "type": "object"
+    },
+    "permissions": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/PluginPermission"
+      },
+      "type": "array"
+    },
+    "plugin_type": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PluginType"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "setting_fields": {
+      "default": [],
+      "description": "Inline declarative settings rows (same dual path as commands).",
+      "items": {
+        "$ref": "#/$defs/PluginSettingField"
+      },
+      "type": "array"
+    },
+    "tool_descriptions": {
+      "default": [],
+      "description": "Declarative tool descriptions\n(`wf_types::tool_description::ToolDescriptionData` JSON).",
+      "items": true,
+      "type": "array"
+    },
+    "tool_summaries": {
+      "default": [],
+      "description": "Inline declarative tool summary templates (same dual path).",
+      "items": {
+        "$ref": "#/$defs/PluginToolSummary"
+      },
+      "type": "array"
+    },
+    "tools": {
+      "default": [],
+      "description": "Declarative tool definitions (`wf_types::tool::Tool` JSON). Synced\ninto the tool registry on activation; paired with `tool_types`\nexecutors from the same plugin via the bridge convention.",
+      "items": true,
+      "type": "array"
+    },
+    "ui_slots": {
+      "default": [],
+      "description": "Inline declarative UI slot rows (same dual path). The host renders\nthe rows; a plugin never supplies a drawing callback.",
+      "items": {
+        "$ref": "#/$defs/PluginSlotContribution"
+      },
+      "type": "array"
+    },
+    "version": {
+      "type": "string"
+    },
+    "versioned_entry_points": {
+      "additionalProperties": false,
+      "default": {},
+      "description": "Version-keyed entry points for multi-version coexistence. Key is the\nABI major version; value is the entry-point path. When the host\nnegotiates a specific ABI version, it prefers the matching entry\nfrom this map and falls back to `entry_point` when absent.",
+      "patternProperties": {
+        "^\\d+$": {
+          "type": "string"
+        }
+      },
+      "type": "object"
+    },
+    "wasm": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WasmConfig"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "description": "Wasm-only execution limits and WASI grants. Ignored for other types."
+    },
+    "workspace_directories": {
+      "default": [],
+      "description": "Declarative persistent directory policies (`workspace-directory`\ncontributions). Each entry follows the host directory policy shape\n(id, root, per-channel access, checkpoint mode, conflict mode,\nnaming); the host validates it against its own upper bounds. Gated\nby the `filesystem` permission.",
+      "items": true,
+      "type": "array"
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "entry_point"
+  ],
+  "title": "PluginManifest",
+  "type": "object"
+}

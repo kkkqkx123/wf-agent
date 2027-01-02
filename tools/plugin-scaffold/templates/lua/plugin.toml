@@ -1,0 +1,11 @@
+id = "{{PLUGIN_ID}}"
+version = "0.1.0"
+entry_point = "plugin.lua"
+plugin_type = "lua"
+permissions = ["tool"]
+
+[[tools]]
+id = "echo"
+name = "echo"
+description = "Echo tool arguments back to the caller"
+tool_type = "stateless"

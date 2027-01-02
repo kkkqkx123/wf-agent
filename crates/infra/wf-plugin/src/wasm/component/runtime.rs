@@ -16,6 +16,16 @@ pub(crate) struct ComponentPluginInner {
     /// WASI grants, so every session it builds carries the same
     /// configuration.
     pub(crate) pool: ComponentSessionPool,
+    /// Latest plugin runtime configuration (from `on_load`, `on_activate`, or
+    /// `on_config_change`), attached to tool and event dispatch payloads so
+    /// guests can read it without relying on state surviving across calls.
+    pub(crate) runtime_config: std::sync::RwLock<Value>,
+}
+
+impl ComponentPluginInner {
+    pub(crate) fn remember_config(&self, config: &Value) {
+        wf_common::lock::write_ok(self.runtime_config.write()).clone_from(config);
+    }
 }
 
 pub struct ComponentPlugin {
@@ -321,6 +331,7 @@ pub(crate) async fn load_component_plugin_at(
         decl: std::sync::RwLock::new(WasmContributionDecl::default()),
         stats: stats.clone(),
         pool,
+        runtime_config: std::sync::RwLock::new(Value::Null),
     };
     let decl = fetch_component_declaration(&inner).await?;
     *wf_common::lock::write_ok(inner.decl.write()) = decl;

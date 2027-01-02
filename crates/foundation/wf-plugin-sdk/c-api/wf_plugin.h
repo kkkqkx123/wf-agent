@@ -67,7 +67,6 @@ typedef struct WfContributionRegistrar {
     int (*register_agent_template)(void *ctx, const char *agent_json);
     int (*register_node_template)(void *ctx, const char *node_json);
     int (*register_trigger)(void *ctx, const char *trigger_json);
-    int (*register_compaction_advisor)(void *ctx, const char *name);
     int (*register_text_analyzer)(void *ctx, const char *name);
     int (*register_vector_encoding)(void *ctx, const char *name);
     int (*register_metadata_extractor)(void *ctx, const char *name);
@@ -77,6 +76,8 @@ typedef struct WfContributionRegistrar {
     int (*register_eval_judge)(void *ctx, const char *name);
     int (*register_hook_handler)(void *ctx, const char *name);
     int (*register_integration_backend)(void *ctx, const char *backend_json);
+    int (*register_ui_slot)(void *ctx, const char *slot_json);
+    int (*register_workspace_directory)(void *ctx, const char *directory_json);
 } WfContributionRegistrar;
 
 /*

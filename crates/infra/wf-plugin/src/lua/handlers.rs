@@ -15,31 +15,33 @@ use crate::error::{PluginError, PluginResult};
 
 pub struct LuaNodeHandler {
     pub lua: Arc<Mutex<mlua::Lua>>,
-    pub func_key: Arc<mlua::RegistryKey>,
+    pub func_key: Arc<Mutex<mlua::RegistryKey>>,
     pub limits: super::pool::LuaExecutionLimits,
 }
 
 pub struct LuaToolExecutor {
     pub lua: Arc<Mutex<mlua::Lua>>,
-    pub func_key: Arc<mlua::RegistryKey>,
+    pub func_key: Arc<Mutex<mlua::RegistryKey>>,
     pub limits: super::pool::LuaExecutionLimits,
+    pub runtime_config: Arc<std::sync::RwLock<Value>>,
 }
 
 pub struct LuaEventHandler {
     pub lua: Arc<Mutex<mlua::Lua>>,
-    pub func_key: Arc<mlua::RegistryKey>,
+    pub func_key: Arc<Mutex<mlua::RegistryKey>>,
     pub limits: super::pool::LuaExecutionLimits,
+    pub runtime_config: Arc<std::sync::RwLock<Value>>,
 }
 
 pub struct LuaMiddlewareHandler {
     pub lua: Arc<Mutex<mlua::Lua>>,
-    pub func_key: Arc<mlua::RegistryKey>,
+    pub func_key: Arc<Mutex<mlua::RegistryKey>>,
     pub limits: super::pool::LuaExecutionLimits,
 }
 
 pub struct LuaHookHandler {
     pub lua: Arc<Mutex<mlua::Lua>>,
-    pub func_key: Arc<mlua::RegistryKey>,
+    pub func_key: Arc<Mutex<mlua::RegistryKey>>,
     pub limits: super::pool::LuaExecutionLimits,
 }
 
@@ -50,9 +52,8 @@ impl PluginHookHandler for LuaHookHandler {
         let limits = self.limits;
         let invoke = move || {
             super::bridge::with_guarded_lua(&lua, limits, |locked| {
-                let func: mlua::Function = locked
-                    .registry_value(&func_key)
-                    .map_err(|e| PluginError::LuaError(e.to_string()))?;
+                let func: mlua::Function =
+                    super::bridge::registry_function(locked, &func_key)?;
                 let arg = locked
                     .create_table()
                     .map_err(|e| PluginError::LuaError(e.to_string()))?;
@@ -91,9 +92,8 @@ impl PluginNodeHandler for LuaNodeHandler {
         let limits = self.limits;
         super::bridge::run_lua_blocking(move || {
             super::bridge::with_guarded_lua(&lua, limits, |locked| {
-                let func: mlua::Function = locked
-                    .registry_value(&func_key)
-                    .map_err(|e| PluginError::LuaError(e.to_string()))?;
+                let func: mlua::Function =
+                    super::bridge::registry_function(locked, &func_key)?;
                 let ctx_tbl = super::bridge::create_lua_handler_table(locked)?;
                 super::bridge::set_table_str(&ctx_tbl, "node_id", &ctx.node_id)?;
                 super::bridge::set_table_value(
@@ -128,16 +128,21 @@ impl PluginToolExecutor for LuaToolExecutor {
         let lua = self.lua.clone();
         let func_key = self.func_key.clone();
         let limits = self.limits;
+        let runtime_config = wf_common::lock::read_ok(self.runtime_config.read()).clone();
         super::bridge::run_lua_blocking(move || {
             super::bridge::with_guarded_lua(&lua, limits, |locked| {
-                let func: mlua::Function = locked
-                    .registry_value(&func_key)
-                    .map_err(|e| PluginError::LuaError(e.to_string()))?;
+                let func: mlua::Function =
+                    super::bridge::registry_function(locked, &func_key)?;
                 let ctx_tbl = super::bridge::create_lua_handler_table(locked)?;
                 super::bridge::set_table_value(
                     &ctx_tbl,
                     "args",
                     super::bridge::to_lua_value(locked, &ctx.args),
+                )?;
+                super::bridge::set_table_value(
+                    &ctx_tbl,
+                    "config",
+                    super::bridge::to_lua_value(locked, &runtime_config),
                 )?;
                 let result: mlua::Value = func
                     .call(ctx_tbl)
@@ -161,17 +166,22 @@ impl PluginEventHandler for LuaEventHandler {
         let lua = self.lua.clone();
         let func_key = self.func_key.clone();
         let limits = self.limits;
+        let runtime_config = wf_common::lock::read_ok(self.runtime_config.read()).clone();
         super::bridge::run_lua_blocking(move || {
             super::bridge::with_guarded_lua(&lua, limits, |locked| {
-                let func: mlua::Function = locked
-                    .registry_value(&func_key)
-                    .map_err(|e| PluginError::LuaError(e.to_string()))?;
+                let func: mlua::Function =
+                    super::bridge::registry_function(locked, &func_key)?;
                 let evt_tbl = super::bridge::create_lua_handler_table(locked)?;
                 super::bridge::set_table_str(&evt_tbl, "event_type", &event.event_type)?;
                 super::bridge::set_table_value(
                     &evt_tbl,
                     "data",
                     super::bridge::to_lua_value(locked, &event.data),
+                )?;
+                super::bridge::set_table_value(
+                    &evt_tbl,
+                    "config",
+                    super::bridge::to_lua_value(locked, &runtime_config),
                 )?;
                 func.call(evt_tbl)
                     .map_err(|e| PluginError::LuaError(e.to_string()))
@@ -199,9 +209,7 @@ impl PluginMiddlewareHandler for LuaMiddlewareHandler {
             super::bridge::arm_hook(&locked, limits)?;
             let lua = locked;
             let outcome = (|| -> PluginResult<Value> {
-                let func: mlua::Function = lua
-                    .registry_value(&func_key)
-                    .map_err(|e| PluginError::LuaError(e.to_string()))?;
+                let func: mlua::Function = super::bridge::registry_function(&lua, &func_key)?;
                 let ctx_val = super::bridge::to_lua_value(&lua, &context);
                 let incoming = context.clone();
                 let next_cell: Arc<Mutex<Option<NextFn>>> = Arc::new(Mutex::new(Some(next)));

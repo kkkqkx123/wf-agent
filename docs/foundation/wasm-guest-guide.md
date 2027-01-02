@@ -71,6 +71,9 @@ Wasm 插件有两条加载路径，宿主按二进制头部自动分流，上层
 `dispatch` 完全一致。
 
 生命周期钩子的输入为 `{"plugin_id": "...", "config": {...}}`。
+工具与事件分发的输入（`PluginToolContext` / `PluginEventData`）同样带 `config` 键，
+取值为最近一次 `on_load` / `on_activate` / `on_config_change` 收到的配置；
+从未收到时为 `null`。
 
 ---
 

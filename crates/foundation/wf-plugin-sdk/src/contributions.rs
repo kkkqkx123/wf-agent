@@ -8,6 +8,8 @@
 use async_trait::async_trait;
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "schema")]
+use schemars::JsonSchema;
 use serde_json::Value;
 
 use crate::error::PluginResult;
@@ -27,6 +29,11 @@ pub struct PluginNodeResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PluginToolContext {
     pub args: Value,
+    /// Plugin runtime configuration at dispatch time. Host adapters fill it
+    /// from the owning plugin instance; payloads that omit it deserialize
+    /// as null.
+    #[serde(default)]
+    pub config: Value,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +45,10 @@ pub struct PluginToolResult {
 pub struct PluginEventData {
     pub event_type: String,
     pub data: Value,
+    /// Plugin runtime configuration at dispatch time; payloads that omit it
+    /// deserialize as null.
+    #[serde(default)]
+    pub config: Value,
 }
 
 /// Next function type for middleware chains.
@@ -57,6 +68,7 @@ pub type NextFn = Box<dyn FnOnce(Value) -> BoxFuture<'static, PluginResult<Value
 /// Applicability condition for a CLI command. Every listed screen or role
 /// admits the command; empty lists admit everywhere. The host evaluates
 /// the conjunction; unknown future fields must be ignored, never assumed.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
 pub struct PluginCliCondition {
     /// Screen names admitting the command (empty means every screen).
@@ -79,6 +91,7 @@ pub struct PluginCliCondition {
 /// layer by command id. Modifiers are lowercase and the base key is either
 /// a named key (`enter`, `esc`, ...) or a single character; the host parses
 /// the chord string and rejects anything it cannot route.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PluginKeyBinding {
     /// Chord description such as `ctrl+k`, `alt+shift+s` or a single `g`.
@@ -152,6 +165,7 @@ fn is_named_key(value: &str) -> bool {
 /// namespace: two plugins registering one id is a conflict, never an
 /// override. Execution dispatch stays server-side; the CLI resolves the
 /// name and routes arguments through the host command protocol.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginCliCommand {
     /// Stable command id (`<plugin>.<verb>`); doubles as the registry key.
@@ -256,6 +270,7 @@ fn check_slash_spelling(id: &str, name: &str) -> Result<(), String> {
 ///
 /// Rows are literal text the host renders; the plugin never supplies a
 /// drawing callback, so a sandboxed plugin gains no rendering surface.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluginSlotRow {
@@ -273,6 +288,7 @@ pub enum PluginSlotRow {
 ///
 /// Mirrors the snapshot wire shape field for field. Activation registers
 /// `rows` into `slot` at `order`; deactivation removes exactly this `id`.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct PluginSlotContribution {
     /// Stable registry key (`<plugin>.<name>`).
@@ -324,6 +340,7 @@ impl PluginSlotContribution {
 /// characters plus the static items offered under them. The host tries
 /// sources in registration order and shows the first hit; dynamic
 /// providers re-register on change instead of holding callbacks.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginCompletionItem {
     /// Text inserted on accept.
@@ -337,6 +354,7 @@ pub struct PluginCompletionItem {
 }
 
 /// Static completion source; `id` is the registry key.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginCompletionSource {
     pub id: String,
@@ -381,6 +399,7 @@ impl PluginCompletionSource {
 /// One settings row contributed by a plugin. Values live under the
 /// visitor's `plugins.<plugin>.<key>` namespace; changing one redraws
 /// every settings card through the host, never through plugin code.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginSettingField {
     /// Dotted key (`<plugin>.<name>`); doubles as the registry key.
@@ -422,6 +441,7 @@ impl PluginSettingField {
 /// substitutes `{args}` (compact argument text) and `{result}` (truncated
 /// result text) into the templates and renders the outcome with the
 /// theme; unknown placeholders stay verbatim so typos stay visible.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginToolSummary {
     /// Tool name this summary renders; doubles as the registry key.
@@ -460,6 +480,7 @@ pub fn render_tool_summary(template: &str, args: &str, result: &str) -> String {
 /// host renders. Rules run in registration order; each sees the previous
 /// rule's output. Literal replacement only, so a rule can never diverge
 /// into backtracking or capture-group surprises.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginMarkdownRule {
     /// Rule id; doubles as the registry key.
@@ -513,6 +534,7 @@ pub fn apply_markdown_rules(text: &str, rules: &[PluginMarkdownRule]) -> String 
 // so every backend (native, Lua, Wasm) may declare it through the
 // manifest; network-backed execution stays native-gated at the bridge.
 /// Where one integration backend is reached.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum PluginIntegrationTransport {
@@ -532,6 +554,7 @@ pub enum PluginIntegrationTransport {
 pub const DEFAULT_INTEGRATION_TIMEOUT_MS: u64 = 30_000;
 
 /// One shared external capability contributed by a plugin.
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct PluginIntegrationBackend {
     /// Backend name; doubles as the registry key and the fallback tool

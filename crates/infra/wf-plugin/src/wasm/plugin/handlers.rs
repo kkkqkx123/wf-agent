@@ -33,6 +33,8 @@ impl PluginNodeHandler for WasmNodeHandler {
 #[async_trait]
 impl PluginToolExecutor for WasmToolExecutor {
     async fn execute(&self, ctx: PluginToolContext) -> PluginResult<PluginToolResult> {
+        let mut ctx = ctx;
+        ctx.config = wf_common::lock::read_ok(self.inner.runtime_config.read()).clone();
         let input = super::super::shared::encode_call_input(&ctx, "tool ctx")?;
         let output = invoke_dispatch(&self.inner, "tool", &self.type_name, &input).await?;
         super::super::shared::decode_call_output(&output, "tool result")
@@ -42,6 +44,8 @@ impl PluginToolExecutor for WasmToolExecutor {
 #[async_trait]
 impl PluginEventHandler for WasmEventHandler {
     async fn handle(&self, event: PluginEventData) -> PluginResult<()> {
+        let mut event = event;
+        event.config = wf_common::lock::read_ok(self.inner.runtime_config.read()).clone();
         let input = super::super::shared::encode_call_input(&event, "event")?;
         invoke_dispatch(&self.inner, "event", &self.event_type, &input).await?;
         Ok(())

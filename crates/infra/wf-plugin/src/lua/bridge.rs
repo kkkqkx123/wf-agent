@@ -149,6 +149,29 @@ pub fn from_lua_value(value: mlua::Value) -> Value {
     try_convert(value).unwrap_or(Value::Null)
 }
 
+/// Resolve a shared registry key to a function against the current Lua
+/// state. Handles are rebound after a state rebuild, so callers always go
+/// through this lookup instead of caching the function itself.
+pub fn registry_function(
+    lua: &mlua::Lua,
+    key: &Arc<Mutex<mlua::RegistryKey>>,
+) -> PluginResult<mlua::Function> {
+    let guard = wf_common::lock::lock_ok(key.lock());
+    lua.registry_value::<mlua::Function>(&guard)
+        .map_err(|e| PluginError::LuaError(e.to_string()))
+}
+
+/// Resolve a shared registry key to a table (codec/auth implementations)
+/// against the current Lua state.
+pub fn registry_table(
+    lua: &mlua::Lua,
+    key: &Arc<Mutex<mlua::RegistryKey>>,
+) -> PluginResult<mlua::Table> {
+    let guard = wf_common::lock::lock_ok(key.lock());
+    lua.registry_value::<mlua::Table>(&guard)
+        .map_err(|e| PluginError::LuaError(e.to_string()))
+}
+
 pub fn create_lua_handler_table(lua: &mlua::Lua) -> PluginResult<mlua::Table> {
     lua.create_table()
         .map_err(|e| PluginError::LuaError(format!("create table: {}", e)))

@@ -27,14 +27,22 @@ type MiddlewareDecl struct {
 //		node-types: list<string>,
 //		tool-types: list<string>,
 //		llm-providers: list<string>,
+//		llm-auths: list<string>,
 //		event-handlers: list<string>,
 //		middleware: list<middleware-decl>,
+//		tools: list<string>,
+//		tool-descriptions: list<string>,
+//		integration-backends: list<string>,
 //	}
 type Declaration struct {
-	_             cm.HostLayout           `json:"-"`
-	NodeTypes     cm.List[string]         `json:"node-types"`
-	ToolTypes     cm.List[string]         `json:"tool-types"`
-	LlmProviders  cm.List[string]         `json:"llm-providers"`
-	EventHandlers cm.List[string]         `json:"event-handlers"`
-	Middleware    cm.List[MiddlewareDecl] `json:"middleware"`
+	_                   cm.HostLayout           `json:"-"`
+	NodeTypes           cm.List[string]         `json:"node-types"`
+	ToolTypes           cm.List[string]         `json:"tool-types"`
+	LlmProviders        cm.List[string]         `json:"llm-providers"`
+	LlmAuths            cm.List[string]         `json:"llm-auths"`
+	EventHandlers       cm.List[string]         `json:"event-handlers"`
+	Middleware          cm.List[MiddlewareDecl] `json:"middleware"`
+	Tools               cm.List[string]         `json:"tools"`
+	ToolDescriptions    cm.List[string]         `json:"tool-descriptions"`
+	IntegrationBackends cm.List[string]         `json:"integration-backends"`
 }

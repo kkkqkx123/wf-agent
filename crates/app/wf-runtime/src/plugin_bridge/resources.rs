@@ -195,7 +195,10 @@ pub(crate) fn make_plugin_tool_handler(
         let executor = executor.clone();
         Box::pin(async move {
             executor
-                .execute(wf_plugin::PluginToolContext { args })
+                .execute(wf_plugin::PluginToolContext {
+                    args,
+                    config: serde_json::Value::Null,
+                })
                 .await
                 .map(|result| result.result)
                 .map_err(|e| wf_tools::ToolError::ExecutionFailed {

@@ -97,6 +97,7 @@ mod tests {
             decl: RwLock::new(Default::default()),
             stats,
             pool,
+            runtime_config: RwLock::new(serde_json::Value::Null),
         };
         let decl = fetch_declaration(&inner).await.expect("decl");
         *wf_common::lock::write_ok(inner.decl.write()) = decl;
@@ -131,6 +132,7 @@ mod tests {
             handler
                 .execute(PluginToolContext {
                     args: serde_json::json!({}),
+                    config: serde_json::Value::Null,
                 })
                 .await
         }
@@ -197,6 +199,7 @@ mod tests {
             decl: RwLock::new(Default::default()),
             stats,
             pool,
+            runtime_config: RwLock::new(serde_json::Value::Null),
         };
         let decl = fetch_declaration(&inner).await.expect("decl");
         *wf_common::lock::write_ok(inner.decl.write()) = decl;

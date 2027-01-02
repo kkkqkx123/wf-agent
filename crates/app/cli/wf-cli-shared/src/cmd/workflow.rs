@@ -4,6 +4,7 @@ use std::path::Path;
 use crate::args::{Cli, WorkflowSub, WorkflowVersionSub};
 use crate::cmd::render::{render_envelope, render_failure};
 use crate::connection::ClientHandle;
+use crate::edit_lease::{guarded_delete, guarded_post, guarded_put, GuardedKind, CLI_OWNER_NAME};
 use crate::error::{CliError, CliResult};
 use crate::output::OutputEnvelope;
 use wf_client::WfClient;
@@ -228,9 +229,15 @@ pub(crate) async fn run_with_client(
             let mut def = load_workflow_file(Path::new(file), format)?;
             def.id = id.clone();
             let body = serde_json::to_value(&def)?;
-            let data: serde_json::Value = client
-                .put_json(&format!("/api/v1/workflows/{id}"), &body)
-                .await?;
+            let data = guarded_put(
+                client,
+                GuardedKind::Workflow,
+                id,
+                CLI_OWNER_NAME,
+                &format!("/api/v1/workflows/{id}"),
+                &body,
+            )
+            .await?;
             render_envelope(
                 cli.output,
                 OutputEnvelope::success("workflow-update", data).with_entity(id.clone()),
@@ -250,9 +257,16 @@ pub(crate) async fn run_with_client(
                     // Workflows have no cross-resource reference check today
                     // (tool/script do server-side); `--force` is reserved for
                     // future reference integrity and CLI compatibility.
-                    let deleted: bool = client
-                        .delete_json(&format!("/api/v1/workflows/{id}"))
-                        .await?;
+                    let deleted = guarded_delete(
+                        client,
+                        GuardedKind::Workflow,
+                        id,
+                        CLI_OWNER_NAME,
+                        &format!("/api/v1/workflows/{id}"),
+                    )
+                    .await?
+                    .as_bool()
+                    .unwrap_or(false);
                     if deleted {
                         let data = serde_json::json!({"deleted": id});
                         render_envelope(
@@ -575,7 +589,7 @@ pub(crate) async fn run_with_client(
                     _ => {
                         return Err(CliError::Arguments(format!(
                             "invalid level {level}: expected patch|minor|major"
-                        )))
+                        )));
                     }
                 }
                 let changes_obj: serde_json::Value = if let Some(json) = changes {
@@ -587,12 +601,21 @@ pub(crate) async fn run_with_client(
                     "changes": changes_obj,
                     "keep_original": keep_original,
                 });
-                let new_version: String = client
-                    .post_json(
-                        &format!("/api/v1/workflows/{id}/versions/increment?level={level}"),
-                        &body,
-                    )
-                    .await?;
+                let bumped = guarded_post(
+                    client,
+                    GuardedKind::Workflow,
+                    id,
+                    CLI_OWNER_NAME,
+                    &format!("/api/v1/workflows/{id}/versions/increment?level={level}"),
+                    &body,
+                )
+                .await?;
+                let new_version = bumped
+                    .as_str()
+                    .ok_or_else(|| {
+                        CliError::Business("version bump returned no version label".to_string())
+                    })?
+                    .to_string();
                 let data = serde_json::json!({"workflowId": id, "newVersion": new_version});
                 render_envelope(
                     cli.output,
@@ -653,12 +676,15 @@ pub(crate) async fn run_with_client(
             target_version: version,
         } => {
             let body = serde_json::json!({ "version": version });
-            client
-                .post_json::<_, serde_json::Value>(
-                    &format!("/api/v1/workflows/{id}/rollback"),
-                    &body,
-                )
-                .await?;
+            guarded_post(
+                client,
+                GuardedKind::Workflow,
+                id,
+                CLI_OWNER_NAME,
+                &format!("/api/v1/workflows/{id}/rollback"),
+                &body,
+            )
+            .await?;
             let data = serde_json::json!({"workflowId": id, "rolledBackTo": version});
             render_envelope(
                 cli.output,

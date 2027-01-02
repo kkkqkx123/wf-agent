@@ -8,8 +8,9 @@
 //!
 //! - checkpoint feed (`checkpoint_only=true`): file-checkpoint domain;
 //! - execution feed (`event_types=...`): coarse execution lifecycle plus
-//!   the git and definition-lock transitions, server-filtered so the
-//!   high-frequency frame noise (LLM deltas, progress) never crosses.
+//!   agent steering/follow-up, git, workspace conflict/lock and definition
+//!   change transitions, server-filtered so the high-frequency frame noise
+//!   (LLM deltas, progress) never crosses.
 //!
 //! Pushes only invalidate; the next event-loop iteration refetches through
 //! the normal TTL-guarded path. Bursts coalesce over a short window so one
@@ -34,7 +35,7 @@ const COALESCE_WINDOW: std::time::Duration = std::time::Duration::from_millis(30
 /// Coarse execution-lifecycle types for the server-filtered execution feed.
 /// High-frequency frames (deltas, progress, heartbeats) stay out so the
 /// feed only carries transitions the screens can show.
-const EXECUTION_FEED_TYPES: &str = "WORKFLOW_EXECUTION_STARTED,WORKFLOW_EXECUTION_COMPLETED,WORKFLOW_EXECUTION_FAILED,WORKFLOW_EXECUTION_CANCELLED,WORKFLOW_EXECUTION_PAUSED,WORKFLOW_EXECUTION_RESUMED,WORKFLOW_EXECUTION_STATE_CHANGED,NODE_STARTED,NODE_COMPLETED,NODE_FAILED,NODE_SKIPPED,TOOL_CALL_STARTED,TOOL_CALL_COMPLETED,TOOL_CALL_FAILED,AGENT_STARTED,AGENT_COMPLETED,AGENT_FAILED,GIT_CHANGED,DEFINITION_LOCK_CHANGED,DEFINITION_CHANGED";
+const EXECUTION_FEED_TYPES: &str = "WORKFLOW_EXECUTION_STARTED,WORKFLOW_EXECUTION_COMPLETED,WORKFLOW_EXECUTION_FAILED,WORKFLOW_EXECUTION_CANCELLED,WORKFLOW_EXECUTION_PAUSED,WORKFLOW_EXECUTION_RESUMED,WORKFLOW_EXECUTION_STATE_CHANGED,NODE_STARTED,NODE_COMPLETED,NODE_FAILED,NODE_SKIPPED,TOOL_CALL_STARTED,TOOL_CALL_COMPLETED,TOOL_CALL_FAILED,AGENT_STARTED,AGENT_COMPLETED,AGENT_FAILED,AGENT_STEERING_INJECTED,AGENT_FOLLOWUP_QUEUED,GIT_CHANGED,DEFINITION_CHANGED,WORKSPACE_FILE_CONFLICT,WORKSPACE_LOCK_CHANGED";
 
 /// Screens that benefit from live invalidation; the event loop shortens its
 /// poll timeout while one of these is visible so updates land promptly.
@@ -205,10 +206,6 @@ fn impact_for_event(event: &wf_types::events::BaseEvent) -> FeedImpact {
             FeedImpact::of(vec![ScreenKind::Dashboard, ScreenKind::Executions], false)
         }
         T::GitChanged => FeedImpact::of(vec![ScreenKind::Git], true),
-        // The TUI has no definition-lock view; file edit sessions are
-        // unrelated to definition leases, so this transition invalidates
-        // nothing here.
-        T::DefinitionLockChanged => FeedImpact::empty(),
         T::DefinitionChanged => {
             let kind = event
                 .metadata
@@ -331,6 +328,7 @@ mod tests {
         assert_eq!(impact.screens, vec![ScreenKind::Git]);
         assert!(impact.sidebar);
 
+        // Definition lease transitions are not subscribed by the TUI.
         let impact = impact_for_event(&base_fixture(EventType::DefinitionLockChanged));
         assert!(impact.is_empty());
 
@@ -340,12 +338,33 @@ mod tests {
             vec![ScreenKind::Workflow, ScreenKind::Catalog]
         );
         assert!(!impact.sidebar);
+
+        let impact = impact_for_event(&base_fixture(EventType::WorkspaceFileConflict));
+        assert_eq!(
+            impact.screens,
+            vec![ScreenKind::Conflicts, ScreenKind::Dashboard]
+        );
+        let impact = impact_for_event(&base_fixture(EventType::WorkspaceLockChanged));
+        assert_eq!(impact.screens, vec![ScreenKind::Dashboard]);
     }
 
     #[test]
-    fn definition_changes_are_in_the_subscription_whitelist() {
-        assert!(EXECUTION_FEED_TYPES.contains("DEFINITION_CHANGED"));
-        assert!(EXECUTION_FEED_TYPES.contains("DEFINITION_LOCK_CHANGED"));
+    fn execution_feed_whitelist_matches_mapped_event_types() {
+        for expected in [
+            "DEFINITION_CHANGED",
+            "AGENT_STEERING_INJECTED",
+            "AGENT_FOLLOWUP_QUEUED",
+            "WORKSPACE_FILE_CONFLICT",
+            "WORKSPACE_LOCK_CHANGED",
+            "GIT_CHANGED",
+        ] {
+            assert!(
+                EXECUTION_FEED_TYPES.contains(expected),
+                "whitelist must carry {expected}"
+            );
+        }
+        // Lease transitions have no TUI screen mapping: never subscribe.
+        assert!(!EXECUTION_FEED_TYPES.contains("DEFINITION_LOCK_CHANGED"));
     }
 
     #[test]

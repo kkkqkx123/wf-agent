@@ -32,16 +32,24 @@ impl TuiApp {
         self.tasks.push(tokio::spawn(async move {
             let outcome = match rx.await {
                 Ok(ModalResult::Confirmed) => {
-                    match client
-                        .delete_json::<bool>(&format!("/api/v1/workflows/{id}"))
-                        .await
+                    // Definition deletes are guarded writes: take the
+                    // editing lease, present the revision precondition and
+                    // release the lease when the request settles.
+                    match wf_cli_shared::edit_lease::guarded_delete(
+                        &client,
+                        wf_cli_shared::edit_lease::GuardedKind::Workflow,
+                        &id,
+                        wf_cli_shared::edit_lease::TUI_OWNER_NAME,
+                        &format!("/api/v1/workflows/{id}"),
+                    )
+                    .await
                     {
-                        Ok(true) => {
+                        Ok(deleted) if deleted.as_bool() == Some(true) => {
                             let _ = tx.send(Feedback::Notice(format!("Deleted workflow {id}")));
                             let _ = tx.send(Feedback::Refresh(ScreenKind::Workflow));
                             let _ = tx.send(Feedback::Refresh(ScreenKind::Dashboard));
                         }
-                        Ok(false) => {
+                        Ok(_) => {
                             let _ = tx.send(Feedback::Notice(format!("Workflow {id} not found")));
                         }
                         Err(err) => {

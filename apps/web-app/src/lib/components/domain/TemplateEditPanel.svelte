@@ -51,6 +51,8 @@
 		lockHolder?: string;
 		/** Whether the current edit may write; lock-free kinds are writable. */
 		canWrite?: boolean;
+		/** Registers this panel's tab switcher with the edit controller. */
+		registerTabSwitch?: (switchTab: (tab: TemplateEditTab) => void) => () => void;
 		ontabchange: (tab: TemplateEditTab) => void;
 		onvalidate: () => void;
 		onsave: () => void;
@@ -87,6 +89,7 @@
 		layoutId = undefined,
 		lockHolder = '',
 		canWrite = true,
+		registerTabSwitch = undefined,
 		ontabchange,
 		onvalidate,
 		onsave,
@@ -132,6 +135,16 @@
 			return;
 		}
 		loadStore();
+	});
+
+	// Outer page view tabs (preview / edit / graph) delegate here while the
+	// panel is mounted, so an outer switch uses the same flush and conflict
+	// checks as the in-panel tabs instead of rebuilding the session.
+	$effect(() => {
+		if (!registerTabSwitch) return;
+		return registerTabSwitch((next) => {
+			switchTab(next);
+		});
 	});
 
 	const errorLine = $derived(syntaxError ? jsonErrorLine(editText, syntaxError) : null);

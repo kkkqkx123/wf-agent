@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use crate::fetch::fetch_for;
 use crate::overlay::Feedback;
 use crate::screens::{ScreenData, ScreenKind};
-use crate::state::{DetailCache, DetailKey, ScreenRequestKey};
+use crate::state::{CachedScreen, DetailCache, DetailKey, ScreenRequestKey};
 
 use super::TuiApp;
 
@@ -106,9 +106,6 @@ impl TuiApp {
         if !kind.has_data() {
             return;
         }
-        if self.app.screen.is_fresh(kind, data_ttl(kind)) {
-            return;
-        }
         let filter = self.app.screen.exec_filter;
         let execution_id = self
             .sessions
@@ -121,7 +118,11 @@ impl TuiApp {
             filter,
             execution_id: execution_id.clone(),
             file_timeline_path: file_timeline_path.clone(),
+            epoch: self.app.screen.epoch(kind),
         };
+        if self.app.screen.is_fresh(kind, data_ttl(kind), &key) {
+            return;
+        }
         if self.app.screen.has_inflight(kind, FETCH_TIMEOUT, &key) {
             return;
         }
@@ -349,24 +350,31 @@ impl TuiApp {
             match msg {
                 DataResult::Screen { key, result } => {
                     let kind = key.kind;
-                    let replaced = self
+                    // Accept only a result that still owns the in-flight
+                    // slot: a newer request replaced it, or the screen was
+                    // invalidated after this fetch started (which clears
+                    // the slot and bumps the epoch), so this payload is
+                    // stale and must not touch the cache.
+                    let owns_slot = self
                         .app
                         .screen
                         .inflight
                         .get(&kind)
-                        .is_some_and(|(pending, _)| *pending != key);
-                    if replaced {
-                        // A newer request owns the slot now; dropping
-                        // this result must not release the newer fetch.
+                        .is_some_and(|(pending, _)| *pending == key);
+                    if !owns_slot {
                         continue;
                     }
                     self.app.screen.inflight.remove(&kind);
                     match *result {
                         Ok((data, has_more)) => {
-                            self.app
-                                .screen
-                                .data_cache
-                                .insert(kind, (data, Instant::now()));
+                            self.app.screen.data_cache.insert(
+                                kind,
+                                CachedScreen {
+                                    key,
+                                    data,
+                                    at: Instant::now(),
+                                },
+                            );
                             self.app.screen.truncated.insert(kind, has_more);
                             if kind == ScreenKind::Settings {
                                 self.clamp_settings_scroll();

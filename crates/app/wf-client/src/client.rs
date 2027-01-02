@@ -977,6 +977,41 @@ impl WfClient {
             .map_err(|e| ClientError::Invalid(format!("request encode: {e}")))?;
         self.send(reqwest::Method::DELETE, path, Some(&body)).await
     }
+
+    /// JSON request carrying per-request headers on top of the client's
+    /// default headers, unwrapped through the same envelope reader as the
+    /// other JSON helpers. Guarded definition writes use it to present the
+    /// editing lease (`x-wf-edit-lease`) and the revision precondition
+    /// (`if-match`).
+    pub async fn request_json_with_headers<T>(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<&serde_json::Value>,
+        headers: &[(&str, String)],
+    ) -> ClientResult<T>
+    where
+        T: DeserializeOwned,
+    {
+        let verb = reqwest::Method::from_bytes(method.as_bytes())
+            .map_err(|e| ClientError::Invalid(format!("invalid HTTP method {method}: {e}")))?;
+        let url = format!("{}{}", self.config.base_url, path);
+        let mut request = self
+            .http
+            .request(verb, &url)
+            .timeout(std::time::Duration::from_secs(15));
+        for (name, value) in headers {
+            request = request.header(*name, value);
+        }
+        if let Some(body) = body {
+            request = request.json(body);
+        }
+        let resp = request
+            .send()
+            .await
+            .map_err(|e| ClientError::Http(e.to_string()))?;
+        read_envelope::<T>(resp).await
+    }
 }
 
 /// Unwrap a progenitor envelope by round-tripping through JSON so every

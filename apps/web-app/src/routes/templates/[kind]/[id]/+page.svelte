@@ -165,7 +165,7 @@
 			if (view !== 'preview') {
 				await controller.enterEdit(view === 'graph' ? 'graph' : 'json');
 			} else {
-				controller.editMode = false;
+				controller.exitEdit();
 			}
 		} catch (e) {
 			detailError = e instanceof Error ? e.message : t('page.templateDetail.loadFailed');
@@ -398,6 +398,18 @@
 					</span>
 					<Button size="sm" variant="outline" onclick={() => void controller.retryLockRelease()}>
 						{t('page.templates.retryLockRelease')}
+					</Button>
+				</div>
+			{/if}
+			{#if controller.lockAcquireBlocked}
+				<div
+					class="flex items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption"
+				>
+					<span>
+						{t('page.templates.editLockedDetail', { holder: controller.lockHolder })}
+					</span>
+					<Button size="sm" variant="outline" onclick={() => void controller.retryAcquireLock()}>
+						{t('page.templates.lockRetryAcquire')}
 					</Button>
 				</div>
 			{/if}

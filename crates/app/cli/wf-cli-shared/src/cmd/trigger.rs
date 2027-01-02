@@ -3,6 +3,7 @@
 use crate::args::{Cli, TriggerSub};
 use crate::cmd::render::{render_envelope, render_failure};
 use crate::connection::ClientHandle;
+use crate::edit_lease::{guarded_delete, GuardedKind, CLI_OWNER_NAME};
 use crate::error::{CliError, CliResult};
 use crate::output::OutputEnvelope;
 
@@ -108,9 +109,16 @@ pub async fn run(cli: &Cli, sub: &TriggerSub) -> CliResult<()> {
             )
         }
         TriggerSub::Delete { id } => {
-            let deleted: bool = client
-                .delete_json(&format!("/api/v1/templates/trigger/{id}"))
-                .await?;
+            let deleted = guarded_delete(
+                client,
+                GuardedKind::Trigger,
+                id,
+                CLI_OWNER_NAME,
+                &format!("/api/v1/templates/trigger/{id}"),
+            )
+            .await?
+            .as_bool()
+            .unwrap_or(false);
             if deleted {
                 let data = serde_json::json!({"deleted": id});
                 render_envelope(

@@ -59,6 +59,8 @@ impl EventSubscriptionOptions {
             event_type,
             EventType::CheckpointCreated
                 | EventType::CheckpointRestored
+                | EventType::CheckpointRestoreStarted
+                | EventType::CheckpointRestoreCompleted
                 | EventType::CheckpointDeleted
                 | EventType::CheckpointFailed
                 | EventType::CheckpointFileChanged
@@ -378,6 +380,16 @@ mod tests {
         )));
         assert!(options.matches(&checkpoint_event(
             EventType::CheckpointApprovalResolved,
+            None,
+            None
+        )));
+        assert!(options.matches(&checkpoint_event(
+            EventType::CheckpointRestoreStarted,
+            None,
+            None
+        )));
+        assert!(options.matches(&checkpoint_event(
+            EventType::CheckpointRestoreCompleted,
             None,
             None
         )));

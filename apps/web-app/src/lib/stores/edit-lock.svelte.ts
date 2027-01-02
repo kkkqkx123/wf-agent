@@ -68,6 +68,13 @@ export class EditLockStore {
 	get displayHolder(): string {
 		if (!this.holderId) return 'Unlocked';
 		if (this.held) return 'You hold the lock';
+		// Same tab identity without a lease token: a previous lease from this
+		// tab is still active server-side (for example a reload that landed
+		// before the release). It expires with its TTL; retrying the acquire
+		// takes over once it is gone.
+		if (this.holderId === this.clientId) {
+			return `${this.holderName || this.holderId} (this tab's previous lease)`;
+		}
 		return this.holderName || this.holderId;
 	}
 

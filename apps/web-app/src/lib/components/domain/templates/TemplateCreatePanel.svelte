@@ -51,7 +51,7 @@
 	draftBusy={controller.draftBusy}
 	saveBusy={controller.saveBusy}
 	graphRequest={controller.graphRequest}
-	ontabchange={(next) => (controller.editTab = next)}
+	ontabchange={(next) => controller.applyEditTab(next)}
 	onvalidate={() => void controller.runValidate()}
 	onsave={() => void controller.runSave()}
 	oncancel={() => void controller.backToLibrary()}

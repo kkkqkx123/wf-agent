@@ -48,16 +48,29 @@ impl Default for AppState {
 }
 
 /// Full request identity for one screen fetch: the owning screen plus
-/// every input that changes the fetched rows. A result landing with a
-/// key that no longer matches the in-flight slot is stale (the filter,
-/// the session or the timeline target changed meanwhile) and is
-/// dropped instead of overwriting fresher state.
+/// every input that changes the fetched rows, plus the screen's invalidation
+/// epoch. A result landing with a key that no longer matches the in-flight
+/// slot is stale (the filter, the session, the timeline target changed or an
+/// event invalidation bumped the epoch meanwhile) and is dropped instead of
+/// overwriting fresher state.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScreenRequestKey {
     pub kind: ScreenKind,
     pub filter: ExecStatusFilter,
     pub execution_id: Option<String>,
     pub file_timeline_path: Option<String>,
+    /// Per-screen invalidation epoch captured when the request is issued.
+    pub epoch: u64,
+}
+
+/// One cached screen payload together with the request key it answers and
+/// the instant it landed. Freshness requires both the TTL and the full key
+/// to match, so a cached list never answers a different filter or session.
+#[derive(Debug, Clone)]
+pub struct CachedScreen {
+    pub key: ScreenRequestKey,
+    pub data: ScreenData,
+    pub at: Instant,
 }
 
 /// Key identifying one cached detail pane: the owning screen, the selected
@@ -82,8 +95,11 @@ pub struct DetailCache {
 #[derive(Debug)]
 pub struct ScreenState {
     pub navigation: Screens,
-    pub data_cache: HashMap<ScreenKind, (ScreenData, Instant)>,
+    pub data_cache: HashMap<ScreenKind, CachedScreen>,
     pub inflight: HashMap<ScreenKind, (ScreenRequestKey, Instant)>,
+    /// Per-screen invalidation counter: bumped by [`ScreenState::invalidate`]
+    /// so requests issued before the invalidation can no longer match.
+    pub epochs: HashMap<ScreenKind, u64>,
     pub exec_filter: ExecStatusFilter,
     pub settings_scroll: usize,
     /// Active subview on the executions screen.
@@ -117,6 +133,7 @@ impl ScreenState {
             navigation: Screens::new(),
             data_cache: HashMap::new(),
             inflight: HashMap::new(),
+            epochs: HashMap::new(),
             exec_filter: ExecStatusFilter::All,
             settings_scroll: 0,
             exec_view: ExecView::Overview,
@@ -142,12 +159,19 @@ impl ScreenState {
         self.navigation.selected()
     }
 
-    /// Whether fresh data is cached for `kind`.
-    pub fn is_fresh(&self, kind: ScreenKind, ttl: Duration) -> bool {
+    /// Whether fresh data for exactly `key` is cached for `kind`. A cached
+    /// payload answering a different filter, session, timeline path or an
+    /// invalidated epoch never counts as fresh.
+    pub fn is_fresh(&self, kind: ScreenKind, ttl: Duration, key: &ScreenRequestKey) -> bool {
         self.data_cache
             .get(&kind)
-            .map(|(_, at)| at.elapsed() < ttl)
+            .map(|cached| cached.key == *key && cached.at.elapsed() < ttl)
             .unwrap_or(false)
+    }
+
+    /// Current invalidation epoch of `kind`, embedded into request keys.
+    pub fn epoch(&self, kind: ScreenKind) -> u64 {
+        self.epochs.get(&kind).copied().unwrap_or(0)
     }
 
     /// Whether a fetch for exactly `key` is in flight for `kind`. A
@@ -169,7 +193,7 @@ impl ScreenState {
     pub fn current_data(&self) -> ScreenData {
         self.data_cache
             .get(&self.current_kind())
-            .map(|(data, _)| data.clone())
+            .map(|cached| cached.data.clone())
             .unwrap_or(ScreenData::None)
     }
 
@@ -227,10 +251,15 @@ impl ScreenState {
         self.detail.as_ref().filter(|cached| cached.key == *key)
     }
 
-    /// Drop cached data for `kind`.
+    /// Drop cached data for `kind` and retire every in-flight fetch issued
+    /// before this point: the cache, truncation flag and inflight slot are
+    /// cleared, and bumping the epoch makes late-landing old results stale.
     pub fn invalidate(&mut self, kind: ScreenKind) {
         self.data_cache.remove(&kind);
         self.truncated.remove(&kind);
+        self.inflight.remove(&kind);
+        let entry = self.epochs.entry(kind).or_insert(0);
+        *entry = entry.wrapping_add(1);
     }
 }
 
@@ -313,15 +342,78 @@ impl Default for NoticeQueue {
 mod tests {
     use super::*;
 
+    fn screen_key(kind: ScreenKind, execution_id: Option<&str>, epoch: u64) -> ScreenRequestKey {
+        ScreenRequestKey {
+            kind,
+            filter: ExecStatusFilter::All,
+            execution_id: execution_id.map(str::to_owned),
+            file_timeline_path: None,
+            epoch,
+        }
+    }
+
     #[test]
     fn screen_state_fresh_detection() {
         let mut state = ScreenState::new();
         let ttl = Duration::from_secs(5);
-        assert!(!state.is_fresh(ScreenKind::Dashboard, ttl));
+        let key = screen_key(ScreenKind::Dashboard, None, 0);
+        assert!(!state.is_fresh(ScreenKind::Dashboard, ttl, &key));
+        state.data_cache.insert(
+            ScreenKind::Dashboard,
+            CachedScreen {
+                key: key.clone(),
+                data: ScreenData::None,
+                at: Instant::now(),
+            },
+        );
+        assert!(state.is_fresh(ScreenKind::Dashboard, ttl, &key));
+    }
+
+    #[test]
+    fn freshness_requires_the_full_request_key() {
+        let mut state = ScreenState::new();
+        let ttl = Duration::from_secs(60);
+        let key = screen_key(ScreenKind::Executions, Some("exec-a"), 0);
+        state.data_cache.insert(
+            ScreenKind::Executions,
+            CachedScreen {
+                key: key.clone(),
+                data: ScreenData::None,
+                at: Instant::now(),
+            },
+        );
+        // Same screen and TTL, different session: not fresh.
+        let other_session = screen_key(ScreenKind::Executions, Some("exec-b"), 0);
+        assert!(!state.is_fresh(ScreenKind::Executions, ttl, &other_session));
+        // Switched back to the cached session: still fresh.
+        assert!(state.is_fresh(ScreenKind::Executions, ttl, &key));
+    }
+
+    #[test]
+    fn invalidate_retires_cached_data_and_inflight_epochs() {
+        let mut state = ScreenState::new();
+        let ttl = Duration::from_secs(60);
+        let before = screen_key(ScreenKind::Catalog, None, state.epoch(ScreenKind::Catalog));
+        state.data_cache.insert(
+            ScreenKind::Catalog,
+            CachedScreen {
+                key: before.clone(),
+                data: ScreenData::None,
+                at: Instant::now(),
+            },
+        );
         state
-            .data_cache
-            .insert(ScreenKind::Dashboard, (ScreenData::None, Instant::now()));
-        assert!(state.is_fresh(ScreenKind::Dashboard, ttl));
+            .inflight
+            .insert(ScreenKind::Catalog, (before.clone(), Instant::now()));
+        state.invalidate(ScreenKind::Catalog);
+
+        assert!(!state.is_fresh(ScreenKind::Catalog, ttl, &before));
+        assert!(!state.has_inflight(ScreenKind::Catalog, ttl, &before));
+
+        // A request issued after the invalidation carries the bumped epoch.
+        let after = screen_key(ScreenKind::Catalog, None, state.epoch(ScreenKind::Catalog));
+        assert_ne!(after.epoch, before.epoch);
+        assert!(!state.is_fresh(ScreenKind::Catalog, ttl, &after));
     }
 
     #[test]

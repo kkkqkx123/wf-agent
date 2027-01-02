@@ -5,6 +5,7 @@ import type { ResolvedPathname } from '$app/types';
 import { GraphEditStore } from '#lib/graph/edit-store.svelte';
 import { EditLockStore } from '#lib/stores/edit-lock.svelte';
 import type { DefinitionWriteGuard } from '#lib/services/definitions';
+import { getDependencyImpact } from '#lib/services/dependencies';
 import type { CanvasPosition } from '#lib/graph/canvas-model';
 import { createWorkflow, deleteWorkflow, replaceWorkflow } from '#lib/services/workflows';
 import { getWorkflowLayout, saveWorkflowLayout } from '#lib/services/layout';
@@ -102,11 +103,31 @@ export class TemplateEditController {
 	/** In-flight lease acquire; save waits on it instead of racing. */
 	private acquirePromise: Promise<void> | null = null;
 
+	/** Last non-graph edit tab, restored when an outer switch returns from graph. */
+	private lastNonGraphTab: TemplateEditTab = 'json';
+
+	/** Tab switcher registered by the mounted edit panel. */
+	private tabSwitcher: ((tab: TemplateEditTab) => void) | null = null;
+
 	unsavedOpen = $state(false);
 	pendingNavUrl = $state<string | null>(null);
 
 	constructor(context: TemplateEditRouteContext) {
 		this.context = context;
+	}
+
+	/** Register the mounted edit panel's tab switch; returns an unregister callback. */
+	registerTabSwitcher(switchTab: (tab: TemplateEditTab) => void): () => void {
+		this.tabSwitcher = switchTab;
+		return () => {
+			if (this.tabSwitcher === switchTab) this.tabSwitcher = null;
+		};
+	}
+
+	/** Record the active inner edit tab; the last non-graph tab is remembered for outer switches. */
+	applyEditTab(next: TemplateEditTab): void {
+		this.editTab = next;
+		if (next !== 'graph') this.lastNonGraphTab = next;
 	}
 
 	/**
@@ -172,14 +193,24 @@ export class TemplateEditController {
 		const kind = this.kind;
 		const detail = this.detail;
 		if (!kind || !detail) return;
+		if (tab === 'graph' && kind !== 'workflow') tab = 'json';
+		// Already editing with a mounted session and lease: switch within the
+		// existing session so pending edits are flushed (or conflict-checked)
+		// instead of being discarded, and the lease is never released.
+		if (this.editMode && this.lockStore) {
+			this.switchEditTab(tab);
+			return;
+		}
 		if (this.lockStore) {
 			const previous = this.lockStore;
 			this.lockStore = null;
-			void previous.releaseAndDispose();
+			// Wait for the previous lease to be released before acquiring the
+			// next one; a same-definition re-entry would otherwise collide
+			// with the strictly exclusive server lease.
+			await previous.releaseAndDispose();
 		}
-		if (tab === 'graph' && kind !== 'workflow') tab = 'json';
 		this.editMode = true;
-		this.editTab = tab;
+		this.applyEditTab(tab);
 		this.session.load(kind, detail.raw);
 		this.formState = this.session.formSnapshot();
 		this.editText = this.session.text;
@@ -193,6 +224,24 @@ export class TemplateEditController {
 			this.consumePendingInsert();
 			this.graphRequest += 1;
 		}
+	}
+
+	/**
+	 * Switch the edit tab without rebuilding the session or the lease. The
+	 * mounted edit panel owns flushing and conflict checks, so route through
+	 * its switcher while it is registered.
+	 */
+	private switchEditTab(tab: TemplateEditTab): void {
+		if (tab === this.editTab) return;
+		if (tab === 'graph' && this.kind !== 'workflow') return;
+		if (this.tabSwitcher) {
+			this.tabSwitcher(tab);
+			return;
+		}
+		// Panel not mounted yet: record the tab and request a canvas load so
+		// the panel picks the graph tab up on mount.
+		this.applyEditTab(tab);
+		if (tab === 'graph') this.graphRequest += 1;
 	}
 
 	exitEdit(): void {
@@ -216,6 +265,31 @@ export class TemplateEditController {
 		if (!store) return;
 		const ok = await store.retryRelease();
 		if (ok && !this.editMode) this.lockStore = null;
+	}
+
+	/** True while editing without a lease and with no release error pending. */
+	get lockAcquireBlocked(): boolean {
+		const store = this.lockStore;
+		return (
+			this.editMode &&
+			store !== null &&
+			!store.held &&
+			!store.acquiring &&
+			store.currentLeaseId === null
+		);
+	}
+
+	/** Manual retry for a lease that was held by someone else when entering edit. */
+	async retryAcquireLock(): Promise<void> {
+		const store = this.lockStore;
+		if (!store || !this.editMode) return;
+		const ok = await store.acquire();
+		if (!ok && this.lockStore === store) {
+			toasts.warning(
+				t('page.templates.editLockedTitle'),
+				t('page.templates.editLockedDetail', { holder: store.displayHolder }),
+			);
+		}
 	}
 
 	/** Explicit write credential from the single edit controller lock. */
@@ -348,7 +422,7 @@ export class TemplateEditController {
 		this.editText = this.session.text;
 		this.resetEditState();
 		this.editMode = true;
-		this.editTab = 'json';
+		this.applyEditTab('json');
 		this.templateEditStore.load([], []);
 	}
 
@@ -591,6 +665,14 @@ export class TemplateEditController {
 		const kind = this.kind;
 		if (!kind || this.isNew || this.editMode) return;
 		try {
+			// Pre-check downstream dependents so a deletion the server's
+			// reference protection would refuse never reaches the write path.
+			const impact = await getDependencyImpact(kind, this.routeIdParam);
+			const blocking = impact.dependents.filter((item) => item.level === 'error').length;
+			if (blocking > 0) {
+				toasts.error(t('page.templates.deleteBlockedByDependents', { count: blocking }));
+				return;
+			}
 			await this.withTemporaryWriteGuard(async (guard) => {
 				if (kind === 'workflow') {
 					await deleteWorkflow(this.routeIdParam, guard);
@@ -617,11 +699,19 @@ export class TemplateEditController {
 			return;
 		}
 		if (this.isNew) {
-			this.editTab = 'json';
+			this.applyEditTab('json');
 			return;
 		}
 		if (!this.detail) return;
-		void this.enterEdit(next === 'graph' ? 'graph' : 'json');
+		const target: TemplateEditTab = next === 'graph' ? 'graph' : this.lastNonGraphTab;
+		// Editing already: stay in the same session and lease. The edit panel
+		// owns tab-switch flushing and conflict checks, so route through it
+		// instead of rebuilding the session from the last saved document.
+		if (this.editMode) {
+			this.switchEditTab(target);
+			return;
+		}
+		void this.enterEdit(target);
 	}
 
 	/**

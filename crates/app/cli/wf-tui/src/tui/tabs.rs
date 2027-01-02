@@ -450,8 +450,8 @@ impl TuiApp {
     /// to prune tabs whose server sessions vanished. Returns `None` when
     /// no executions snapshot is cached yet so callers prune nothing.
     pub(crate) fn live_execution_ids(&self) -> Option<std::collections::HashSet<String>> {
-        let (data, _) = self.app.screen.data_cache.get(&ScreenKind::Executions)?;
-        let crate::screens::ScreenData::Executions(rows) = data else {
+        let cached = self.app.screen.data_cache.get(&ScreenKind::Executions)?;
+        let crate::screens::ScreenData::Executions(rows) = &cached.data else {
             return None;
         };
         Some(rows.iter().map(|row| row.id.clone()).collect())

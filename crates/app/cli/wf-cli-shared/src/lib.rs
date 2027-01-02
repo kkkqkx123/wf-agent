@@ -26,6 +26,7 @@ pub mod backends;
 pub mod cmd;
 pub mod connection;
 pub mod display;
+pub mod edit_lease;
 pub mod error;
 pub mod local_plugins;
 pub mod mode;

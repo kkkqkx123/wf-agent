@@ -1,6 +1,6 @@
 <script lang="ts">
 	import TemplateEditPanel from '#lib/components/domain/TemplateEditPanel.svelte';
-	import type { TemplateKind } from '#lib/types/models';
+	import type { TemplateEditTab, TemplateKind } from '#lib/types/models';
 	import type { TemplateEditController } from '#lib/templates/template-edit-session.svelte';
 
 	interface Props {
@@ -9,6 +9,11 @@
 	}
 
 	let { kind, controller }: Props = $props();
+
+	// Stable callback so the panel registers its tab switcher once per mount
+	// instead of on every prop re-evaluation.
+	const registerTabSwitch = (switchTab: (tab: TemplateEditTab) => void) =>
+		controller.registerTabSwitcher(switchTab);
 </script>
 
 <TemplateEditPanel
@@ -31,7 +36,8 @@
 		: undefined}
 	lockHolder={controller.lockHolder}
 	canWrite={controller.canWrite}
-	ontabchange={(next) => (controller.editTab = next)}
+	{registerTabSwitch}
+	ontabchange={(next) => controller.applyEditTab(next)}
 	onvalidate={() => void controller.runValidate()}
 	onsave={() => void controller.runSave()}
 	oncancel={() => controller.exitEdit()}

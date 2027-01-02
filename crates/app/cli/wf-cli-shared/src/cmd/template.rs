@@ -3,6 +3,7 @@ use std::path::Path;
 use crate::args::{Cli, TemplateSub, TemplateVersionSub};
 use crate::cmd::render::{render_envelope, render_failure};
 use crate::connection::ClientHandle;
+use crate::edit_lease::{guarded_delete, guarded_post, GuardedKind, CLI_OWNER_NAME};
 use crate::error::{CliError, CliResult};
 use crate::output::OutputEnvelope;
 
@@ -168,9 +169,14 @@ pub async fn run(cli: &Cli, sub: &TemplateSub) -> CliResult<()> {
         }
         TemplateSub::Delete { id, kind } => match kind.to_ascii_lowercase().as_str() {
             "node" => {
-                let _: serde_json::Value = client
-                    .delete_json(&format!("/api/v1/templates/node/{id}"))
-                    .await?;
+                guarded_delete(
+                    client,
+                    GuardedKind::Node,
+                    id,
+                    CLI_OWNER_NAME,
+                    &format!("/api/v1/templates/node/{id}"),
+                )
+                .await?;
                 let data = serde_json::json!({"deleted": id, "kind": "node"});
                 render_envelope(
                     cli.output,
@@ -178,9 +184,14 @@ pub async fn run(cli: &Cli, sub: &TemplateSub) -> CliResult<()> {
                 )
             }
             "trigger" => {
-                let _: serde_json::Value = client
-                    .delete_json(&format!("/api/v1/templates/trigger/{id}"))
-                    .await?;
+                guarded_delete(
+                    client,
+                    GuardedKind::Trigger,
+                    id,
+                    CLI_OWNER_NAME,
+                    &format!("/api/v1/templates/trigger/{id}"),
+                )
+                .await?;
                 let data = serde_json::json!({"deleted": id, "kind": "trigger"});
                 render_envelope(
                     cli.output,
@@ -188,13 +199,14 @@ pub async fn run(cli: &Cli, sub: &TemplateSub) -> CliResult<()> {
                 )
             }
             "agent" => {
-                let envelope = client
-                    .generated()
-                    .handle_delete_agent_template(id)
-                    .await
-                    .map_err(wf_client::client::into_typed_client_error)?;
-                let _: serde_json::Value =
-                    wf_client::client::unwrap_generated_envelope(envelope.into_inner())?;
+                guarded_delete(
+                    client,
+                    GuardedKind::Agent,
+                    id,
+                    CLI_OWNER_NAME,
+                    &format!("/api/v1/agent-definitions/{id}"),
+                )
+                .await?;
                 let data = serde_json::json!({"deleted": id, "kind": "agent"});
                 render_envelope(
                     cli.output,
@@ -205,12 +217,15 @@ pub async fn run(cli: &Cli, sub: &TemplateSub) -> CliResult<()> {
                 // Removing a workflow from the library leaves the workflow
                 // in place: the published mark is cleared through the
                 // definition surface.
-                let _: serde_json::Value = client
-                    .post_json(
-                        &format!("/api/v1/workflows/{id}/unpublish"),
-                        &serde_json::json!({}),
-                    )
-                    .await?;
+                guarded_post(
+                    client,
+                    GuardedKind::Workflow,
+                    id,
+                    CLI_OWNER_NAME,
+                    &format!("/api/v1/workflows/{id}/unpublish"),
+                    &serde_json::json!({}),
+                )
+                .await?;
                 let data = serde_json::json!({"removed_from_library": id, "kind": "workflow"});
                 render_envelope(
                     cli.output,
@@ -249,12 +264,15 @@ pub async fn run(cli: &Cli, sub: &TemplateSub) -> CliResult<()> {
             target_version: version,
         } => {
             let body = serde_json::json!({ "version": version });
-            client
-                .post_json::<_, serde_json::Value>(
-                    &format!("/api/v1/agent-definitions/{id}/rollback"),
-                    &body,
-                )
-                .await?;
+            guarded_post(
+                client,
+                GuardedKind::Agent,
+                id,
+                CLI_OWNER_NAME,
+                &format!("/api/v1/agent-definitions/{id}/rollback"),
+                &body,
+            )
+            .await?;
             let data = serde_json::json!({"agentDefinitionId": id, "rolledBackTo": version});
             render_envelope(
                 cli.output,

@@ -350,6 +350,12 @@ pub async fn delete_workflow(ctx: &ApiContext, id: &str) -> crate::ApiResult<boo
 
     let deleted = ctx.storage.workflow.delete(id).await?;
     if deleted {
+        crate::infra::dependency::remove_dependent_index(
+            ctx,
+            crate::definition::draft::DefinitionKind::Workflow,
+            id,
+        )
+        .await;
         crate::infra::dependency::publish_resource_changed(
             ctx,
             crate::definition::draft::DefinitionKind::Workflow.as_str(),

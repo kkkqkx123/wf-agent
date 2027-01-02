@@ -34,6 +34,28 @@ pub(crate) struct DependentImpactDoc {
     pub(crate) warnings: Vec<String>,
 }
 
+/// One dependent reference location.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub(crate) struct DependentEntryDoc {
+    pub(crate) dependent_kind: String,
+    pub(crate) workflow_id: String,
+    pub(crate) workflow_name: String,
+    pub(crate) node_id: String,
+    pub(crate) field: String,
+}
+
+impl From<wf_api::DependentEntry> for DependentEntryDoc {
+    fn from(entry: wf_api::DependentEntry) -> Self {
+        Self {
+            dependent_kind: entry.dependent_kind,
+            workflow_id: entry.workflow_id,
+            workflow_name: entry.workflow_name,
+            node_id: entry.node_id,
+            field: entry.field,
+        }
+    }
+}
+
 /// Impact report returned when a definition is saved or a draft is promoted.
 #[derive(Debug, Clone, Serialize, ToSchema)]
 pub(crate) struct PromoteReportDoc {
@@ -102,7 +124,7 @@ fn parse_kind(raw: &str) -> Option<wf_api::DependencyKind> {
     path = "/api/v1/dependencies/dependents",
     tag = "system",
     params(DependencyQuery),
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Dependent reference locations", body = crate::envelope::ApiEnvelope<Vec<DependentEntryDoc>>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_dependents(
@@ -116,7 +138,11 @@ pub(crate) async fn handle_dependents(
         )));
     };
     match wf_api::find_dependents(&state.ctx, kind, &query.id).await {
-        Ok(dependents) => ok(dependents).into_response(),
+        Ok(dependents) => ok(dependents
+            .into_iter()
+            .map(DependentEntryDoc::from)
+            .collect::<Vec<_>>())
+        .into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -126,7 +152,7 @@ pub(crate) async fn handle_dependents(
     path = "/api/v1/dependencies/impact",
     tag = "system",
     params(DependencyQuery),
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Update impact report", body = crate::envelope::ApiEnvelope<PromoteReportDoc>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_impact(
@@ -140,7 +166,7 @@ pub(crate) async fn handle_impact(
         )));
     };
     match wf_api::check_update_impact(&state.ctx, kind, &query.id).await {
-        Ok(report) => ok(report).into_response(),
+        Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -149,12 +175,30 @@ pub(crate) async fn handle_impact(
     get,
     path = "/api/v1/dependencies/audit",
     tag = "system",
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Workflow audit findings", body = crate::envelope::ApiEnvelope<Vec<DependentImpactDoc>>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_audit(State(state): State<ApiState>) -> impl IntoResponse {
     match wf_api::audit_all_workflows(&state.ctx).await {
-        Ok(items) => ok(items).into_response(),
+        Ok(items) => ok(items
+            .into_iter()
+            .map(|d| DependentImpactDoc {
+                dependent_kind: d.dependent_kind,
+                workflow_id: d.workflow_id,
+                workflow_name: d.workflow_name,
+                node_id: d.node_id,
+                field: d.field,
+                level: match d.level {
+                    wf_api::infra::dependency::ImpactLevel::Pass => "pass",
+                    wf_api::infra::dependency::ImpactLevel::Warning => "warning",
+                    wf_api::infra::dependency::ImpactLevel::Error => "error",
+                }
+                .to_string(),
+                errors: d.errors,
+                warnings: d.warnings,
+            })
+            .collect::<Vec<_>>())
+        .into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -163,7 +207,7 @@ pub(crate) async fn handle_audit(State(state): State<ApiState>) -> impl IntoResp
     get,
     path = "/api/v1/system/stale",
     tag = "system",
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Stale workflow ids", body = crate::envelope::ApiEnvelope<Vec<String>>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_stale(State(state): State<ApiState>) -> impl IntoResponse {

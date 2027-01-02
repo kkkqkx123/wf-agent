@@ -9267,6 +9267,7 @@ dependencies = [
  "wf-common",
  "wf-core",
  "wf-types",
+ "wf-workflow",
 ]
 
 [[package]]

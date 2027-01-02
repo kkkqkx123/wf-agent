@@ -50,3 +50,13 @@ cargo test -p wf-server --all-features --lib openapi::tests::committed_snapshot_
 - 不在本目录保留中间产物。
 - 不在 web-app 内声明 `openapi-typescript` / `gen` 脚本，避免双源。
 - 流式（SSE/WS）类型不由本工具生成，在 web-app 侧独立维护。
+
+## 契约门禁（`npm run gen:check`）
+
+`gen:check` 会：
+
+1. 用已提交快照重新生成一份临时 `schema.d.ts`，与入库文件逐字比对（漂移即失败）；
+2. 对照 `untyped-allowlist.json` 校验泛型 `*_Value` 响应与空请求体：新增未类型化端点直接失败，已类型化的端点必须同步从 allowlist 删除（棘轮只减不增）；
+3. `npm run check` 额外执行 `cargo check -p wf-client`，确保生成客户端可编译。Web 侧另跑 `npm --prefix ../../apps/web-app run check`。
+
+刷新快照并确认类型迁移后，执行 `npm run gen && npm run gen:check:write-allowlist` 更新白名单，再跑 `npm run check`。

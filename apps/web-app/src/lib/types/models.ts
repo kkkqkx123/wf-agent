@@ -315,6 +315,24 @@ export interface DefinitionIssue {
 	message: string;
 }
 
+/** Aggregated validation outcome of one draft. */
+export type DefinitionValidationStatus = 'valid' | 'invalid' | 'unavailable';
+
+/** Structured validation result for a draft. */
+export interface DefinitionValidation {
+	status: DefinitionValidationStatus;
+	/** True only when the draft is promotable as it stands. */
+	valid: boolean;
+	/** Blocking issues that prevent promotion. */
+	errors: DefinitionIssue[];
+	/** Non-blocking warnings that promotion carries. */
+	warnings: DefinitionIssue[];
+	/** All issues in display order (errors first, then warnings). */
+	issues: DefinitionIssue[];
+	/** Diagnostics when validation could not run. */
+	message?: string;
+}
+
 /** A draft with its validation attached. */
 export interface DefinitionDraft {
 	kind: DefinitionKind;
@@ -323,10 +341,16 @@ export interface DefinitionDraft {
 	updatedAt: string;
 	/** Whether the draft is promotable as it stands. */
 	valid: boolean;
-	/** The issues that do not block the promotion. */
+	/** Aggregated validation status. */
+	status: DefinitionValidationStatus;
+	/** Blocking issues that prevent promotion. */
+	errors: DefinitionIssue[];
+	/** Non-blocking warnings that promotion carries. */
+	warnings: DefinitionIssue[];
+	/** All issues in display order (errors first, then warnings). */
 	issues: DefinitionIssue[];
-	/** Full upstream definition retained for inspection; drafts may be incomplete. */
-	definition: Record<string, unknown>;
+	/** Full upstream definition; absent in list summaries, loaded on demand. */
+	definition?: Record<string, unknown>;
 }
 
 /** One saved version of a formal definition. */

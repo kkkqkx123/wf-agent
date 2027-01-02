@@ -7,6 +7,7 @@
 	import JsonViewer from '#lib/ui/components/JsonViewer.svelte';
 	import Skeleton from '#lib/ui/components/Skeleton.svelte';
 	import StatusBadge from '#lib/ui/components/StatusBadge.svelte';
+	import { getDefinitionDraft } from '#lib/services/definitions';
 	import { getWorkflowDraftTopology } from '#lib/services/graph';
 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
 	import type { DefinitionDraft, DefinitionKind } from '#lib/types/models';
@@ -29,13 +30,44 @@
 	let previewError = $state<string | null>(null);
 	let previewLoading = $state(false);
 	let definitionId = $state<string | null>(null);
+	let definitionDoc = $state<Record<string, unknown> | null>(null);
+	let definitionLoading = $state(false);
+	let definitionError = $state<string | null>(null);
 
 	// Only a workflow has a graph to preview; every kind can show the
 	// definition it carries.
 	const hasGraph = $derived(kind === 'workflow');
 
-	function toggleDefinition(draftId: string): void {
-		definitionId = definitionId === draftId ? null : draftId;
+	async function loadDefinition(draft: DefinitionDraft, force = false): Promise<void> {
+		definitionError = null;
+		if (!force && definitionId === draft.id && draft.definition) {
+			definitionDoc = draft.definition;
+			return;
+		}
+		if (!force && draft.definition) {
+			definitionDoc = draft.definition;
+			return;
+		}
+		definitionDoc = null;
+		definitionLoading = true;
+		try {
+			const detail = await getDefinitionDraft(kind, draft.id);
+			definitionDoc = detail.definition ?? {};
+		} catch (e) {
+			definitionError = e instanceof Error ? e.message : t('domain.definition.loadFailed');
+		} finally {
+			definitionLoading = false;
+		}
+	}
+
+	async function toggleDefinition(draft: DefinitionDraft): Promise<void> {
+		if (definitionId === draft.id) {
+			definitionId = null;
+			definitionError = null;
+			return;
+		}
+		definitionId = draft.id;
+		await loadDefinition(draft);
 	}
 
 	async function togglePreview(draftId: string): Promise<void> {
@@ -74,7 +106,10 @@
 	{#each drafts as draft (draft.id)}
 		<Card title={draft.name}>
 			{#snippet actions()}
-				<StatusBadge status={draft.valid ? 'completed' : 'failed'} size="sm" />
+				<StatusBadge
+					status={draft.status === 'unavailable' ? 'pending' : draft.valid ? 'completed' : 'failed'}
+					size="sm"
+				/>
 			{/snippet}
 			<p class="text-caption text-muted-foreground">
 				{t('domain.drafts.updated')}
@@ -82,10 +117,20 @@
 					· <span class="tabular-nums">{formatDateTime(draft.updatedAt)}</span>
 				{/if}
 			</p>
-			{#if draft.issues.length > 0}
+			{#if draft.errors.length > 0}
 				<ul class="mt-2 space-y-1">
-					{#each draft.issues as issue, index (index)}
+					{#each draft.errors as issue, index (index)}
 						<li class="flex items-start gap-1.5 text-caption text-destructive">
+							<Icon name="alert-circle" size="xs" class="mt-0.5 shrink-0" />
+							<span>{issue.field ? `${issue.field}: ${issue.message}` : issue.message}</span>
+						</li>
+					{/each}
+				</ul>
+			{/if}
+			{#if draft.warnings.length > 0}
+				<ul class="mt-2 space-y-1">
+					{#each draft.warnings as issue, index (index)}
+						<li class="flex items-start gap-1.5 text-caption text-muted-foreground">
 							<Icon name="alert-circle" size="xs" class="mt-0.5 shrink-0" />
 							<span>{issue.field ? `${issue.field}: ${issue.message}` : issue.message}</span>
 						</li>
@@ -105,7 +150,7 @@
 								: t('domain.drafts.previewGraph')}
 						</Button>
 					{/if}
-					<Button variant="ghost" size="sm" onclick={() => toggleDefinition(draft.id)}>
+					<Button variant="ghost" size="sm" onclick={() => void toggleDefinition(draft)}>
 						{definitionId === draft.id
 							? t('domain.drafts.hideDefinition')
 							: t('domain.drafts.viewDefinition')}
@@ -131,7 +176,17 @@
 			{/if}
 			{#if definitionId === draft.id}
 				<div class="mt-2">
-					<JsonViewer value={draft.definition} />
+					{#if definitionLoading}
+						<Skeleton lines={4} />
+					{:else if definitionError}
+						<ErrorState
+							title={t('domain.definition.loadFailed')}
+							description={definitionError}
+							onretry={() => void loadDefinition(draft, true)}
+						/>
+					{:else if definitionDoc}
+						<JsonViewer value={definitionDoc} />
+					{/if}
 				</div>
 			{/if}
 		</Card>

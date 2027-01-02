@@ -108,8 +108,11 @@ pub use audit::{
     NodeExecutionAuditView, ToolCallAuditView,
 };
 pub use definition::draft::{
-    delete_draft, draft_exists, lifecycle_of, promote_draft, validate_draft_complete,
-    DefinitionKind, LifecycleStatus, PromotionOutcome,
+    delete_draft, draft_exists, lifecycle_of, list_draft_summaries, promote_draft,
+    validate_agent_draft_outcome, validate_draft_complete, validate_draft_outcome,
+    validate_node_draft_outcome, validate_trigger_draft_outcome,
+    validate_workflow_draft_outcome, DefinitionKind, DraftSummary, DraftValidation,
+    DraftValidationStatus, LifecycleStatus, PromotionOutcome,
 };
 pub use entity::execution::{
     ensure_execution_domain, resolve_execution, resolve_execution_with_override, ExecutionDomain,

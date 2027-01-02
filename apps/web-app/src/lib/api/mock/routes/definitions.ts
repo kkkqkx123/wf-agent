@@ -73,6 +73,42 @@ function lockHolder(body: unknown): {
 	};
 }
 
+function draftValidation(issues: Array<{ field: string; message: string }>) {
+	return {
+		status: issues.length > 0 ? ('invalid' as const) : ('valid' as const),
+		errors: issues,
+		warnings: [] as Array<{ field: string; message: string }>,
+	};
+}
+
+function draftSummary(id: string, name: string, updatedAt: number, issues: Array<{ field: string; message: string }>) {
+	return { id, name, updated_at: updatedAt, validation: draftValidation(issues) };
+}
+
+function draftDetail(
+	id: string,
+	name: string,
+	updatedAt: number,
+	issues: Array<{ field: string; message: string }>,
+	definition: Record<string, unknown>,
+) {
+	return { ...draftSummary(id, name, updatedAt, issues), definition };
+}
+
+function promotionDoc() {
+	return {
+		warnings: [],
+		impact: {
+			resource_kind: 'sub_workflow',
+			resource_id: '',
+			dependents: [],
+			error_count: 0,
+			warning_count: 0,
+			pass_count: 0,
+		},
+	};
+}
+
 export function registerDefinitions(router: MockRouter): void {
 	// ---------- template definitions (node / trigger) ----------
 	// Both kinds share one endpoint shape; the store is keyed by kind so the
@@ -114,14 +150,18 @@ export function registerDefinitions(router: MockRouter): void {
 				typeof query.definition_id === 'string' && query.definition_id
 					? query.definition_id
 					: undefined;
-			return listDrafts(kind, definitionId);
+			return listDrafts(kind, definitionId).map((draft) =>
+				draftSummary(draft.id, draft.name, draft.updated_at, draft.issues),
+			);
 		});
 		router.on('GET', `/api/v1/templates/${kind}/drafts/{id}`, (params) => {
-			return draftStore[kind].find((draft) => draft.id === params.id) ?? draftStore[kind][0];
+			const draft =
+				draftStore[kind].find((entry) => entry.id === params.id) ?? draftStore[kind][0];
+			return draftDetail(draft.id, draft.name, draft.updated_at, draft.issues, draft.definition);
 		});
 		router.on('GET', `/api/v1/templates/${kind}/drafts/{id}/validate`, (params) => {
 			const draft = draftStore[kind].find((entry) => entry.id === params.id);
-			return draft?.issues ?? [];
+			return draftValidation(draft?.issues ?? []);
 		});
 		router.on('POST', `/api/v1/templates/${kind}/drafts`, (_p, _q, body) => {
 			const row = (body ?? {}) as Record<string, unknown>;
@@ -146,7 +186,7 @@ export function registerDefinitions(router: MockRouter): void {
 				const existing = findTemplate(kind, draft.definition_id);
 				if (existing) existing.definition = draft.definition;
 			}
-			return [];
+			return promotionDoc();
 		});
 		router.on('DELETE', `/api/v1/templates/${kind}/drafts/{id}`, (params) => {
 			const rows = draftStore[kind];
@@ -262,45 +302,60 @@ export function registerDefinitions(router: MockRouter): void {
 	// writes for it.
 	router.on('GET', '/api/v1/workflows/drafts', (_p, query) => {
 		const definitionId = query.definition_id;
-		if (typeof definitionId !== 'string' || definitionId === '') {
-			return [WORKFLOW_DRAFT];
-		}
-		return [WORKFLOW_DRAFT].filter(
-			(draft) => draft.id === definitionId || draft.id === `${definitionId}-canvas`,
+		const rows =
+			typeof definitionId !== 'string' || definitionId === ''
+				? [WORKFLOW_DRAFT]
+				: [WORKFLOW_DRAFT].filter(
+						(draft) => draft.id === definitionId || draft.id === `${definitionId}-canvas`,
+					);
+		return rows.map((draft) =>
+			draftSummary(draft.id, draft.name, draft.updated_at, [{ field: 'nodes', message: 'Draft has no end node' }]),
 		);
 	});
-	router.on('GET', '/api/v1/workflows/drafts/{id}', () => WORKFLOW_DRAFT);
-	router.on('GET', '/api/v1/workflows/drafts/{id}/validate', () => []);
+	const workflowDraftIssues = [{ field: 'nodes', message: 'Draft has no end node' }];
+	router.on('GET', '/api/v1/workflows/drafts/{id}', (params) =>
+		params.id === WORKFLOW_DRAFT.id
+			? draftDetail(
+					WORKFLOW_DRAFT.id,
+					WORKFLOW_DRAFT.name,
+					WORKFLOW_DRAFT.updated_at,
+					workflowDraftIssues,
+					WORKFLOW_DRAFT,
+				)
+			: draftDetail(params.id ?? '', params.id ?? '', WORKFLOW_DRAFT.updated_at, [], WORKFLOW_DRAFT),
+	);
+	router.on('GET', '/api/v1/workflows/drafts/{id}/validate', (params) =>
+		params.id === WORKFLOW_DRAFT.id ? draftValidation(workflowDraftIssues) : draftValidation([]),
+	);
 	router.on('POST', '/api/v1/workflows/drafts', (_p, _q, body) => {
 		const row = (body ?? {}) as { id?: unknown };
 		return typeof row.id === 'string' ? row.id : WORKFLOW_DRAFT.id;
 	});
-	router.on('POST', '/api/v1/workflows/drafts/{id}/promote', () => ({
-		resource_kind: 'sub_workflow',
-		resource_id: WORKFLOW_DRAFT.id,
-		dependents: [],
-		error_count: 0,
-		warning_count: 0,
-		pass_count: 0,
-	}));
+	router.on('POST', '/api/v1/workflows/drafts/{id}/promote', () => promotionDoc());
+	router.on('POST', '/api/v1/workflows/drafts/promote-all', () => [
+		{ id: WORKFLOW_DRAFT.id, ok: true, report: promotionDoc().impact },
+	]);
 	router.on('DELETE', '/api/v1/workflows/drafts/{id}', () => true);
 	router.on('POST', '/api/v1/workflows/{id}/rollback', () => ({}));
 
 	// ---------- agent drafts ----------
 	router.on('GET', '/api/v1/agents/drafts', (_p, query) => {
 		const definitionId = query.definition_id;
-		if (typeof definitionId !== 'string' || definitionId === '') {
-			return [AGENT_DRAFT];
-		}
-		return [AGENT_DRAFT].filter((draft) => draft.id === definitionId);
+		const rows =
+			typeof definitionId !== 'string' || definitionId === ''
+				? [AGENT_DRAFT]
+				: [AGENT_DRAFT].filter((draft) => draft.id === definitionId);
+		return rows.map((draft) => draftSummary(draft.id, draft.name, draft.updated_at, []));
 	});
-	router.on('GET', '/api/v1/agents/drafts/{id}', () => AGENT_DRAFT);
-	router.on('GET', '/api/v1/agents/drafts/{id}/validate', () => []);
+	router.on('GET', '/api/v1/agents/drafts/{id}', () =>
+		draftDetail(AGENT_DRAFT.id, AGENT_DRAFT.name, AGENT_DRAFT.updated_at, [], AGENT_DRAFT),
+	);
+	router.on('GET', '/api/v1/agents/drafts/{id}/validate', () => draftValidation([]));
 	router.on('POST', '/api/v1/agents/drafts', (_p, _q, body) => {
 		const row = (body ?? {}) as { id?: unknown };
 		return typeof row.id === 'string' ? row.id : AGENT_DRAFT.id;
 	});
-	router.on('POST', '/api/v1/agents/drafts/{id}/promote', () => []);
+	router.on('POST', '/api/v1/agents/drafts/{id}/promote', () => promotionDoc());
 	router.on('DELETE', '/api/v1/agents/drafts/{id}', () => true);
 
 	// ---------- agent versions ----------

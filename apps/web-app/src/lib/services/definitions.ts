@@ -13,12 +13,19 @@ import type {
 	DefinitionDraft,
 	DefinitionIssue,
 	DefinitionKind,
+	DefinitionValidation,
+	DefinitionValidationStatus,
 	DefinitionVersion,
 	DependentImpact,
 } from '#lib/types/models';
 
 type LockView = components['schemas']['LockView'];
 type PromoteReportDoc = components['schemas']['PromoteReportDoc'];
+type PromotionDoc = components['schemas']['PromotionDoc'];
+type DraftSummaryDoc = components['schemas']['DraftSummaryDoc'];
+type DraftValidationDoc = components['schemas']['DraftValidationDoc'];
+type DraftDetailDoc = components['schemas']['DraftDetailDoc'];
+type LifecycleStatusDoc = components['schemas']['LifecycleStatusDoc'];
 
 interface DiffNodeDto {
 	id?: unknown;
@@ -59,28 +66,6 @@ function toIso(value: unknown): string {
 	return '';
 }
 
-function toIssue(value: unknown): DefinitionIssue {
-	if (!isRecord(value)) return { field: '', message: String(value ?? '') };
-	return {
-		field: typeof value.field === 'string' ? value.field : '',
-		message: typeof value.message === 'string' ? value.message : '',
-	};
-}
-
-function toDependent(value: unknown): DependentImpact {
-	const row = isRecord(value) ? value : {};
-	return {
-		dependentKind: String(row.dependent_kind ?? ''),
-		workflowId: String(row.workflow_id ?? ''),
-		workflowName: String(row.workflow_name ?? ''),
-		nodeId: String(row.node_id ?? ''),
-		field: String(row.field ?? ''),
-		level: String(row.level ?? ''),
-		errors: Array.isArray(row.errors) ? row.errors.map(String) : [],
-		warnings: Array.isArray(row.warnings) ? row.warnings.map(String) : [],
-	};
-}
-
 function toLock(value: LockView | null): DefinitionLock | null {
 	if (!value) return null;
 	if (typeof value.owner_id !== 'string' || !value.owner_id) return null;
@@ -98,96 +83,120 @@ function toLock(value: LockView | null): DefinitionLock | null {
 
 // ── drafts ───────────────────────────────────────────────────────
 
-function toDraft(kind: DefinitionKind, value: unknown, issues: DefinitionIssue[]): DefinitionDraft {
-	const row = isRecord(value) ? value : {};
-	const id = String(row.id ?? '');
+function fromIssueDoc(doc: { field: string; message: string }): DefinitionIssue {
+	return { field: doc.field, message: doc.message };
+}
+
+function toValidation(doc: DraftValidationDoc): DefinitionValidation {
+	const status = (doc.status ?? 'unavailable') as DefinitionValidationStatus;
+	const errors = (doc.errors ?? []).map(fromIssueDoc);
+	const warnings = (doc.warnings ?? []).map(fromIssueDoc);
+	return {
+		status,
+		valid: status === 'valid',
+		errors,
+		warnings,
+		issues: [...errors, ...warnings],
+		message: doc.message ?? undefined,
+	};
+}
+
+function toDraftFromSummary(kind: DefinitionKind, summary: DraftSummaryDoc): DefinitionDraft {
+	const validation = toValidation(summary.validation);
 	return {
 		kind,
-		id,
-		name: String(row.name ?? id),
-		updatedAt: toIso(row.updated_at ?? row.created_at),
-		valid: issues.length === 0,
-		issues,
-		definition: row,
+		id: summary.id,
+		name: summary.name || summary.id,
+		updatedAt: toIso(summary.updated_at),
+		valid: validation.valid,
+		status: validation.status,
+		errors: validation.errors,
+		warnings: validation.warnings,
+		issues: validation.issues,
+	};
+}
+
+function toDraftFromDetail(kind: DefinitionKind, detail: DraftDetailDoc): DefinitionDraft {
+	const validation = toValidation(detail.validation);
+	return {
+		kind,
+		id: detail.id,
+		name: detail.name || detail.id,
+		updatedAt: toIso(detail.updated_at),
+		valid: validation.valid,
+		status: validation.status,
+		errors: validation.errors,
+		warnings: validation.warnings,
+		issues: validation.issues,
+		definition: isRecord(detail.definition) ? detail.definition : {},
 	};
 }
 
 /**
- * The drafts of one definition kind, each with its validation attached.
- * Drafts may be incomplete, so a draft that cannot be promoted is listed
- * with the issues that say why.
- *
- * A definition id narrows the list to the drafts of that definition: a
- * draft is a revision of one definition, so the drafts of another
- * definition are not part of this view.
+ * The drafts of one definition kind, each with its aggregated validation
+ * attached. One request per kind: the server validates each draft once and
+ * keeps invalid drafts in the list with their blocking errors.
  */
 export async function listDefinitionDrafts(
 	kind: DefinitionKind,
 	definitionId?: string,
 ): Promise<DefinitionDraft[]> {
 	const query = definitionId === undefined ? {} : { definition_id: definitionId };
-	let data: unknown;
+	let data: DraftSummaryDoc[];
 	if (kind === 'workflow') {
-		data = await call<unknown>(client.GET('/api/v1/workflows/drafts', { params: { query } }));
+		data = await call<DraftSummaryDoc[]>(
+			client.GET('/api/v1/workflows/drafts', { params: { query } }),
+		);
 	} else if (kind === 'agent') {
-		data = await call<unknown>(client.GET('/api/v1/agents/drafts', { params: { query } }));
+		data = await call<DraftSummaryDoc[]>(
+			client.GET('/api/v1/agents/drafts', { params: { query } }),
+		);
 	} else if (kind === 'node') {
-		data = await call<unknown>(client.GET('/api/v1/templates/node/drafts', { params: { query } }));
+		data = await call<DraftSummaryDoc[]>(
+			client.GET('/api/v1/templates/node/drafts', { params: { query } }),
+		);
 	} else {
-		data = await call<unknown>(
+		data = await call<DraftSummaryDoc[]>(
 			client.GET('/api/v1/templates/trigger/drafts', {
 				params: { query },
 			}),
 		);
 	}
-	const rows = Array.isArray(data) ? data : [];
-	const validated = await Promise.allSettled(
-		rows.map((row) => {
-			const id = isRecord(row) ? String(row.id ?? '') : '';
-			return validateDefinitionDraft(kind, id).then((issues): DefinitionDraft =>
-				toDraft(kind, row, issues),
-			);
-		}),
-	);
-	return validated
-		.filter(
-			(result): result is PromiseFulfilledResult<DefinitionDraft> => result.status === 'fulfilled',
-		)
-		.map((result) => result.value);
+	return (data ?? []).map((summary) => toDraftFromSummary(kind, summary));
 }
 
+/** One draft with its definition document and validation in a single request. */
 export async function getDefinitionDraft(
 	kind: DefinitionKind,
 	id: string,
 ): Promise<DefinitionDraft> {
-	let data: unknown;
+	let data: DraftDetailDoc;
 	if (kind === 'workflow') {
-		data = await call<unknown>(
+		data = await call<DraftDetailDoc>(
 			client.GET('/api/v1/workflows/drafts/{id}', {
 				params: { path: { id } },
 			}),
 		);
 	} else if (kind === 'agent') {
-		data = await call<unknown>(
+		data = await call<DraftDetailDoc>(
 			client.GET('/api/v1/agents/drafts/{id}', {
 				params: { path: { id } },
 			}),
 		);
 	} else if (kind === 'node') {
-		data = await call<unknown>(
+		data = await call<DraftDetailDoc>(
 			client.GET('/api/v1/templates/node/drafts/{id}', {
 				params: { path: { id } },
 			}),
 		);
 	} else {
-		data = await call<unknown>(
+		data = await call<DraftDetailDoc>(
 			client.GET('/api/v1/templates/trigger/drafts/{id}', {
 				params: { path: { id } },
 			}),
 		);
 	}
-	const issues = await validateDefinitionDraft(kind, id);
-	return toDraft(kind, requireData(data, `Draft ${id} missing`), issues);
+	return toDraftFromDetail(kind, requireData(data, `Draft ${id} missing`));
 }
 
 /** Store a draft. The payload is the definition as its kind stores it. */
@@ -246,54 +255,60 @@ export async function deleteDefinitionDraft(kind: DefinitionKind, id: string): P
 	);
 }
 
-/** The issues that do not block the promotion of a draft. */
+/** Structured validation result of one draft; invalid drafts still return 200. */
 export async function validateDefinitionDraft(
 	kind: DefinitionKind,
 	id: string,
-): Promise<DefinitionIssue[]> {
-	let data: unknown;
+): Promise<DefinitionValidation> {
+	let data: DraftValidationDoc;
 	if (kind === 'workflow') {
-		data = await call<unknown>(
+		data = await call<DraftValidationDoc>(
 			client.GET('/api/v1/workflows/drafts/{id}/validate', {
 				params: { path: { id } },
 			}),
 		);
 	} else if (kind === 'agent') {
-		data = await call<unknown>(
+		data = await call<DraftValidationDoc>(
 			client.GET('/api/v1/agents/drafts/{id}/validate', {
 				params: { path: { id } },
 			}),
 		);
 	} else if (kind === 'node') {
-		data = await call<unknown>(
+		data = await call<DraftValidationDoc>(
 			client.GET('/api/v1/templates/node/drafts/{id}/validate', {
 				params: { path: { id } },
 			}),
 		);
 	} else {
-		data = await call<unknown>(
+		data = await call<DraftValidationDoc>(
 			client.GET('/api/v1/templates/trigger/drafts/{id}/validate', {
 				params: { path: { id } },
 			}),
 		);
 	}
-	const rows = Array.isArray(data) ? data : [];
-	return rows.map(toIssue);
+	return toValidation(requireData(data, `Validation for draft ${id} missing`));
 }
 
-/** Promote a draft to its formal definition. */
 /** Parse the uniform promotion response shared by every definition kind. */
-function toPromotion(value: unknown): DefinitionPromotion {
-	const row = isRecord(value) ? value : {};
-	const impact = isRecord(row.impact) ? row.impact : {};
-	const warnings = Array.isArray(row.warnings) ? row.warnings.map(toIssue) : [];
-	const dependents = Array.isArray(impact.dependents) ? impact.dependents.map(toDependent) : [];
+function toPromotion(value: PromotionDoc): DefinitionPromotion {
+	const impact = value.impact;
+	const warnings = (value.warnings ?? []).map(fromIssueDoc);
+	const dependents = (impact?.dependents ?? []).map((row) => ({
+		dependentKind: row.dependent_kind,
+		workflowId: row.workflow_id,
+		workflowName: row.workflow_name,
+		nodeId: row.node_id,
+		field: row.field,
+		level: row.level,
+		errors: row.errors ?? [],
+		warnings: row.warnings ?? [],
+	}));
 	return {
 		warnings,
 		dependents,
-		errorCount: Number(impact.error_count ?? 0),
-		warningCount: Number(impact.warning_count ?? 0) + warnings.length,
-		passCount: Number(impact.pass_count ?? 0),
+		errorCount: impact?.error_count ?? 0,
+		warningCount: (impact?.warning_count ?? 0) + warnings.length,
+		passCount: impact?.pass_count ?? 0,
 	};
 }
 
@@ -301,36 +316,33 @@ export async function promoteDefinitionDraft(
 	kind: DefinitionKind,
 	id: string,
 ): Promise<DefinitionPromotion> {
-	let data: unknown;
+	let data: PromotionDoc | null;
 	if (kind === 'workflow') {
-		data = requireData(
-			await call<PromoteReportDoc | null>(
-				client.POST('/api/v1/workflows/drafts/{id}/promote', {
-					params: { path: { id } },
-				}),
-			),
-			`Promotion report missing for draft ${id}`,
+		data = await call<PromotionDoc | null>(
+			client.POST('/api/v1/workflows/drafts/{id}/promote', {
+				params: { path: { id } },
+			}),
 		);
 	} else if (kind === 'agent') {
-		data = await call<unknown>(
+		data = await call<PromotionDoc | null>(
 			client.POST('/api/v1/agents/drafts/{id}/promote', {
 				params: { path: { id } },
 			}),
 		);
 	} else if (kind === 'node') {
-		data = await call<unknown>(
+		data = await call<PromotionDoc | null>(
 			client.POST('/api/v1/templates/node/drafts/{id}/promote', {
 				params: { path: { id } },
 			}),
 		);
 	} else {
-		data = await call<unknown>(
+		data = await call<PromotionDoc | null>(
 			client.POST('/api/v1/templates/trigger/drafts/{id}/promote', {
 				params: { path: { id } },
 			}),
 		);
 	}
-	return toPromotion(data);
+	return toPromotion(requireData(data, `Promotion report missing for draft ${id}`));
 }
 
 // ── lifecycle ────────────────────────────────────────────────────
@@ -344,21 +356,21 @@ export async function getDefinitionLifecycle(
 	kind: DefinitionKind,
 	id: string,
 ): Promise<DefinitionLifecycle | null> {
-	let data: unknown;
+	let data: LifecycleStatusDoc | null;
 	if (kind === 'workflow') {
-		data = await call<unknown>(
+		data = await call<LifecycleStatusDoc | null>(
 			client.GET('/api/v1/workflows/{id}/lifecycle', { params: { path: { id } } }),
 		);
 	} else if (kind === 'agent') {
-		data = await call<unknown>(
+		data = await call<LifecycleStatusDoc | null>(
 			client.GET('/api/v1/agents/{id}/lifecycle', { params: { path: { id } } }),
 		);
 	} else if (kind === 'node') {
-		data = await call<unknown>(
+		data = await call<LifecycleStatusDoc | null>(
 			client.GET('/api/v1/templates/node/{id}/lifecycle', { params: { path: { id } } }),
 		);
 	} else {
-		data = await call<unknown>(
+		data = await call<LifecycleStatusDoc | null>(
 			client.GET('/api/v1/templates/trigger/{id}/lifecycle', { params: { path: { id } } }),
 		);
 	}

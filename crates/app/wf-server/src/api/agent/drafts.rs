@@ -9,7 +9,10 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use crate::api::definition::drafts::{PromotionDoc, ValidationIssueDoc};
+use crate::api::definition::drafts::{
+    DraftDetailDoc, DraftSummaryDoc, DraftValidationDoc, LifecycleStatusDoc, PromotionDoc,
+    ValidationIssueDoc,
+};
 use crate::api::system::dependencies::PromoteReportDoc;
 use crate::envelope::{error_response, ok};
 use crate::extract::IdPath;
@@ -39,6 +42,10 @@ pub(crate) fn routes() -> Router<ApiState> {
 pub(crate) struct DraftListQuery {
     /// Narrow the list to the drafts of one definition.
     definition_id: Option<String>,
+    /// Maximum number of drafts to return (validation runs on this page).
+    limit: Option<usize>,
+    /// Number of drafts to skip before applying `limit`.
+    offset: Option<usize>,
 }
 
 #[utoipa::path(
@@ -47,24 +54,27 @@ pub(crate) struct DraftListQuery {
     operation_id = "get_agents_drafts",
     tag = "agent",
     params(DraftListQuery),
-    responses(
-        (status = 200, description = "List of agent drafts", body = crate::envelope::ApiEnvelope<serde_json::Value>),
-        (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse),
-    ),
+    responses((status = 200, description = "Draft summaries with aggregated validation", body = crate::envelope::ApiEnvelope<Vec<DraftSummaryDoc>>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_list_drafts(
     State(state): State<ApiState>,
     Query(query): Query<DraftListQuery>,
 ) -> impl IntoResponse {
-    let drafts = match query.definition_id {
-        Some(definition_id) => {
-            wf_api::agent::agent_draft::list_drafts_of(&state.ctx, &definition_id).await
-        }
-        None => wf_api::agent::agent_draft::list_drafts(&state.ctx).await,
-    };
-    match drafts {
-        Ok(drafts) => ok(drafts).into_response(),
+    let summaries = wf_api::list_draft_summaries(
+        &state.ctx,
+        KIND,
+        query.definition_id.as_deref(),
+        query.limit,
+        query.offset,
+    )
+    .await;
+    match summaries {
+        Ok(summaries) => ok(summaries
+            .into_iter()
+            .map(DraftSummaryDoc::from)
+            .collect::<Vec<_>>())
+        .into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -99,11 +109,7 @@ pub(crate) async fn handle_save_draft(
     operation_id = "get_agents_drafts_id",
     tag = "agent",
     params(IdPath),
-    responses(
-        (status = 200, description = "Agent draft found", body = crate::envelope::ApiEnvelope<serde_json::Value>),
-        (status = 404, description = "Not found", body = crate::envelope::ErrorResponse),
-        (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse),
-    ),
+    responses((status = 200, description = "Draft detail with validation", body = crate::envelope::ApiEnvelope<DraftDetailDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_get_draft(
@@ -111,7 +117,17 @@ pub(crate) async fn handle_get_draft(
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
     match wf_api::agent::agent_draft::get_draft(&state.ctx, &path.id).await {
-        Ok(draft) => ok(draft).into_response(),
+        Ok(draft) => {
+            let validation = wf_api::definition::draft::validate_agent_draft_outcome(&state.ctx, &draft).await;
+            ok(DraftDetailDoc::new(
+                draft.id.to_string(),
+                draft.name.clone(),
+                draft.updated_at,
+                validation,
+                &draft,
+            ))
+            .into_response()
+        }
         Err(e) => error_response(e),
     }
 }
@@ -176,23 +192,15 @@ pub(crate) async fn handle_promote_draft(
     operation_id = "get_agents_drafts_id_validate",
     tag = "agent",
     params(IdPath),
-    responses(
-        (status = 200, description = "Draft validation", body = crate::envelope::ApiEnvelope<serde_json::Value>),
-        (status = 404, description = "Not found", body = crate::envelope::ErrorResponse),
-        (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse),
-    ),
+    responses((status = 200, description = "Structured draft validation result (invalid drafts still return 200)", body = crate::envelope::ApiEnvelope<DraftValidationDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_validate_draft(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    match wf_api::definition::draft::validate_draft_complete(&state.ctx, KIND, &path.id).await {
-        Ok(warnings) => ok(warnings
-            .into_iter()
-            .map(ValidationIssueDoc::from)
-            .collect::<Vec<_>>())
-        .into_response(),
+    match wf_api::definition::draft::validate_draft_outcome(&state.ctx, KIND, &path.id).await {
+        Ok(validation) => ok(DraftValidationDoc::from(validation)).into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -203,18 +211,17 @@ pub(crate) async fn handle_validate_draft(
     operation_id = "get_agents_id_lifecycle",
     tag = "agent",
     params(IdPath),
-    responses(
-        (status = 200, description = "Agent lifecycle", body = crate::envelope::ApiEnvelope<serde_json::Value>),
-        (status = 404, description = "Not found", body = crate::envelope::ErrorResponse),
-        (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse),
-    ),
+    responses((status = 200, description = "Definition lifecycle", body = crate::envelope::ApiEnvelope<Option<LifecycleStatusDoc>>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_lifecycle(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    ok(wf_api::definition::draft::lifecycle_of(&state.ctx, KIND, &path.id).await).into_response()
+    let status = wf_api::definition::draft::lifecycle_of(&state.ctx, KIND, &path.id)
+        .await
+        .map(LifecycleStatusDoc::from);
+    ok(status).into_response()
 }
 
 #[cfg(test)]

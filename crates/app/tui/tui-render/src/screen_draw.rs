@@ -571,7 +571,7 @@ pub fn draw_catalog(
     let statuses: Vec<String> = rows
         .iter()
         .map(|row| match row.kind {
-            CatalogKind::Resources => row.status.clone(),
+            CatalogKind::Resources | CatalogKind::Definitions => row.status.clone(),
             CatalogKind::Templates | CatalogKind::Events => String::new(),
         })
         .collect();
@@ -599,7 +599,7 @@ pub fn draw_catalog(
                 }
                 if !row.summary.is_empty() {
                     let key = match row.kind {
-                        CatalogKind::Templates => "kind",
+                        CatalogKind::Templates | CatalogKind::Definitions => "kind",
                         _ => "summary",
                     };
                     props.push((key.to_string(), row.summary.clone()));

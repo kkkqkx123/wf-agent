@@ -179,6 +179,13 @@ pub struct ApiContext {
     /// failed revalidation after an update. Cleared when the workflow is
     /// re-saved formally. Access goes through the mark query methods below.
     stale_workflows: Arc<dashmap::DashSet<String>>,
+    /// Process-local materialized reverse dependency index. Rebuilt lazily on
+    /// first dependency query and refreshed incrementally after definition
+    /// writes; `ready == false` makes queries fall back to a full scan.
+    pub(crate) dependency_index:
+        Arc<tokio::sync::RwLock<crate::infra::dependency::DependencyIndex>>,
+    /// Single-flight guard for the initial dependency-index build.
+    pub(crate) dependency_index_build: Arc<tokio::sync::Mutex<()>>,
     /// User repository Git configuration (repo root + timeouts). `None`
     /// keeps the user git domain disabled.
     user_git: Option<wf_types::config::user_git::UserGitConfig>,
@@ -396,6 +403,8 @@ impl ApiContext {
             execution_limits: None,
             retention: None,
             stale_workflows: Arc::new(dashmap::DashSet::new()),
+            dependency_index: Arc::new(tokio::sync::RwLock::new(Default::default())),
+            dependency_index_build: Arc::new(tokio::sync::Mutex::new(())),
             user_git: None,
             rag_handles: None,
             rag_source_service: None,

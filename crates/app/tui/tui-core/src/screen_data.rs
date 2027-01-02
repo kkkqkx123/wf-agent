@@ -330,16 +330,19 @@ pub struct ConflictRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CatalogKind {
     Templates,
+    Definitions,
     Resources,
     Events,
 }
 
 impl CatalogKind {
-    pub const ALL: &'static [CatalogKind] = &[Self::Templates, Self::Resources, Self::Events];
+    pub const ALL: &'static [CatalogKind] =
+        &[Self::Templates, Self::Definitions, Self::Resources, Self::Events];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Templates => "Templates",
+            Self::Definitions => "Definitions",
             Self::Resources => "Resources",
             Self::Events => "Events",
         }
@@ -409,6 +412,7 @@ impl CatalogRow {
     pub fn qualifier(&self) -> &str {
         match self.kind {
             CatalogKind::Templates => self.summary.as_str(),
+            CatalogKind::Definitions => self.status.as_str(),
             CatalogKind::Resources => self.status.as_str(),
             CatalogKind::Events => self.summary.as_str(),
         }
@@ -851,9 +855,10 @@ pub fn filter_catalog(
 }
 
 /// Per-kind counts in [`CatalogKind::ALL`] order, for the tab strip.
-pub fn catalog_counts(rows: &[CatalogRow]) -> [(CatalogKind, usize); 3] {
+pub fn catalog_counts(rows: &[CatalogRow]) -> [(CatalogKind, usize); 4] {
     let mut counts = [
         (CatalogKind::Templates, 0),
+        (CatalogKind::Definitions, 0),
         (CatalogKind::Resources, 0),
         (CatalogKind::Events, 0),
     ];
@@ -1017,7 +1022,7 @@ mod tests {
         assert_eq!(catalog_tab_from_index(1), Some(CatalogKind::Templates));
         assert_eq!(catalog_tab_index(None), 0);
         assert_eq!(catalog_tab_label(Some(CatalogKind::Events)), "Events");
-        assert_eq!(CatalogKind::Templates.next(), CatalogKind::Resources);
+        assert_eq!(CatalogKind::Templates.next(), CatalogKind::Definitions);
         assert_eq!(CatalogKind::Templates.prev(), CatalogKind::Events);
     }
 }

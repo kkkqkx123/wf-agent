@@ -148,17 +148,21 @@ pub(super) async fn fetch_catalog(client: &WfClient) -> CliResult<(ScreenData, b
     const CATALOG_PAGE_LIMIT: u64 = 200;
     // Every source awaited below is counted, so the total-failure guard
     // stays in lockstep with the fetch set.
-    const SOURCE_COUNT: u32 = 6;
+    const SOURCE_COUNT: u32 = 10;
     let tools_path = format!("/api/v1/tools?limit={CATALOG_PAGE_LIMIT}");
     let scripts_path = format!("/api/v1/scripts?limit={CATALOG_PAGE_LIMIT}");
     let events_path = format!("/api/v1/events?limit={CATALOG_PAGE_LIMIT}");
-    let (templates, tools, skills, enabled_skills, scripts, events) = tokio::join!(
+    let (templates, tools, skills, enabled_skills, scripts, events, workflow_drafts, agent_drafts, node_drafts, trigger_drafts) = tokio::join!(
         client.get_json::<serde_json::Value>("/api/v1/templates/library"),
         client.get_json::<serde_json::Value>(&tools_path),
         client.get_json::<serde_json::Value>("/api/v1/skills"),
         client.get_json::<serde_json::Value>("/api/v1/skills/enabled"),
         client.get_json::<serde_json::Value>(&scripts_path),
         client.get_json::<serde_json::Value>(&events_path),
+        client.get_json::<Vec<wf_client::models::DraftSummaryDoc>>("/api/v1/workflows/drafts"),
+        client.get_json::<Vec<wf_client::models::DraftSummaryDoc>>("/api/v1/agents/drafts"),
+        client.get_json::<Vec<wf_client::models::DraftSummaryDoc>>("/api/v1/templates/node/drafts"),
+        client.get_json::<Vec<wf_client::models::DraftSummaryDoc>>("/api/v1/templates/trigger/drafts"),
     );
     let mut rows: Vec<CatalogRow> = Vec::new();
     let mut has_more = false;
@@ -283,6 +287,34 @@ pub(super) async fn fetch_catalog(client: &WfClient) -> CliResult<(ScreenData, b
             }));
         }
         Err(err) => record_failure(err),
+    }
+    for (kind_label, result) in [
+        ("workflow", workflow_drafts),
+        ("agent", agent_drafts),
+        ("node", node_drafts),
+        ("trigger", trigger_drafts),
+    ] {
+        match result {
+            Ok(items) => {
+                rows.extend(items.into_iter().map(|summary| {
+                    let status = serde_json::to_value(&summary.validation.status)
+                        .ok()
+                        .and_then(|value| value.as_str().map(str::to_string))
+                        .unwrap_or_default();
+                    let detail = serde_json::to_string_pretty(&summary)
+                        .unwrap_or_else(|_| String::new());
+                    CatalogRow {
+                        kind: CatalogKind::Definitions,
+                        id: format!("{kind_label}:{}", summary.id),
+                        name: summary.name.clone(),
+                        status,
+                        summary: format!("{kind_label} draft"),
+                        detail,
+                    }
+                }));
+            }
+            Err(err) => record_failure(err),
+        }
     }
     match events {
         Ok(data) => {

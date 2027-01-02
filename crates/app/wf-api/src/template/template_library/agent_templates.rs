@@ -302,6 +302,12 @@ pub async fn delete_agent_template(ctx: &ApiContext, id: &str) -> ApiResult<()> 
     // storage-backed delete.
     let _ = ctx.registries.remove_agent_template(id);
     let _ = ctx.storage.template_usage.delete(id).await;
+    crate::infra::dependency::remove_dependent_index(
+        ctx,
+        crate::definition::draft::DefinitionKind::Agent,
+        id,
+    )
+    .await;
     crate::infra::dependency::publish_resource_changed(
         ctx,
         crate::definition::draft::DefinitionKind::Agent.as_str(),

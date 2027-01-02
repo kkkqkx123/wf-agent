@@ -41,7 +41,7 @@ impl DependencyKind {
 }
 
 /// One dependent location referencing a shared resource.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize)]
 pub struct DependentEntry {
     /// Dependent container kind: `workflow`, `agent_template` or
     /// `trigger_target`. Consumers route on this instead of parsing the
@@ -59,6 +59,535 @@ pub struct DependentEntry {
 pub(crate) const DEPENDENT_KIND_WORKFLOW: &str = "workflow";
 pub(crate) const DEPENDENT_KIND_AGENT_TEMPLATE: &str = "agent_template";
 pub(crate) const DEPENDENT_KIND_TRIGGER_TARGET: &str = "trigger_target";
+
+/// One edge indexed from a dependent document to a referenced resource.
+#[derive(Debug, Clone)]
+struct IndexedEdge {
+    kind: DependencyKind,
+    resource_ref: String,
+    entry: DependentEntry,
+}
+
+/// Process-local materialized reverse dependency index.
+///
+/// `docs` owns each dependent document's outgoing edges so a definition write
+/// can replace one document's edges without touching the others; `reverse`
+/// projects those edges by `(resource kind, raw reference id)`. The index is
+/// a rebuildable cache: when it is not ready the caller falls back to a full
+/// scan.
+#[derive(Default)]
+pub(crate) struct DependencyIndex {
+    ready: bool,
+    docs: HashMap<String, Vec<IndexedEdge>>,
+    reverse: HashMap<(DependencyKind, String), Vec<DependentEntry>>,
+}
+
+impl DependencyIndex {
+    fn replace_doc(&mut self, doc_key: &str, edges: Vec<IndexedEdge>) {
+        if let Some(old) = self.docs.remove(doc_key) {
+            let mut empty_keys = Vec::new();
+            for edge in old {
+                let key = (edge.kind, edge.resource_ref);
+                if let Some(list) = self.reverse.get_mut(&key) {
+                    if let Some(pos) = list.iter().position(|entry| *entry == edge.entry) {
+                        list.remove(pos);
+                    }
+                    if list.is_empty() {
+                        empty_keys.push(key);
+                    }
+                }
+            }
+            for key in empty_keys {
+                if self.reverse.get(&key).is_some_and(Vec::is_empty) {
+                    self.reverse.remove(&key);
+                }
+            }
+        }
+        for edge in &edges {
+            self.reverse
+                .entry((edge.kind, edge.resource_ref.clone()))
+                .or_default()
+                .push(edge.entry.clone());
+        }
+        if !edges.is_empty() {
+            self.docs.insert(doc_key.to_string(), edges);
+        }
+    }
+
+    fn remove_doc(&mut self, doc_key: &str) {
+        self.replace_doc(doc_key, Vec::new());
+    }
+
+    fn lookup(&self, kind: DependencyKind, candidates: &[String]) -> Vec<DependentEntry> {
+        let mut out = Vec::new();
+        for candidate in candidates {
+            if let Some(list) = self.reverse.get(&(kind, candidate.clone())) {
+                out.extend(list.iter().cloned());
+            }
+        }
+        if kind == DependencyKind::Tool {
+            // Mirror the scan: a workflow-level tool hit suppresses node hits
+            // for the same workflow.
+            let workflow_hits: HashSet<String> = out
+                .iter()
+                .filter(|entry| entry.node_id == "(workflow-level)")
+                .map(|entry| entry.workflow_id.clone())
+                .collect();
+            if !workflow_hits.is_empty() {
+                out.retain(|entry| {
+                    entry.node_id == "(workflow-level)"
+                        || !workflow_hits.contains(entry.workflow_id.as_str())
+                });
+            }
+        }
+        if kind == DependencyKind::SubWorkflow {
+            // A trigger target prefers its workflow target over its agent
+            // target when both match, matching the scan's if/else order.
+            let workflow_targets: HashSet<String> = out
+                .iter()
+                .filter(|entry| entry.field == "producer.spec.target.workflow_id")
+                .map(|entry| entry.workflow_id.clone())
+                .collect();
+            if !workflow_targets.is_empty() {
+                out.retain(|entry| {
+                    !(entry.node_id == "(trigger-target)"
+                        && entry.field == "producer.spec.target.agent_id"
+                        && workflow_targets.contains(entry.workflow_id.as_str()))
+                });
+            }
+        }
+        out.sort_by(|a, b| {
+            a.workflow_id
+                .cmp(&b.workflow_id)
+                .then(a.node_id.cmp(&b.node_id))
+                .then(a.field.cmp(&b.field))
+        });
+        out.dedup_by(|a, b| {
+            a.workflow_id == b.workflow_id && a.node_id == b.node_id && a.field == b.field
+        });
+        out
+    }
+}
+
+fn normalize_edges(edges: Vec<IndexedEdge>) -> Vec<IndexedEdge> {
+    let mut seen = HashSet::new();
+    edges
+        .into_iter()
+        .filter(|edge| {
+            !edge.resource_ref.trim().is_empty()
+                && seen.insert((
+                    edge.kind,
+                    edge.resource_ref.clone(),
+                    edge.entry.workflow_id.clone(),
+                    edge.entry.node_id.clone(),
+                    edge.entry.field.clone(),
+                ))
+        })
+        .collect()
+}
+
+fn indexed_edge(
+    kind: DependencyKind,
+    resource_ref: &str,
+    dependent_kind: &str,
+    workflow_id: String,
+    workflow_name: &str,
+    node_id: String,
+    field: String,
+) -> IndexedEdge {
+    IndexedEdge {
+        kind,
+        resource_ref: resource_ref.to_string(),
+        entry: DependentEntry {
+            dependent_kind: dependent_kind.to_string(),
+            workflow_id,
+            workflow_name: workflow_name.to_string(),
+            node_id,
+            field,
+        },
+    }
+}
+
+fn extract_workflow_edges(workflow: &wf_types::WorkflowDefinition) -> Vec<IndexedEdge> {
+    let mut edges = Vec::new();
+    let mut push = |kind: DependencyKind,
+                    resource_ref: &str,
+                    node_id: String,
+                    field: String| {
+        edges.push(indexed_edge(
+            kind,
+            resource_ref,
+            DEPENDENT_KIND_WORKFLOW,
+            workflow.id.to_string(),
+            &workflow.name,
+            node_id,
+            field,
+        ));
+    };
+    if let Some(tools) = workflow.available_tools.as_ref() {
+        let empty: &[String] = &[];
+        let lists: [(&str, &[String]); 4] = [
+            ("available", tools.available.as_slice()),
+            ("initial", tools.initial.as_deref().unwrap_or(empty)),
+            (
+                "discoverable",
+                tools.discoverable.as_deref().unwrap_or(empty),
+            ),
+            ("hidden", tools.hidden.as_deref().unwrap_or(empty)),
+        ];
+        let mut first_list: HashMap<&str, &str> = HashMap::new();
+        for (key, names) in lists {
+            for name in names {
+                if !name.trim().is_empty() {
+                    first_list.entry(name.as_str()).or_insert(key);
+                }
+            }
+        }
+        for (name, key) in first_list {
+            push(
+                DependencyKind::Tool,
+                name,
+                "(workflow-level)".to_string(),
+                format!("workflow.{}.available_tools.{}", workflow.id, key),
+            );
+        }
+    }
+    for node in &workflow.nodes {
+        use wf_types::node::NodeReferenceKind;
+        for reference in &node.references {
+            let raw = reference.id();
+            let field = match reference.kind() {
+                NodeReferenceKind::SubWorkflow => {
+                    push(
+                        DependencyKind::SubWorkflow,
+                        raw,
+                        node.id.clone(),
+                        format!("nodes.{}.references.sub_workflow", node.id),
+                    );
+                    None
+                }
+                NodeReferenceKind::TriggeredWorkflow => {
+                    push(
+                        DependencyKind::SubWorkflow,
+                        raw,
+                        node.id.clone(),
+                        format!("nodes.{}.references.triggered_workflow", node.id),
+                    );
+                    push(
+                        DependencyKind::Trigger,
+                        raw,
+                        node.id.clone(),
+                        format!("nodes.{}.references.triggered_workflow", node.id),
+                    );
+                    None
+                }
+                NodeReferenceKind::TriggerTemplate => Some((DependencyKind::Trigger, "trigger_template")),
+                NodeReferenceKind::NodeTemplate => Some((DependencyKind::Node, "node_template")),
+            };
+            if let Some((kind, field)) = field {
+                push(
+                    kind,
+                    raw,
+                    node.id.clone(),
+                    format!("nodes.{}.references.{}", node.id, field),
+                );
+            }
+        }
+        let Some(config) = node.config.as_ref() else {
+            continue;
+        };
+        let node_field = |key: &str| format!("nodes.{}.config.{}", node.id, key);
+        if let Some(profile) = config_string(config, "profile_id") {
+            push(
+                DependencyKind::Profile,
+                &profile,
+                node.id.clone(),
+                node_field("profile_id"),
+            );
+        }
+        if let Some(profile) = config
+            .get("decision_policy")
+            .and_then(|policy| policy.get("decision_profile_id"))
+            .and_then(|v| v.as_str())
+        {
+            push(
+                DependencyKind::Profile,
+                profile,
+                node.id.clone(),
+                node_field("decision_policy.decision_profile_id"),
+            );
+        }
+        for name in config_string_array(config, "tool_ids") {
+            push(
+                DependencyKind::Tool,
+                &name,
+                node.id.clone(),
+                node_field("tool_ids"),
+            );
+        }
+        for key in ["tool_id", "tool_name"] {
+            if let Some(name) = config_string(config, key) {
+                push(DependencyKind::Tool, &name, node.id.clone(), node_field(key));
+            }
+        }
+        if let Some(name) = config_string(config, "script_name") {
+            push(
+                DependencyKind::Script,
+                &name,
+                node.id.clone(),
+                node_field("script_name"),
+            );
+        }
+        if let Some(inline) = inline_agent_config(node) {
+            if let Some(profile) = config_string(inline, "profile_id") {
+                push(
+                    DependencyKind::Profile,
+                    &profile,
+                    node.id.clone(),
+                    format!("nodes.{}.config.inline_definition.config.profile_id", node.id),
+                );
+            }
+            if let Some(profile) = inline
+                .get("decision_policy")
+                .and_then(|policy| policy.get("decision_profile_id"))
+                .and_then(|v| v.as_str())
+            {
+                push(
+                    DependencyKind::Profile,
+                    profile,
+                    node.id.clone(),
+                    format!(
+                        "nodes.{}.config.inline_definition.config.decision_policy.decision_profile_id",
+                        node.id
+                    ),
+                );
+            }
+            if let Some(tools) = inline.get("available_tools") {
+                for list_key in ["available", "initial", "discoverable", "hidden"] {
+                    if let Some(arr) = tools.get(list_key).and_then(|v| v.as_array()) {
+                        for entry in arr {
+                            if let Some(name) = entry.as_str() {
+                                push(
+                                    DependencyKind::Tool,
+                                    name,
+                                    node.id.clone(),
+                                    format!(
+                                        "nodes.{}.config.inline_definition.config.available_tools.{}",
+                                        node.id, list_key
+                                    ),
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    normalize_edges(edges)
+}
+
+fn extract_agent_edges(
+    template_id: &str,
+    template_name: &str,
+    definition: &wf_types::agent::AgentDefinition,
+) -> Vec<IndexedEdge> {
+    let Some(config) = definition.config.as_ref() else {
+        return Vec::new();
+    };
+    let mut edges = Vec::new();
+    let mut push = |kind: DependencyKind, raw: &str| {
+        edges.push(indexed_edge(
+            kind,
+            raw,
+            DEPENDENT_KIND_AGENT_TEMPLATE,
+            format!("agent:{}", template_id),
+            template_name,
+            "(agent-template)".to_string(),
+            format!("agent.{}.config", template_id),
+        ));
+    };
+    if let Some(profile) = config_string_value(config.profile_id.as_deref()) {
+        push(DependencyKind::Profile, profile);
+    }
+    if let Some(profile) = config_string_value(
+        config
+            .decision_policy
+            .as_ref()
+            .and_then(|policy| policy.decision_profile_id.as_deref()),
+    ) {
+        push(DependencyKind::Profile, profile);
+    }
+    if let Some(tools) = config.available_tools.as_ref() {
+        let empty: &[String] = &[];
+        let lists: [&[String]; 4] = [
+            tools.available.as_slice(),
+            tools.initial.as_deref().unwrap_or(empty),
+            tools.discoverable.as_deref().unwrap_or(empty),
+            tools.hidden.as_deref().unwrap_or(empty),
+        ];
+        for names in lists {
+            for name in names {
+                push(DependencyKind::Tool, name);
+            }
+        }
+    }
+    normalize_edges(edges)
+}
+
+fn config_string_value(value: Option<&str>) -> Option<&str> {
+    value.filter(|s| !s.trim().is_empty())
+}
+
+fn extract_trigger_edges(trigger: &wf_types::TriggerTemplateStorageMetadata) -> Vec<IndexedEdge> {
+    let Some(producer) = trigger.producer.as_ref() else {
+        return Vec::new();
+    };
+    let wf_types::trigger::TriggerTarget::Create {
+        workflow_id,
+        agent_id,
+        ..
+    } = producer.target()
+    else {
+        return Vec::new();
+    };
+    let mut edges = Vec::new();
+    if let Some(workflow_id) = workflow_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        edges.push(indexed_edge(
+            DependencyKind::SubWorkflow,
+            workflow_id,
+            DEPENDENT_KIND_TRIGGER_TARGET,
+            format!("trigger:{}", trigger.id),
+            &trigger.name,
+            "(trigger-target)".to_string(),
+            "producer.spec.target.workflow_id".to_string(),
+        ));
+    }
+    if let Some(agent_id) = agent_id.as_deref().filter(|s| !s.trim().is_empty()) {
+        edges.push(indexed_edge(
+            DependencyKind::SubWorkflow,
+            agent_id,
+            DEPENDENT_KIND_TRIGGER_TARGET,
+            format!("trigger:{}", trigger.id),
+            &trigger.name,
+            "(trigger-target)".to_string(),
+            "producer.spec.target.agent_id".to_string(),
+        ));
+    }
+    normalize_edges(edges)
+}
+
+async fn build_dependency_index(ctx: &ApiContext) -> crate::ApiResult<DependencyIndex> {
+    let mut index = DependencyIndex::default();
+    let workflows = ctx.storage.workflow.list(None).await?;
+    for workflow in &workflows {
+        let doc_key = format!("workflow:{}", workflow.id);
+        index.replace_doc(&doc_key, extract_workflow_edges(workflow));
+    }
+    for agent_id in ctx.registries.agent_templates().list() {
+        if let Some(template) = ctx.registries.agent_templates().get(&agent_id) {
+            let doc_key = format!("agent:{}", template.id);
+            index.replace_doc(
+                &doc_key,
+                extract_agent_edges(
+                    &template.id.to_string(),
+                    &template.name,
+                    &template.definition,
+                ),
+            );
+        }
+    }
+    let triggers = ctx.storage.trigger_template.list(None).await?;
+    for trigger in &triggers {
+        let doc_key = format!("trigger:{}", trigger.id);
+        index.replace_doc(&doc_key, extract_trigger_edges(trigger));
+    }
+    index.ready = true;
+    Ok(index)
+}
+
+async fn ensure_index_ready(ctx: &ApiContext) -> bool {
+    if ctx.dependency_index.read().await.ready {
+        return true;
+    }
+    let _guard = ctx.dependency_index_build.lock().await;
+    if ctx.dependency_index.read().await.ready {
+        return true;
+    }
+    match build_dependency_index(ctx).await {
+        Ok(index) => {
+            *ctx.dependency_index.write().await = index;
+            true
+        }
+        Err(err) => {
+            tracing::warn!(
+                target: "wf_api",
+                %err,
+                "dependency index build failed; falling back to scan"
+            );
+            false
+        }
+    }
+}
+
+/// Refresh the indexed outgoing edges of one dependent definition after its
+/// persisted write succeeded. No-op while the index is not materialized: the
+/// next build reads the storage snapshot fresh.
+pub(crate) async fn refresh_dependent_index(ctx: &ApiContext, kind: DefinitionKind, id: &str) {
+    let doc_key = match kind {
+        DefinitionKind::Workflow => format!("workflow:{id}"),
+        DefinitionKind::Agent => format!("agent:{id}"),
+        DefinitionKind::Trigger => format!("trigger:{id}"),
+        DefinitionKind::Node => return,
+    };
+    let edges = match kind {
+        DefinitionKind::Workflow => match ctx.storage.workflow.load(id).await {
+            Ok(Some(workflow)) => extract_workflow_edges(&workflow),
+            Ok(None) => Vec::new(),
+            Err(err) => {
+                tracing::warn!(target: "wf_api", kind = %kind.as_str(), id, %err, "dependency index refresh failed; invalidating index");
+                ctx.dependency_index.write().await.ready = false;
+                return;
+            }
+        },
+        DefinitionKind::Agent => match ctx.registries.agent_templates().get(id) {
+            Some(template) => extract_agent_edges(
+                &template.id.to_string(),
+                &template.name,
+                &template.definition,
+            ),
+            None => Vec::new(),
+        },
+        DefinitionKind::Trigger => match ctx.storage.trigger_template.load(id).await {
+            Ok(Some(trigger)) => extract_trigger_edges(&trigger),
+            Ok(None) => Vec::new(),
+            Err(err) => {
+                tracing::warn!(target: "wf_api", kind = %kind.as_str(), id, %err, "dependency index refresh failed; invalidating index");
+                ctx.dependency_index.write().await.ready = false;
+                return;
+            }
+        },
+        DefinitionKind::Node => unreachable!(),
+    };
+    let mut index = ctx.dependency_index.write().await;
+    if index.ready {
+        index.replace_doc(&doc_key, edges);
+    }
+}
+
+/// Remove one dependent definition's node from the reverse index after it
+/// was deleted.
+pub(crate) async fn remove_dependent_index(ctx: &ApiContext, kind: DefinitionKind, id: &str) {
+    let doc_key = match kind {
+        DefinitionKind::Workflow => format!("workflow:{id}"),
+        DefinitionKind::Agent => format!("agent:{id}"),
+        DefinitionKind::Trigger => format!("trigger:{id}"),
+        DefinitionKind::Node => return,
+    };
+    let mut index = ctx.dependency_index.write().await;
+    if index.ready {
+        index.remove_doc(&doc_key);
+    }
+}
 
 /// Revalidation outcome for one dependent workflow.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -281,7 +810,25 @@ fn workflow_level_tool_hits(
 }
 
 /// Find all workflow locations referencing `resource_id` of `kind`.
+///
+/// Uses the process-local materialized reverse index when available and
+/// falls back to a full scan when the index has not been built or failed.
 pub async fn find_dependents(
+    ctx: &ApiContext,
+    kind: DependencyKind,
+    resource_id: &str,
+) -> crate::ApiResult<Vec<DependentEntry>> {
+    if ensure_index_ready(ctx).await {
+        let candidates = resolve_candidates(ctx, kind, resource_id).await;
+        let index = ctx.dependency_index.read().await;
+        return Ok(index.lookup(kind, &candidates));
+    }
+    scan_dependents(ctx, kind, resource_id).await
+}
+
+/// Full-scan implementation kept as the index fallback and rebuild reference.
+/// Find all workflow locations referencing `resource_id` of `kind`.
+async fn scan_dependents(
     ctx: &ApiContext,
     kind: DependencyKind,
     resource_id: &str,
@@ -737,6 +1284,7 @@ pub async fn apply_write_impact(
     id: &str,
     action: &str,
 ) -> crate::ApiResult<UpdateImpactReport> {
+    refresh_dependent_index(ctx, kind, id).await;
     let dependency_kind = match kind {
         DefinitionKind::Workflow | DefinitionKind::Agent => DependencyKind::SubWorkflow,
         DefinitionKind::Node => DependencyKind::Node,
@@ -1152,6 +1700,56 @@ mod tests {
             created_at: 1000,
             updated_at: 1000,
         }
+    }
+
+    #[tokio::test]
+    async fn indexed_lookup_matches_scan_and_tracks_incremental_writes() {
+        let ctx = make_ctx();
+        ctx.storage
+            .workflow
+            .save(&workflow_with_profile("wf-initial", "p1"))
+            .await
+            .unwrap();
+
+        // First query materializes the process-local index.
+        let indexed = find_dependents(&ctx, DependencyKind::Profile, "p1")
+            .await
+            .unwrap();
+        let scanned = scan_dependents(&ctx, DependencyKind::Profile, "p1")
+            .await
+            .unwrap();
+        assert_eq!(indexed, scanned);
+        assert!(ctx.dependency_index.read().await.ready);
+
+        // A later write refreshes only that document's outgoing edges.
+        ctx.storage
+            .workflow
+            .save(&workflow_with_profile("wf-added", "p1"))
+            .await
+            .unwrap();
+        refresh_dependent_index(&ctx, DefinitionKind::Workflow, "wf-added").await;
+        let indexed = find_dependents(&ctx, DependencyKind::Profile, "p1")
+            .await
+            .unwrap();
+        let scanned = scan_dependents(&ctx, DependencyKind::Profile, "p1")
+            .await
+            .unwrap();
+        assert_eq!(indexed, scanned);
+        assert!(indexed.iter().any(|entry| entry.workflow_id == "wf-added"));
+
+        // Deleting the definition removes its edges without a full rebuild.
+        ctx.storage.workflow.delete("wf-added").await.unwrap();
+        remove_dependent_index(&ctx, DefinitionKind::Workflow, "wf-added").await;
+        let indexed = find_dependents(&ctx, DependencyKind::Profile, "p1")
+            .await
+            .unwrap();
+        assert!(indexed.iter().all(|entry| entry.workflow_id != "wf-added"));
+        assert_eq!(
+            indexed,
+            scan_dependents(&ctx, DependencyKind::Profile, "p1")
+                .await
+                .unwrap()
+        );
     }
 
     #[tokio::test]

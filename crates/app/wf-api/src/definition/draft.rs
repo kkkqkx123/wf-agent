@@ -309,6 +309,285 @@ pub async fn validate_draft_complete(
     }
 }
 
+/// Aggregated validation status of one draft.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftValidationStatus {
+    Valid,
+    Invalid,
+    Unavailable,
+}
+
+/// Structured validation result for a draft without conflating it with an
+/// API error. Blocking errors and non-blocking warnings stay separate; an
+/// unexpected validation/storage failure degrades to `Unavailable`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DraftValidation {
+    pub status: DraftValidationStatus,
+    pub errors: Vec<ValidationError>,
+    pub warnings: Vec<ValidationError>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+impl DraftValidation {
+    pub fn valid(warnings: Vec<ValidationError>) -> Self {
+        Self {
+            status: DraftValidationStatus::Valid,
+            errors: Vec::new(),
+            warnings,
+            message: None,
+        }
+    }
+
+    pub fn invalid(errors: Vec<ValidationError>, warnings: Vec<ValidationError>) -> Self {
+        Self {
+            status: DraftValidationStatus::Invalid,
+            errors,
+            warnings,
+            message: None,
+        }
+    }
+
+    pub fn unavailable(message: impl Into<String>) -> Self {
+        Self {
+            status: DraftValidationStatus::Unavailable,
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            message: Some(message.into()),
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.status == DraftValidationStatus::Valid
+    }
+}
+
+/// List-level summary of one draft with its aggregated validation.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct DraftSummary {
+    pub id: String,
+    pub name: String,
+    pub updated_at: i64,
+    pub validation: DraftValidation,
+}
+
+fn validation_outcome(result: ApiResult<Vec<ValidationError>>) -> DraftValidation {
+    match result {
+        Ok(warnings) => DraftValidation::valid(warnings),
+        Err(ApiError::Validation(detail)) => DraftValidation::invalid(
+            vec![ValidationError::new("draft", detail)],
+            Vec::new(),
+        ),
+        Err(other) => DraftValidation::unavailable(other.to_string()),
+    }
+}
+
+fn dry_run_outcome(result: ApiResult<wf_types::ValidationResult>) -> DraftValidation {
+    match result {
+        Ok(result) if result.is_valid() => DraftValidation::valid(result.warnings),
+        Ok(result) => DraftValidation::invalid(result.errors, result.warnings),
+        Err(ApiError::Validation(detail)) => DraftValidation::invalid(
+            vec![ValidationError::new("draft", detail)],
+            Vec::new(),
+        ),
+        Err(other) => DraftValidation::unavailable(other.to_string()),
+    }
+}
+
+/// Validate an already loaded workflow draft document.
+pub async fn validate_workflow_draft_outcome(
+    ctx: &ApiContext,
+    draft: &wf_types::WorkflowDefinition,
+) -> DraftValidation {
+    validation_outcome(
+        crate::workflow::validation::validate_workflow_for_publish(ctx, draft).await,
+    )
+}
+
+/// Validate an already loaded agent draft document.
+pub async fn validate_agent_draft_outcome(
+    ctx: &ApiContext,
+    draft: &wf_types::agent::AgentDefinition,
+) -> DraftValidation {
+    validation_outcome(crate::agent::validate_agent_definition(ctx, draft))
+}
+
+/// Validate an already loaded node template draft document.
+pub fn validate_node_draft_outcome(
+    draft: &wf_types::NodeTemplateStorageMetadata,
+) -> DraftValidation {
+    dry_run_outcome(Ok(
+        crate::template::node_template::validate_node_template_dry_run(draft),
+    ))
+}
+
+/// Validate an already loaded trigger template draft document.
+pub async fn validate_trigger_draft_outcome(
+    ctx: &ApiContext,
+    draft: &wf_types::TriggerTemplateStorageMetadata,
+) -> DraftValidation {
+    dry_run_outcome(crate::trigger::template::validate_dry_run(ctx, draft).await)
+}
+
+/// Structured validation result for an existing draft.
+pub async fn validate_draft_outcome(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    id: &str,
+) -> ApiResult<DraftValidation> {
+    match kind {
+        DefinitionKind::Workflow => {
+            let draft = crate::workflow::draft::get_draft(ctx, id).await?;
+            Ok(validate_workflow_draft_outcome(ctx, &draft).await)
+        }
+        DefinitionKind::Agent => {
+            let draft = crate::agent::agent_draft::get_draft(ctx, id).await?;
+            Ok(validate_agent_draft_outcome(ctx, &draft).await)
+        }
+        DefinitionKind::Node => {
+            let draft = crate::template::node_draft::get_draft(ctx, id).await?;
+            Ok(validate_node_draft_outcome(&draft))
+        }
+        DefinitionKind::Trigger => {
+            let draft = crate::trigger::trigger_draft::get_draft(ctx, id).await?;
+            Ok(validate_trigger_draft_outcome(ctx, &draft).await)
+        }
+    }
+}
+
+enum DraftDoc {
+    Workflow(wf_types::WorkflowDefinition),
+    Agent(wf_types::agent::AgentDefinition),
+    Node(wf_types::NodeTemplateStorageMetadata),
+    Trigger(wf_types::TriggerTemplateStorageMetadata),
+}
+
+impl DraftDoc {
+    fn id(&self) -> String {
+        match self {
+            Self::Workflow(d) => d.id.to_string(),
+            Self::Agent(d) => d.id.to_string(),
+            Self::Node(d) => d.id.to_string(),
+            Self::Trigger(d) => d.id.to_string(),
+        }
+    }
+
+    fn name(&self) -> String {
+        match self {
+            Self::Workflow(d) => d.name.clone(),
+            Self::Agent(d) => d.name.clone(),
+            Self::Node(d) => d.name.clone(),
+            Self::Trigger(d) => d.name.clone(),
+        }
+    }
+
+    fn updated_at(&self) -> i64 {
+        match self {
+            Self::Workflow(d) => d.updated_at,
+            Self::Agent(d) => d.updated_at,
+            Self::Node(d) => d.updated_at,
+            Self::Trigger(d) => d.updated_at,
+        }
+    }
+
+    async fn validate(&self, ctx: &ApiContext) -> DraftValidation {
+        match self {
+            Self::Workflow(d) => validate_workflow_draft_outcome(ctx, d).await,
+            Self::Agent(d) => validate_agent_draft_outcome(ctx, d).await,
+            Self::Node(d) => validate_node_draft_outcome(d),
+            Self::Trigger(d) => validate_trigger_draft_outcome(ctx, d).await,
+        }
+    }
+}
+
+async fn load_draft_docs(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    definition_id: Option<&str>,
+) -> ApiResult<Vec<DraftDoc>> {
+    Ok(match kind {
+        DefinitionKind::Workflow => {
+            let drafts = match definition_id {
+                Some(id) => crate::workflow::draft::list_drafts_of(ctx, id).await?,
+                None => crate::workflow::draft::list_drafts(ctx).await?,
+            };
+            drafts.into_iter().map(DraftDoc::Workflow).collect()
+        }
+        DefinitionKind::Agent => {
+            let drafts = match definition_id {
+                Some(id) => crate::agent::agent_draft::list_drafts_of(ctx, id).await?,
+                None => crate::agent::agent_draft::list_drafts(ctx).await?,
+            };
+            drafts.into_iter().map(DraftDoc::Agent).collect()
+        }
+        DefinitionKind::Node => {
+            let drafts = match definition_id {
+                Some(id) => crate::template::node_draft::list_drafts_of(ctx, id).await?,
+                None => crate::template::node_draft::list_drafts(ctx).await?,
+            };
+            drafts.into_iter().map(DraftDoc::Node).collect()
+        }
+        DefinitionKind::Trigger => {
+            let drafts = match definition_id {
+                Some(id) => crate::trigger::trigger_draft::list_drafts_of(ctx, id).await?,
+                None => crate::trigger::trigger_draft::list_drafts(ctx).await?,
+            };
+            drafts.into_iter().map(DraftDoc::Trigger).collect()
+        }
+    })
+}
+
+/// List one page of draft summaries with aggregated validation.
+///
+/// Validation runs against the documents loaded by the list itself (no
+/// second storage read), with a bounded concurrency and per-item failure
+/// isolation: a failing item becomes `unavailable` without dropping the
+/// row or failing the whole list.
+pub async fn list_draft_summaries(
+    ctx: &ApiContext,
+    kind: DefinitionKind,
+    definition_id: Option<&str>,
+    limit: Option<usize>,
+    offset: Option<usize>,
+) -> ApiResult<Vec<DraftSummary>> {
+    use futures::StreamExt;
+
+    let mut docs = load_draft_docs(ctx, kind, definition_id).await?;
+    docs.sort_by(|a, b| {
+        b.updated_at()
+            .cmp(&a.updated_at())
+            .then_with(|| a.id().cmp(&b.id()))
+    });
+    let skip = offset.unwrap_or(0);
+    let docs: Vec<DraftDoc> = docs
+        .into_iter()
+        .skip(skip)
+        .take(limit.unwrap_or(usize::MAX))
+        .collect();
+
+    const VALIDATION_CONCURRENCY: usize = 4;
+    let mut summaries: Vec<(usize, DraftSummary)> = futures::stream::iter(
+        docs.into_iter().enumerate().map(|(idx, doc)| async move {
+            let validation = doc.validate(ctx).await;
+            (
+                idx,
+                DraftSummary {
+                    id: doc.id(),
+                    name: doc.name(),
+                    updated_at: doc.updated_at(),
+                    validation,
+                },
+            )
+        }),
+    )
+    .buffer_unordered(VALIDATION_CONCURRENCY)
+    .collect()
+    .await;
+    summaries.sort_by_key(|(idx, _)| *idx);
+    Ok(summaries.into_iter().map(|(_, summary)| summary).collect())
+}
+
 /// Turn a dry-run validation result into promotion preview output.
 ///
 /// An invalid draft cannot be promoted and is rejected with the reason;

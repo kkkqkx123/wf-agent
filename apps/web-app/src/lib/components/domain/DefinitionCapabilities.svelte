@@ -181,14 +181,27 @@
 
 	async function validate(draftId: string): Promise<void> {
 		try {
-			const issues = await validateDefinitionDraft(kind, draftId);
+			const validation = await validateDefinitionDraft(kind, draftId);
 			drafts = drafts.map((draft) =>
-				draft.id === draftId ? { ...draft, valid: issues.length === 0, issues } : draft,
+				draft.id === draftId
+					? {
+							...draft,
+							valid: validation.valid,
+							status: validation.status,
+							errors: validation.errors,
+							warnings: validation.warnings,
+							issues: validation.issues,
+						}
+					: draft,
 			);
+			if (validation.status === 'unavailable') {
+				toasts.error(validation.message ?? t('domain.definition.validateFailed'));
+				return;
+			}
 			toasts.success(
-				issues.length === 0
+				validation.valid
 					? t('domain.definition.validatePassed')
-					: t('domain.definition.validateIssues', { count: issues.length }),
+					: t('domain.definition.validateIssues', { count: validation.errors.length }),
 			);
 		} catch (e) {
 			toasts.error(

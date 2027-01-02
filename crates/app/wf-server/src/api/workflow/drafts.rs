@@ -10,7 +10,10 @@ use axum::{Json, Router};
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use crate::api::definition::drafts::ValidationIssueDoc;
+use crate::api::definition::drafts::{
+    DraftDetailDoc, DraftSummaryDoc, DraftValidationDoc, LifecycleStatusDoc, PromoteAllItemDoc,
+    PromotionDoc, ValidationIssueDoc,
+};
 use crate::envelope::{error_response, ok};
 use crate::extract::IdPath;
 use crate::router::ApiState;
@@ -43,6 +46,10 @@ pub(crate) fn routes() -> Router<ApiState> {
 pub(crate) struct DraftListQuery {
     /// Narrow the list to the drafts of one definition.
     definition_id: Option<String>,
+    /// Maximum number of drafts to return (validation runs on this page).
+    limit: Option<usize>,
+    /// Number of drafts to skip before applying `limit`.
+    offset: Option<usize>,
 }
 
 #[utoipa::path(
@@ -51,21 +58,27 @@ pub(crate) struct DraftListQuery {
     operation_id = "get_workflows_drafts",
     tag = "workflow",
     params(DraftListQuery),
-    responses((status = 200, description = "Draft list: array of full workflow definitions (free-form; drafts may be incomplete and never execute directly)", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Draft list: array of full workflow definitions (free-form; drafts may be incomplete and never execute directly)", body = crate::envelope::ApiEnvelope<Vec<DraftSummaryDoc>>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_list_drafts(
     State(state): State<ApiState>,
     Query(query): Query<DraftListQuery>,
 ) -> impl IntoResponse {
-    let drafts = match query.definition_id {
-        Some(definition_id) => {
-            wf_api::workflow::draft::list_drafts_of(&state.ctx, &definition_id).await
-        }
-        None => wf_api::workflow::draft::list_drafts(&state.ctx).await,
-    };
-    match drafts {
-        Ok(drafts) => ok(drafts).into_response(),
+    let summaries = wf_api::list_draft_summaries(
+        &state.ctx,
+        KIND,
+        query.definition_id.as_deref(),
+        query.limit,
+        query.offset,
+    )
+    .await;
+    match summaries {
+        Ok(summaries) => ok(summaries
+            .into_iter()
+            .map(DraftSummaryDoc::from)
+            .collect::<Vec<_>>())
+        .into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -76,7 +89,7 @@ pub(crate) async fn handle_list_drafts(
     operation_id = "post_workflows_drafts",
     tag = "workflow",
     request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Workflow draft id", body = crate::envelope::ApiEnvelope<String>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_save_draft(
@@ -95,7 +108,7 @@ pub(crate) async fn handle_save_draft(
     operation_id = "get_workflows_drafts_id",
     tag = "workflow",
     params(IdPath),
-    responses((status = 200, description = "Draft detail: full workflow definition (free-form; may be incomplete)", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Draft detail with validation", body = crate::envelope::ApiEnvelope<DraftDetailDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_get_draft(
@@ -103,7 +116,17 @@ pub(crate) async fn handle_get_draft(
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
     match wf_api::workflow::draft::get_draft(&state.ctx, &path.id).await {
-        Ok(draft) => ok(draft).into_response(),
+        Ok(draft) => {
+            let validation = wf_api::definition::draft::validate_workflow_draft_outcome(&state.ctx, &draft).await;
+            ok(DraftDetailDoc::new(
+                draft.id.to_string(),
+                draft.name.clone(),
+                draft.updated_at,
+                validation,
+                &draft,
+            ))
+            .into_response()
+        }
         Err(e) => error_response(e),
     }
 }
@@ -114,7 +137,7 @@ pub(crate) async fn handle_get_draft(
     operation_id = "delete_workflows_drafts_id",
     tag = "workflow",
     params(IdPath),
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Draft deleted", body = crate::envelope::ApiEnvelope<bool>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_delete_draft(
@@ -128,7 +151,6 @@ pub(crate) async fn handle_delete_draft(
 }
 
 pub(crate) use crate::api::system::dependencies::PromoteReportDoc;
-use crate::api::definition::drafts::PromotionDoc;
 
 #[utoipa::path(
     post,
@@ -161,16 +183,26 @@ pub(crate) async fn handle_promote_draft(
     post,
     path = "/api/v1/workflows/drafts/promote-all",
     tag = "workflow",
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Per-draft promotion outcomes", body = crate::envelope::ApiEnvelope<Vec<PromoteAllItemDoc>>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_promote_all(State(state): State<ApiState>) -> impl IntoResponse {
     let outcomes = wf_api::workflow::draft::promote_all_drafts(&state.ctx).await;
-    let views: Vec<serde_json::Value> = outcomes
+    let views: Vec<PromoteAllItemDoc> = outcomes
         .into_iter()
         .map(|(id, result)| match result {
-            Ok(report) => serde_json::json!({"id": id, "ok": true, "report": report}),
-            Err(e) => serde_json::json!({"id": id, "ok": false, "error": e.to_string()}),
+            Ok(report) => PromoteAllItemDoc {
+                id,
+                ok: true,
+                report: Some(PromoteReportDoc::from(report)),
+                error: None,
+            },
+            Err(e) => PromoteAllItemDoc {
+                id,
+                ok: false,
+                report: None,
+                error: Some(e.to_string()),
+            },
         })
         .collect();
     ok(views).into_response()
@@ -182,19 +214,15 @@ pub(crate) async fn handle_promote_all(State(state): State<ApiState>) -> impl In
     operation_id = "get_workflows_drafts_id_validate",
     tag = "workflow",
     params(IdPath),
-    responses((status = 200, description = "Draft validation issues (empty when promotable)", body = crate::envelope::ApiEnvelope<Vec<ValidationIssueDoc>>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Structured draft validation result (invalid drafts still return 200)", body = crate::envelope::ApiEnvelope<DraftValidationDoc>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_validate_draft(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    match wf_api::definition::draft::validate_draft_complete(&state.ctx, KIND, &path.id).await {
-        Ok(warnings) => ok(warnings
-            .into_iter()
-            .map(ValidationIssueDoc::from)
-            .collect::<Vec<_>>())
-        .into_response(),
+    match wf_api::definition::draft::validate_draft_outcome(&state.ctx, KIND, &path.id).await {
+        Ok(validation) => ok(DraftValidationDoc::from(validation)).into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -205,14 +233,17 @@ pub(crate) async fn handle_validate_draft(
     operation_id = "get_workflows_id_lifecycle",
     tag = "workflow",
     params(IdPath),
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Definition lifecycle", body = crate::envelope::ApiEnvelope<Option<LifecycleStatusDoc>>), (status = 404, description = "Not found", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_lifecycle(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
 ) -> impl IntoResponse {
-    ok(wf_api::definition::draft::lifecycle_of(&state.ctx, KIND, &path.id).await).into_response()
+    let status = wf_api::definition::draft::lifecycle_of(&state.ctx, KIND, &path.id)
+        .await
+        .map(LifecycleStatusDoc::from);
+    ok(status).into_response()
 }
 
 #[cfg(test)]

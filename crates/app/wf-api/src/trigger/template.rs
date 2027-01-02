@@ -357,6 +357,12 @@ pub async fn delete(ctx: &ApiContext, id: &str) -> ApiResult<bool> {
         )
         .await?;
         let _ = ctx.storage.template_usage.delete(id).await;
+        crate::infra::dependency::remove_dependent_index(
+            ctx,
+            crate::definition::draft::DefinitionKind::Trigger,
+            id,
+        )
+        .await;
     }
     Ok(deleted)
 }

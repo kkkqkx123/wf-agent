@@ -43,7 +43,15 @@ pub async fn save_draft(
     workflow: &wf_types::WorkflowDefinition,
 ) -> ApiResult<()> {
     validate_draft_parse(workflow)?;
-    ctx.storage.workflow_draft.save(workflow).await?;
+    let mut next = workflow.clone();
+    next.revision = ctx
+        .storage
+        .workflow_draft
+        .load(&next.id)
+        .await?
+        .map(|stored| stored.revision + 1)
+        .unwrap_or(1);
+    ctx.storage.workflow_draft.save(&next).await?;
     Ok(())
 }
 

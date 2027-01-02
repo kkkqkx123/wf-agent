@@ -27,7 +27,6 @@ export {
 	deleteTemplate,
 	exportTemplate,
 	getTemplateDetail,
-	importTemplate,
 	isHttpError,
 	isRunnableTemplate,
 	listFeaturedTemplates,

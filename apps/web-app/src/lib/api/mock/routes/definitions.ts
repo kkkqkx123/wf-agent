@@ -63,13 +63,19 @@ function lockHolder(body: unknown): {
 	owner_id: string;
 	owner_name: string;
 	expires_at: number;
+	lease_id: string;
 } {
-	const row = (body ?? {}) as { owner_id?: unknown; owner_name?: unknown };
+	const row = (body ?? {}) as {
+		owner_id?: unknown;
+		owner_name?: unknown;
+		lease_id?: unknown;
+	};
 	return {
 		owner_id: typeof row.owner_id === 'string' && row.owner_id ? row.owner_id : 'preview-owner',
 		owner_name:
 			typeof row.owner_name === 'string' && row.owner_name ? row.owner_name : 'Preview Owner',
 		expires_at: FIXTURE_EPOCH,
+		lease_id: typeof row.lease_id === 'string' && row.lease_id ? row.lease_id : 'lease-preview',
 	};
 }
 
@@ -383,4 +389,24 @@ export function registerDefinitions(router: MockRouter): void {
 	router.on('POST', '/api/v1/agents/{id}/lock/acquire', (_p, _q, body) => lockHolder(body));
 	router.on('POST', '/api/v1/agents/{id}/lock/heartbeat', (_p, _q, body) => lockHolder(body));
 	router.on('POST', '/api/v1/agents/{id}/lock/release', () => null);
+
+	// ---------- lifecycle, dependency and LSP trust preview defaults ----------
+	for (const path of [
+		'/api/v1/workflows/{id}/lifecycle',
+		'/api/v1/agents/{id}/lifecycle',
+		'/api/v1/templates/node/{id}/lifecycle',
+		'/api/v1/templates/trigger/{id}/lifecycle',
+	]) {
+		router.on('GET', path, () => 'formal');
+	}
+	router.on('GET', '/api/v1/dependencies/dependents', () => []);
+	router.on('GET', '/api/v1/dependencies/impact', () => ({
+		resource_kind: 'workflow',
+		resource_id: 'preview',
+		dependents: [],
+		error_count: 0,
+		warning_count: 0,
+		pass_count: 0,
+	}));
+	router.on('POST', '/api/v1/lsp/trust', () => ({}));
 }

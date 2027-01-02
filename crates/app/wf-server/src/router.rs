@@ -114,6 +114,7 @@ pub fn api_router_with_dirs_and_backends(
         .merge(api::workflow::approvals::routes())
         .merge(api::workflow::directory_policies::routes())
         .merge(api::workflow::drafts::routes())
+        .merge(api::definition::config::routes())
         // agent loop + profiles + decision surface
         .merge(api::agent::profiles::routes())
         .merge(api::agent::definitions::routes())

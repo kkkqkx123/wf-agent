@@ -1,4 +1,4 @@
-//! Single-writer editing lease per workflow, held in process memory.
+//! Single-writer editing lease per definition, held in process memory.
 //!
 //! The web editor claims a lease before entering edit mode, renews it with a
 //! heartbeat and releases it on exit. Lease state is intentionally not
@@ -10,44 +10,38 @@ use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use axum::extract::{Path, State};
-use axum::response::IntoResponse;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use serde::Serialize;
 use utoipa::ToSchema;
 
-use crate::envelope::{err, ok, InvalidParams};
+use crate::envelope::{conflict_with_details, err, ok, InvalidParams};
 use crate::extract::IdPath;
 use crate::router::ApiState;
 
 /// Lease duration; comfortably longer than the client heartbeat interval so
 /// one dropped beat does not free the lease.
-const LEASE_MS: u64 = 90_000;
+pub(crate) const LEASE_MS: u64 = 90_000;
 
-fn now_ms() -> u64 {
+pub(crate) fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_millis() as u64
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub(crate) struct DefinitionLocks {
     leases: Arc<Mutex<HashMap<String, Lease>>>,
 }
 
-impl Default for DefinitionLocks {
-    fn default() -> Self {
-        Self {
-            leases: Arc::new(Mutex::new(HashMap::new())),
-        }
-    }
-}
-
 struct Lease {
-    pub(crate) owner_id: String,
-    pub(crate) owner_name: String,
+    lease_id: String,
+    owner_id: String,
+    owner_name: String,
     expires_at: u64,
 }
 
@@ -56,95 +50,132 @@ impl Lease {
         self.expires_at > now
     }
 
-    fn view(&self) -> LockView {
+    fn holder(&self) -> LockView {
         LockView {
             owner_id: self.owner_id.clone(),
             owner_name: self.owner_name.clone(),
             expires_at: self.expires_at,
+            lease_id: None,
         }
+    }
+
+    fn grant(&self) -> LockView {
+        LockView {
+            owner_id: self.owner_id.clone(),
+            owner_name: self.owner_name.clone(),
+            expires_at: self.expires_at,
+            lease_id: Some(self.lease_id.clone()),
+        }
+    }
+}
+
+pub(crate) enum ReleaseOutcome {
+    Released(Option<LockView>),
+    InvalidLease(Option<LockView>),
+}
+
+impl ReleaseOutcome {
+    #[cfg(test)]
+    fn is_released(&self) -> bool {
+        matches!(self, Self::Released(None))
     }
 }
 
 impl DefinitionLocks {
     pub(crate) fn current(&self, kind: &str, id: &str, now: u64) -> Option<LockView> {
-        let key = format!("{}:{}", kind, id);
+        let key = format!("{kind}:{id}");
         let leases = self.leases.lock().expect("lock map mutex");
         leases
             .get(&key)
             .filter(|lease| lease.active(now))
-            .map(Lease::view)
+            .map(Lease::holder)
     }
 
-    /// Claim the lease when free (or renew own claim); an active claim by a
-    /// different owner wins and is reported back untouched.
+    /// Claim the lease when free. Any active lease wins, including one held
+    /// by the same client id, so two tabs sharing an owner cannot both edit.
     pub(crate) fn acquire(
         &self,
         kind: &str,
         id: &str,
         owner_id: &str,
         owner_name: &str,
-    ) -> LockView {
+    ) -> Result<LockView, LockView> {
         let now = now_ms();
-        let key = format!("{}:{}", kind, id);
+        let key = format!("{kind}:{id}");
         let mut leases = self.leases.lock().expect("lock map mutex");
-        let entry = leases.entry(key).or_insert(Lease {
+        if let Some(lease) = leases.get(&key) {
+            if lease.active(now) {
+                return Err(lease.holder());
+            }
+        }
+        let lease = Lease {
+            lease_id: format!("lease-{}", wf_common::generate_id()),
             owner_id: owner_id.to_string(),
             owner_name: owner_name.to_string(),
-            expires_at: 0,
-        });
-        if !entry.active(now) || entry.owner_id == owner_id {
-            entry.owner_id = owner_id.to_string();
-            entry.owner_name = owner_name.to_string();
-            entry.expires_at = now + LEASE_MS;
-        }
-        entry.view()
+            expires_at: now + LEASE_MS,
+        };
+        let view = lease.grant();
+        leases.insert(key, lease);
+        Ok(view)
     }
 
-    /// Extend an own lease, or report the active foreign holder. `None`
-    /// means there is nothing to renew; the expired entry is dropped.
-    pub(crate) fn heartbeat(&self, kind: &str, id: &str, owner_id: &str) -> Option<LockView> {
+    /// Extend a lease only when the presented lease id matches an active
+    /// lease. A mismatched token never mutates or revives the lease.
+    pub(crate) fn heartbeat(&self, kind: &str, id: &str, lease_id: &str) -> Option<LockView> {
         let now = now_ms();
-        let key = format!("{}:{}", kind, id);
+        let key = format!("{kind}:{id}");
         let mut leases = self.leases.lock().expect("lock map mutex");
-        match leases.get_mut(&key) {
-            Some(lease) if lease.active(now) => {
-                if lease.owner_id == owner_id {
-                    lease.expires_at = now + LEASE_MS;
-                }
-                Some(lease.view())
-            }
-            Some(_) => {
-                leases.remove(&key);
-                None
-            }
-            None => None,
-        }
-    }
-
-    /// Drop the lease when held by `owner_id` (or already expired); a lease
-    /// held by someone else is left untouched. Returns the remaining holder.
-    pub(crate) fn release(&self, kind: &str, id: &str, owner_id: &str) -> Option<LockView> {
-        let now = now_ms();
-        let key = format!("{}:{}", kind, id);
-        let mut leases = self.leases.lock().expect("lock map mutex");
-        let removable = leases
-            .get(&key)
-            .is_some_and(|lease| lease.owner_id == owner_id || !lease.active(now));
-        if removable {
+        let lease = leases.get_mut(&key)?;
+        if !lease.active(now) {
             leases.remove(&key);
+            return None;
         }
+        if lease.lease_id != lease_id {
+            return None;
+        }
+        lease.expires_at = now + LEASE_MS;
+        Some(lease.grant())
+    }
+
+    /// Drop the lease only when the presented lease id matches an active
+    /// lease. Returns whether the token was accepted plus the remaining
+    /// holder for conflict reporting.
+    pub(crate) fn release(&self, kind: &str, id: &str, lease_id: &str) -> ReleaseOutcome {
+        let now = now_ms();
+        let key = format!("{kind}:{id}");
+        let mut leases = self.leases.lock().expect("lock map mutex");
+        let Some(lease) = leases.get(&key) else {
+            return ReleaseOutcome::Released(None);
+        };
+        if !lease.active(now) {
+            leases.remove(&key);
+            return ReleaseOutcome::Released(None);
+        }
+        if lease.lease_id != lease_id {
+            return ReleaseOutcome::InvalidLease(Some(lease.holder()));
+        }
+        leases.remove(&key);
+        ReleaseOutcome::Released(None)
+    }
+
+    /// Validate that a write presents the currently active lease token.
+    pub(crate) fn verify(&self, kind: &str, id: &str, lease_id: &str) -> bool {
+        let now = now_ms();
+        let key = format!("{kind}:{id}");
+        let leases = self.leases.lock().expect("lock map mutex");
         leases
             .get(&key)
-            .filter(|lease| lease.active(now))
-            .map(Lease::view)
+            .is_some_and(|lease| lease.active(now) && lease.lease_id == lease_id)
     }
 }
 
-#[derive(Serialize, ToSchema)]
+#[derive(Debug, Serialize, ToSchema)]
 pub(crate) struct LockView {
     pub(crate) owner_id: String,
     pub(crate) owner_name: String,
-    expires_at: u64,
+    pub(crate) expires_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) lease_id: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -155,7 +186,7 @@ pub(crate) struct AcquireLockBody {
 
 #[derive(Deserialize, ToSchema)]
 pub(crate) struct OwnerBody {
-    pub(crate) owner_id: String,
+    pub(crate) lease_id: String,
 }
 
 /// Publish a lease holder transition on the shared event bus. Pushes carry
@@ -187,6 +218,114 @@ pub(crate) async fn publish_lock_event(
     };
     if let Err(err) = wf_api::infra::events::dispatch(ctx, event).await {
         tracing::warn!(target: "wf_server", %kind, %id, %action, %err, "lock event dispatch failed");
+    }
+}
+
+fn lock_conflict(holder: &LockView) -> Response {
+    let body = conflict_with_details(
+        "LOCK_CONFLICT",
+        format!(
+            "definition is being edited by {} ({})",
+            holder.owner_name, holder.owner_id
+        ),
+        serde_json::json!({
+            "owner_id": holder.owner_id,
+            "owner_name": holder.owner_name,
+            "expires_at": holder.expires_at,
+        }),
+    );
+    (StatusCode::CONFLICT, Json(body)).into_response()
+}
+
+fn invalid_lease() -> Response {
+    let body = conflict_with_details(
+        "LEASE_INVALID",
+        "editing lease is missing, expired, or does not match this definition",
+        serde_json::json!({ "reason": "lease_invalid" }),
+    );
+    (StatusCode::CONFLICT, Json(body)).into_response()
+}
+
+pub(crate) async fn acquire_lock_response(
+    state: &ApiState,
+    kind: &str,
+    id: &str,
+    body: AcquireLockBody,
+) -> Response {
+    if body.owner_id.is_empty() {
+        return err(InvalidParams::validation("owner_id must not be empty")).into_response();
+    }
+    match state
+        .locks
+        .acquire(kind, id, &body.owner_id, &body.owner_name)
+    {
+        Ok(view) => {
+            publish_lock_event(
+                &state.ctx,
+                kind,
+                id,
+                "acquired",
+                &view.owner_id,
+                &view.owner_name,
+            )
+            .await;
+            ok(view).into_response()
+        }
+        Err(holder) => lock_conflict(&holder),
+    }
+}
+
+pub(crate) async fn heartbeat_lock_response(
+    state: &ApiState,
+    kind: &str,
+    id: &str,
+    body: OwnerBody,
+) -> Response {
+    match state.locks.heartbeat(kind, id, &body.lease_id) {
+        Some(view) => ok(view).into_response(),
+        None => invalid_lease(),
+    }
+}
+
+pub(crate) async fn release_lock_response(
+    state: &ApiState,
+    kind: &str,
+    id: &str,
+    body: OwnerBody,
+) -> Response {
+    let before = state.locks.current(kind, id, now_ms());
+    match state.locks.release(kind, id, &body.lease_id) {
+        ReleaseOutcome::Released(after) => {
+            if let Some(prev) = before {
+                publish_lock_event(
+                    &state.ctx,
+                    kind,
+                    id,
+                    "released",
+                    &prev.owner_id,
+                    &prev.owner_name,
+                )
+                .await;
+            }
+            ok(after).into_response()
+        }
+        ReleaseOutcome::InvalidLease(holder) => {
+            let details = holder
+                .map(|h| {
+                    serde_json::json!({
+                        "owner_id": h.owner_id,
+                        "owner_name": h.owner_name,
+                        "expires_at": h.expires_at,
+                    })
+                })
+                .unwrap_or_else(|| serde_json::json!({ "reason": "lease_invalid" }));
+            let body = conflict_with_details(
+                "LEASE_INVALID",
+                "editing lease is missing, expired, or does not match this definition",
+                details,
+            );
+            (StatusCode::CONFLICT, Json(body)).into_response()
+        }
     }
 }
 
@@ -222,7 +361,7 @@ pub(crate) async fn handle_get_lock(
     tag = "workflow",
     params(IdPath),
     request_body = AcquireLockBody,
-    responses((status = 200, description = "Active holder after the claim attempt", body = crate::envelope::ApiEnvelope<crate::api::workflow::locks::LockView>), (status = 400, description = "Missing owner id", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Granted lease", body = crate::envelope::ApiEnvelope<crate::api::workflow::locks::LockView>), (status = 400, description = "Missing owner id", body = crate::envelope::ErrorResponse), (status = 409, description = "Lease held by another editor", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_acquire_lock(
@@ -230,28 +369,7 @@ pub(crate) async fn handle_acquire_lock(
     Path(path): Path<IdPath>,
     Json(body): Json<AcquireLockBody>,
 ) -> impl IntoResponse {
-    if body.owner_id.is_empty() {
-        return err(InvalidParams::validation("owner_id must not be empty")).into_response();
-    }
-    let before = state
-        .locks
-        .current("workflow", &path.id, now_ms())
-        .map(|view| view.owner_id);
-    let view = state
-        .locks
-        .acquire("workflow", &path.id, &body.owner_id, &body.owner_name);
-    if before.as_deref() != Some(view.owner_id.as_str()) {
-        publish_lock_event(
-            &state.ctx,
-            "workflow",
-            &path.id,
-            "acquired",
-            &view.owner_id,
-            &view.owner_name,
-        )
-        .await;
-    }
-    ok(view).into_response()
+    acquire_lock_response(&state, "workflow", &path.id, body).await
 }
 
 #[utoipa::path(
@@ -260,7 +378,7 @@ pub(crate) async fn handle_acquire_lock(
     tag = "workflow",
     params(IdPath),
     request_body = OwnerBody,
-    responses((status = 200, description = "Active holder after the renewal attempt", body = crate::envelope::ApiEnvelope<crate::api::workflow::locks::LockView>), (status = 400, description = "No active lease to renew", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Active lease after renewal", body = crate::envelope::ApiEnvelope<crate::api::workflow::locks::LockView>), (status = 409, description = "Lease is no longer valid", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_heartbeat_lock(
@@ -268,24 +386,7 @@ pub(crate) async fn handle_heartbeat_lock(
     Path(path): Path<IdPath>,
     Json(body): Json<OwnerBody>,
 ) -> impl IntoResponse {
-    let before = state.locks.current("workflow", &path.id, now_ms());
-    match state.locks.heartbeat("workflow", &path.id, &body.owner_id) {
-        Some(view) => ok(view).into_response(),
-        None => {
-            if let Some(prev) = before {
-                publish_lock_event(
-                    &state.ctx,
-                    "workflow",
-                    &path.id,
-                    "expired",
-                    &prev.owner_id,
-                    &prev.owner_name,
-                )
-                .await;
-            }
-            err(InvalidParams::validation("no active lease to renew")).into_response()
-        }
-    }
+    heartbeat_lock_response(&state, "workflow", &path.id, body).await
 }
 
 #[utoipa::path(
@@ -294,7 +395,7 @@ pub(crate) async fn handle_heartbeat_lock(
     tag = "workflow",
     params(IdPath),
     request_body = OwnerBody,
-    responses((status = 200, description = "Remaining holder, null after a successful release", body = crate::envelope::ApiEnvelope<Option<crate::api::workflow::locks::LockView>>), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
+    responses((status = 200, description = "Remaining holder, null after a successful release", body = crate::envelope::ApiEnvelope<Option<crate::api::workflow::locks::LockView>>), (status = 409, description = "Lease token does not match", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
     security(("api_key" = []))
 )]
 pub(crate) async fn handle_release_lock(
@@ -302,25 +403,7 @@ pub(crate) async fn handle_release_lock(
     Path(path): Path<IdPath>,
     Json(body): Json<OwnerBody>,
 ) -> impl IntoResponse {
-    let before = state.locks.current("workflow", &path.id, now_ms());
-    let after = state.locks.release("workflow", &path.id, &body.owner_id);
-    if let Some(prev) = before {
-        let changed = after
-            .as_ref()
-            .is_none_or(|view| view.owner_id != prev.owner_id);
-        if changed {
-            publish_lock_event(
-                &state.ctx,
-                "workflow",
-                &path.id,
-                "released",
-                &prev.owner_id,
-                &prev.owner_name,
-            )
-            .await;
-        }
-    }
-    ok(after).into_response()
+    release_lock_response(&state, "workflow", &path.id, body).await
 }
 
 #[cfg(test)]
@@ -328,38 +411,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn acquire_is_idempotent_for_holder_and_blocks_others() {
+    fn acquire_blocks_even_the_same_owner_until_expired() {
         let locks = DefinitionLocks::default();
-        let mine = locks.acquire("workflow", "wf", "a", "Alice");
+        let mine = locks.acquire("workflow", "wf", "a", "Alice").expect("first");
         assert_eq!(mine.owner_id, "a");
-        let stolen = locks.acquire("workflow", "wf", "b", "Bob");
-        assert_eq!(stolen.owner_id, "a");
-        let renewed = locks.acquire("workflow", "wf", "a", "Alice");
-        assert_eq!(renewed.owner_id, "a");
+        assert!(mine.lease_id.is_some());
+        let conflict = locks
+            .acquire("workflow", "wf", "a", "Alice")
+            .expect_err("held");
+        assert_eq!(conflict.owner_id, "a");
+        assert!(conflict.lease_id.is_none());
     }
 
     #[test]
-    fn heartbeat_renews_only_the_holders_lease() {
+    fn heartbeat_and_release_require_the_lease_id() {
         let locks = DefinitionLocks::default();
-        locks.acquire("workflow", "wf", "a", "Alice");
-        let by_owner = locks
-            .heartbeat("workflow", "wf", "a")
-            .expect("active lease");
-        assert_eq!(by_owner.owner_id, "a");
-        let by_other = locks
-            .heartbeat("workflow", "wf", "b")
-            .expect("active lease");
-        assert_eq!(by_other.owner_id, "a");
-        assert!(locks.heartbeat("workflow", "missing", "a").is_none());
-    }
-
-    #[test]
-    fn release_ignores_foreign_leases() {
-        let locks = DefinitionLocks::default();
-        locks.acquire("workflow", "wf", "a", "Alice");
-        let after_foreign = locks.release("workflow", "wf", "b");
-        assert_eq!(after_foreign.expect("still held").owner_id, "a");
-        let after_own = locks.release("workflow", "wf", "a");
-        assert!(after_own.is_none());
+        let grant = locks
+            .acquire("workflow", "wf", "a", "Alice")
+            .expect("lease");
+        let token = grant.lease_id.expect("token");
+        assert!(locks.heartbeat("workflow", "wf", "wrong").is_none());
+        assert!(locks.verify("workflow", "wf", &token));
+        assert!(matches!(
+            locks.release("workflow", "wf", "wrong"),
+            ReleaseOutcome::InvalidLease(Some(_))
+        ));
+        assert!(locks.release("workflow", "wf", &token).is_released());
+        assert!(locks.current("workflow", "wf", now_ms()).is_none());
     }
 }

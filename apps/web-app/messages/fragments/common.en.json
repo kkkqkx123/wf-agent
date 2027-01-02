@@ -49,6 +49,7 @@
 	"common.manual": "manual",
 	"common.mergeCommitIdToRevert": "Merge commit id to revert",
 	"common.metadataJson": "metadata JSON",
+	"common.no": "No",
 	"common.noContentRecorded": "No content recorded",
 	"common.openMenu": "Open menu",
 	"common.optionalJsonFileScope": "Optional JSON file scope",
@@ -115,5 +116,6 @@
 	"common.version": "Version",
 	"common.workflowExecutionId": "workflow execution id",
 	"common.workflowId": "workflow id",
+	"common.yes": "Yes",
 	"page.executions.selectB": "Select execution B"
 }

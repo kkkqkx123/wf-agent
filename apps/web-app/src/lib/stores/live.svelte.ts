@@ -6,6 +6,15 @@ type LiveListener = (event: EventRecord) => void;
 
 const RECENT_CAP = 200;
 
+/** Control-plane event set carried by the shared app-wide live feed. */
+export const CONTROL_PLANE_EVENT_TYPES = [
+	'GIT_PROGRESS',
+	'GIT_ASKPASS',
+	'GIT_CHANGED',
+	'DEFINITION_CHANGED',
+	'DEFINITION_LOCK_CHANGED',
+] as const;
+
 /**
  * App-wide live event feed backed by one shared SSE connection. Consumers
  * subscribe with a listener and filter client-side (by executionId etc.);
@@ -23,7 +32,12 @@ class LiveStore {
 		this.listeners.add(listener);
 		if (!this.closeStream) {
 			this.closeStream = openRealtime({
-				dimensions: [{ global: true }],
+				dimensions: [
+					{
+						global: true,
+						eventTypes: [...CONTROL_PLANE_EVENT_TYPES],
+					},
+				],
 				onEvent: (event) => this.dispatch(event),
 				onState: (state) => {
 					this.state = state;

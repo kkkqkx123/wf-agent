@@ -2,7 +2,33 @@ import type { CanvasPosition } from '#lib/graph/canvas-model';
 import type { GraphLayoutKind } from '#lib/graph/display-model';
 import { t } from '#lib/i18n';
 import { getWorkflowLayout, resetWorkflowLayout, saveWorkflowLayout } from '#lib/services/layout';
+import { acquireDefinitionLock, releaseDefinitionLock, type DefinitionWriteGuard } from '#lib/services/definitions';
+import { editClientIdentity } from '#lib/services/edit-client';
+import { getWorkflowDetail } from '#lib/services/workflows';
 import { toasts } from '#lib/stores/toast.svelte';
+
+
+async function withWorkflowLayoutGuard<T>(
+	workflowId: string,
+	action: (guard: DefinitionWriteGuard) => Promise<T>,
+): Promise<T> {
+	const identity = editClientIdentity();
+	const lock = await acquireDefinitionLock('workflow', workflowId, {
+		ownerId: identity.clientId,
+		ownerName: identity.clientName,
+	});
+	if (!lock.leaseId) throw new Error('Lease token is missing');
+	try {
+		const detail = await getWorkflowDetail(workflowId);
+		const revision =
+			typeof (detail.definition as { revision?: unknown }).revision === 'number'
+				? ((detail.definition as { revision: number }).revision)
+				: 0;
+		return await action({ leaseId: lock.leaseId, revision });
+	} finally {
+		await releaseDefinitionLock('workflow', workflowId, lock.leaseId).catch(() => undefined);
+	}
+}
 
 /**
  * Persisted canvas layout backing the explorer. Positions saved on the
@@ -51,10 +77,16 @@ export class ExplorerLayoutState {
 		if (this.saveTimer) clearTimeout(this.saveTimer);
 		this.saveTimer = setTimeout(() => {
 			this.saveTimer = null;
-			void saveWorkflowLayout(layoutId, {
-				positions: this.savedPositions,
-				settings: { kind },
-			}).catch(() => {
+			void withWorkflowLayoutGuard(layoutId, (guard) =>
+				saveWorkflowLayout(
+					layoutId,
+					{
+						positions: this.savedPositions,
+						settings: { kind },
+					},
+					guard,
+				),
+			).catch(() => {
 				toasts.error(t('domain.graph.layoutSaveFailed'), t('domain.graph.layoutSaveFailedDetail'));
 			});
 		}, 800);
@@ -70,7 +102,7 @@ export class ExplorerLayoutState {
 		this.savedPositions = {};
 		relayout();
 		try {
-			await resetWorkflowLayout(layoutId);
+			await withWorkflowLayoutGuard(layoutId, (guard) => resetWorkflowLayout(layoutId, guard));
 		} catch {
 			toasts.error(t('domain.graph.layoutResetFailed'), t('domain.graph.layoutResetFailedDetail'));
 		}

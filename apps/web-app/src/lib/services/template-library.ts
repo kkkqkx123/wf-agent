@@ -1,9 +1,14 @@
-import { client, downloadFile } from '#lib/api/client';
+import { client } from '#lib/api/client';
 import { call, requireData } from '#lib/api/envelope';
 import { ApiHttpError } from '#lib/api/envelope';
 import type { GovernanceFlag, Template, TemplateKind } from '#lib/types/models';
 import { describeCoordinate } from '#lib/services/template-coordinate';
 import { showImpactToast, toPromoteReport } from '#lib/services/dependencies';
+import {
+	exportDefinitionConfig,
+	writeHeaders,
+	type DefinitionWriteGuard,
+} from '#lib/services/definitions';
 
 interface TemplateDto {
 	id?: string;
@@ -114,10 +119,14 @@ export async function cloneTemplate(
  * Publish a workflow definition. The published mark is written
  * to the stored definition, so it stays published across a restart.
  */
-export async function publishWorkflowTemplate(id: string): Promise<void> {
+export async function publishWorkflowTemplate(
+	id: string,
+	guard: DefinitionWriteGuard,
+): Promise<void> {
 	await call<string>(
 		client.POST('/api/v1/workflows/{id}/publish', {
 			params: { path: { id } },
+			headers: writeHeaders(guard),
 		}),
 	);
 }
@@ -126,10 +135,14 @@ export async function publishWorkflowTemplate(id: string): Promise<void> {
  * Remove the published mark from a workflow definition. The definition
  * itself stays where it is and keeps running.
  */
-export async function unpublishWorkflowTemplate(id: string): Promise<void> {
+export async function unpublishWorkflowTemplate(
+	id: string,
+	guard: DefinitionWriteGuard,
+): Promise<void> {
 	await call<string>(
 		client.POST('/api/v1/workflows/{id}/unpublish', {
 			params: { path: { id } },
+			headers: writeHeaders(guard),
 		}),
 	);
 }
@@ -152,6 +165,19 @@ export interface TemplateDetail {
 	raw: unknown;
 	definitionJson: string;
 	version: string | null;
+	revision: number;
+}
+
+function definitionRevision(raw: unknown): number {
+	if (!raw || typeof raw !== 'object') return 0;
+	const record = raw as Record<string, unknown>;
+	if (typeof record.revision === 'number') return record.revision;
+	const definition = record.definition;
+	if (definition && typeof definition === 'object') {
+		const nested = (definition as Record<string, unknown>).revision;
+		if (typeof nested === 'number') return nested;
+	}
+	return 0;
 }
 
 /** Full template entry plus a pretty-printed definition for preview/edit.
@@ -210,6 +236,7 @@ export async function getTemplateDetail(id: string, kind: TemplateKind): Promise
 					? ((definition as Record<string, unknown>).version as string)
 					: null
 				: null,
+		revision: definitionRevision(raw),
 	};
 }
 
@@ -243,6 +270,7 @@ function workflowDefinitionDetail(id: string, raw: unknown): TemplateDetail {
 		raw,
 		definitionJson: JSON.stringify(raw ?? null, null, 2),
 		version: typeof record.version === 'string' && record.version ? record.version : null,
+		revision: definitionRevision(raw),
 	};
 }
 
@@ -271,14 +299,18 @@ export async function saveTemplate(
 	kind: TemplateKind,
 	id: string | null,
 	raw: unknown,
+	guard: DefinitionWriteGuard | null = null,
 ): Promise<string> {
 	const body = raw as Record<string, unknown>;
+	if (id !== null && !guard) throw new Error('Updating a template requires an editing lease');
+	const headers = writeHeaders(guard);
 	if (kind === 'node') {
 		const saved = id
 			? await call<unknown>(
 					client.PUT('/api/v1/templates/node/{id}', {
 						params: { path: { id } },
 						body,
+						headers,
 					}),
 				)
 			: await call<unknown>(client.POST('/api/v1/templates/node', { body }));
@@ -290,6 +322,7 @@ export async function saveTemplate(
 					client.PUT('/api/v1/templates/trigger/{id}', {
 						params: { path: { id } },
 						body,
+						headers,
 					}),
 				)
 			: await call<unknown>(client.POST('/api/v1/templates/trigger', { body }));
@@ -304,12 +337,14 @@ export async function saveTemplate(
 					client.PUT('/api/v1/agent-definitions/{id}', {
 						params: { path: { id } },
 						body,
+						headers,
 					}),
 				)
 			: await call<unknown>(
 					client.PUT('/api/v1/workflows/{id}', {
 						params: { path: { id } },
 						body: (body.definition ?? body) as Record<string, unknown>,
+						headers,
 					}),
 				);
 	return savedTemplateId(saved, kind, id);
@@ -333,11 +368,17 @@ async function registerLibraryTemplate(
 	return savedTemplateId(saved, kind, null);
 }
 
-async function deleteLibraryTemplate(kind: 'agent' | 'workflow', id: string): Promise<void> {
+async function deleteLibraryTemplate(
+	kind: 'agent' | 'workflow',
+	id: string,
+	guard: DefinitionWriteGuard,
+): Promise<void> {
+	const headers = writeHeaders(guard);
 	if (kind === 'agent') {
 		await call<unknown>(
 			client.DELETE('/api/v1/agent-definitions/{id}', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 		return;
@@ -345,16 +386,23 @@ async function deleteLibraryTemplate(kind: 'agent' | 'workflow', id: string): Pr
 	await call<unknown>(
 		client.DELETE('/api/v1/workflows/{id}', {
 			params: { path: { id } },
+			headers,
 		}),
 	);
 }
 
 /** Delete a template entry. */
-export async function deleteTemplate(kind: TemplateKind, id: string): Promise<void> {
+export async function deleteTemplate(
+	kind: TemplateKind,
+	id: string,
+	guard: DefinitionWriteGuard,
+): Promise<void> {
+	const headers = writeHeaders(guard);
 	if (kind === 'node') {
 		await call<unknown>(
 			client.DELETE('/api/v1/templates/node/{id}', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 		return;
@@ -363,78 +411,43 @@ export async function deleteTemplate(kind: TemplateKind, id: string): Promise<vo
 		await call<unknown>(
 			client.DELETE('/api/v1/templates/trigger/{id}', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 		return;
 	}
-	await deleteLibraryTemplate(kind, id);
+	await deleteLibraryTemplate(kind, id, guard);
 }
 
-/**
- * Import a template from JSON text, returning the new id. Every kind goes
- * through a dedicated server import endpoint so validation and id
- * assignment stay server owned.
- */
-export async function importTemplate(kind: TemplateKind, json: string): Promise<string> {
-	if (kind === 'node' || kind === 'trigger') {
-		const saved =
-			kind === 'node'
-				? await call<string>(
-						client.POST('/api/v1/templates/node/import', {
-							body: { json },
-						}),
-					)
-				: await call<string>(
-						client.POST('/api/v1/templates/trigger/import', {
-							body: { json },
-						}),
-					);
-		if (!saved) throw new Error('Import returned no id');
-		return saved;
-	}
-	const saved = await call<string>(
-		kind === 'workflow'
-			? client.POST('/api/v1/workflows/import', {
-					body: { json },
-				})
-			: client.POST('/api/v1/agent-definitions/import', {
-					body: { json },
-				}),
-	);
-	if (!saved) throw new Error('Import returned no id');
-	return saved;
-}
-
-/** Export a template entry as a JSON file download. */
-export async function exportTemplate(kind: TemplateKind, id: string): Promise<void> {
-	if (kind === 'node' || kind === 'trigger') {
-		await downloadFile(
-			`/api/v1/templates/${kind}/${encodeURIComponent(id)}/export?download=true`,
-			`${kind}-template-${id}.json`,
-		);
-		return;
-	}
-	if (kind === 'agent') {
-		await downloadFile(
-			`/api/v1/agent-definitions/${encodeURIComponent(id)}/export?download=true`,
-			`${kind}-template-${id}.json`,
-		);
-		return;
-	}
-	await downloadFile(
-		`/api/v1/workflows/${encodeURIComponent(id)}/export?download=true`,
-		`${kind}-template-${id}.json`,
-	);
+/** Export a portable config envelope as a JSON file download. */
+export async function exportTemplate(
+	kind: TemplateKind,
+	id: string,
+	source: 'formal' | 'draft' = 'formal',
+): Promise<void> {
+	const envelope = await exportDefinitionConfig(kind, id, source);
+	const blob = new Blob([JSON.stringify(envelope, null, 2)], {
+		type: 'application/json',
+	});
+	const url = URL.createObjectURL(blob);
+	const link = document.createElement('a');
+	link.href = url;
+	link.download = `${kind}-${id}${source === 'draft' ? '-draft' : ''}.json`;
+	document.body.appendChild(link);
+	link.click();
+	link.remove();
+	URL.revokeObjectURL(url);
 }
 
 /**
  * Publish an agent definition. The published mark is written to the
  * stored definition, so it stays published across a restart.
  */
-export async function publishAgentTemplate(id: string): Promise<void> {
+export async function publishAgentTemplate(id: string, guard: DefinitionWriteGuard): Promise<void> {
 	await call<string>(
 		client.POST('/api/v1/agent-definitions/{id}/publish', {
 			params: { path: { id } },
+			headers: writeHeaders(guard),
 		}),
 	);
 }
@@ -443,10 +456,14 @@ export async function publishAgentTemplate(id: string): Promise<void> {
  * Remove the published mark from an agent definition. The definition
  * itself stays where it is and keeps running.
  */
-export async function unpublishAgentTemplate(id: string): Promise<void> {
+export async function unpublishAgentTemplate(
+	id: string,
+	guard: DefinitionWriteGuard,
+): Promise<void> {
 	await call<string>(
 		client.POST('/api/v1/agent-definitions/{id}/unpublish', {
 			params: { path: { id } },
+			headers: writeHeaders(guard),
 		}),
 	);
 }

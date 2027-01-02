@@ -20,6 +20,9 @@
 		unpublishWorkflowTemplate,
 		type TemplateDetail,
 	} from '#lib/services/templates';
+	import { getDefinitionLock, type DefinitionLock } from '#lib/services/definitions';
+	import { parseDefinitionChange } from '#lib/services/list-invalidation';
+	import { live } from '#lib/stores/live.svelte';
 	import type { TemplateKind } from '#lib/types/models';
 	import {
 		TemplateEditController,
@@ -52,6 +55,9 @@
 	let detailError = $state<string | null>(null);
 	let loadedKey = $state('');
 	let publishBusy = $state(false);
+	let previewLock = $state<DefinitionLock | null>(null);
+	let capabilitiesRefresh = $state(0);
+	let remoteChanged = $state(false);
 
 	// Deep-link target for node insertion: `?target=<workflowId>` preselects
 	// the destination so the insert lands straight on its edit tab instead
@@ -174,7 +180,91 @@
 			if (controller.editDirty()) event.preventDefault();
 		};
 		window.addEventListener('beforeunload', onBeforeUnload);
-		return () => window.removeEventListener('beforeunload', onBeforeUnload);
+		let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+		const unsubscribeLive = live.subscribe((event) => {
+			const type = event.type.trim().toUpperCase();
+			if (type === 'DEFINITION_LOCK_CHANGED') {
+				if (!controller.editMode) void refreshPreviewLock();
+				return;
+			}
+			if (type !== 'DEFINITION_CHANGED') return;
+			const change = parseDefinitionChange(event);
+			if (kind && change.kind !== null && change.kind !== kind) return;
+			if (change.definitionId !== null && change.definitionId !== routeIdParam) return;
+			if (controller.editMode) {
+				remoteChanged = true;
+				return;
+			}
+			if (refreshTimer !== null) return;
+			refreshTimer = setTimeout(() => {
+				refreshTimer = null;
+				void refreshAfterMutation();
+			}, 300);
+		});
+		return () => {
+			if (refreshTimer !== null) clearTimeout(refreshTimer);
+			unsubscribeLive();
+			window.removeEventListener('beforeunload', onBeforeUnload);
+		};
+	});
+
+	async function refreshPreviewLock(): Promise<void> {
+		const activeKind = kind;
+		const id = routeIdParam;
+		if (!activeKind || isNew || !id || controller.editMode) return;
+		try {
+			previewLock = await getDefinitionLock(activeKind, id);
+		} catch {
+			previewLock = null;
+		}
+	}
+
+	async function refreshDetailSilently(): Promise<void> {
+		const activeKind = kind;
+		const id = routeIdParam;
+		if (!activeKind || isNew || !id || controller.editMode) return;
+		try {
+			detail = await getTemplateDetail(id, activeKind);
+			detailError = null;
+		} catch {
+			// Keep the last good detail on transient refresh failures.
+		}
+	}
+
+	async function refreshAfterMutation(): Promise<void> {
+		await refreshDetailSilently();
+		capabilitiesRefresh += 1;
+		await refreshPreviewLock();
+	}
+
+	function reloadAfterRemoteChange(): void {
+		remoteChanged = false;
+		controller.exitEdit();
+		const activeKind = kind;
+		if (activeKind) void loadDetail(activeKind, routeIdParam, 'preview');
+	}
+
+	const capabilityLock = $derived.by(() => {
+		const store = controller.lockStore;
+		if (store) {
+			return {
+				held: store.held,
+				holderName: store.held ? store.displayHolder : store.lockedByOther ? store.displayHolder : '',
+				error: store.refreshError ?? store.releaseError,
+			};
+		}
+		return {
+			held: false,
+			holderName: previewLock?.ownerName ?? previewLock?.ownerId ?? '',
+			error: null,
+		};
+	});
+
+	$effect(() => {
+		const editing = controller.editMode;
+		const activeKind = kind;
+		const id = routeIdParam;
+		if (!editing && activeKind && !isNew && id) void refreshPreviewLock();
 	});
 
 	/** Publish the definition to the library or take it back out of it. The
@@ -185,25 +275,23 @@
 		if (!id || (kind !== 'workflow' && kind !== 'agent') || publishBusy) return;
 		publishBusy = true;
 		try {
-			if (published) {
-				if (kind === 'agent') {
-					await unpublishAgentTemplate(id);
+			await controller.withTemporaryWriteGuard(async (guard) => {
+				if (published) {
+					if (kind === 'agent') {
+						await unpublishAgentTemplate(id, guard);
+					} else {
+						await unpublishWorkflowTemplate(id, guard);
+					}
+				} else if (kind === 'agent') {
+					await publishAgentTemplate(id, guard);
 				} else {
-					await unpublishWorkflowTemplate(id);
+					await publishWorkflowTemplate(id, guard);
 				}
-				toasts.success(t('page.templateDetail.unpublished'));
-			} else {
-				if (kind === 'agent') {
-					await publishAgentTemplate(id);
-				} else {
-					await publishWorkflowTemplate(id);
-				}
-				toasts.success(t('page.templateDetail.published'));
-			}
-			// The address carries the view the user is on; re-reading it
-			// keeps that view instead of dropping back to the preview.
-			const viewParam = parseListParams(page.url as unknown as URL).tab;
-			await loadDetail(kind, id, isView(viewParam) ? viewParam : 'preview');
+			});
+			toasts.success(
+				t(published ? 'page.templateDetail.unpublished' : 'page.templateDetail.published'),
+			);
+			await refreshAfterMutation();
 		} catch (e) {
 			toasts.error(
 				t('page.templateDetail.publishFailed'),
@@ -274,7 +362,7 @@
 			<Button
 				variant="outline"
 				size="sm"
-				disabled={publishBusy}
+				disabled={publishBusy || controller.editMode}
 				onclick={() => void runTogglePublish()}
 			>
 				<Icon name={published ? 'archive' : 'upload'} size="sm" />
@@ -301,6 +389,28 @@
 			: () => kind && void loadDetail(kind, routeIdParam, 'preview')}
 	>
 		<div class="space-y-3">
+			{#if controller.lockStore?.releaseError}
+				<div
+					class="flex items-center justify-between gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-caption"
+				>
+					<span class="text-destructive">
+						{t('page.templates.lockReleaseFailed')}: {controller.lockStore.releaseError}
+					</span>
+					<Button size="sm" variant="outline" onclick={() => void controller.retryLockRelease()}>
+						{t('page.templates.retryLockRelease')}
+					</Button>
+				</div>
+			{/if}
+			{#if remoteChanged && controller.editMode}
+				<div
+					class="flex items-center justify-between gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-caption"
+				>
+					<span>{t('page.templateDetail.remoteChanged')}</span>
+					<Button size="sm" variant="outline" onclick={reloadAfterRemoteChange}>
+						{t('page.templateDetail.reloadRemote')}
+					</Button>
+				</div>
+			{/if}
 			{#if isNew}
 				<TemplateCreatePanel {controller} />
 			{:else if detail && !controller.editMode && kind}
@@ -309,7 +419,14 @@
 				<TemplateEditSection {kind} {controller} />
 			{/if}
 			{#if kind && !isNew}
-				<DefinitionCapabilities {kind} definitionId={routeIdParam} />
+				<DefinitionCapabilities
+					{kind}
+					definitionId={routeIdParam}
+					lock={capabilityLock}
+					withWriteGuard={(action) => controller.withTemporaryWriteGuard(action)}
+					refreshKey={capabilitiesRefresh}
+					onmutated={() => void refreshAfterMutation()}
+				/>
 			{/if}
 		</div>
 	</PageState>

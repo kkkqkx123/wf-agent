@@ -4,6 +4,7 @@
 //! shared draft service at `wf-api::definition::draft`.
 
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -14,6 +15,7 @@ use crate::api::definition::drafts::{
     DraftDetailDoc, DraftSummaryDoc, DraftValidationDoc, LifecycleStatusDoc, PromoteAllItemDoc,
     PromotionDoc, ValidationIssueDoc,
 };
+use crate::api::definition::write_guard::{require_lease, require_write_guard};
 use crate::envelope::{error_response, ok};
 use crate::extract::IdPath;
 use crate::router::ApiState;
@@ -94,8 +96,16 @@ pub(crate) async fn handle_list_drafts(
 )]
 pub(crate) async fn handle_save_draft(
     State(state): State<ApiState>,
+    headers: HeaderMap,
     Json(workflow): Json<wf_api::WorkflowDefinition>,
 ) -> impl IntoResponse {
+    let owner = match wf_api::workflow::draft::draft_owner_id(&state.ctx, &workflow.id).await {
+        Ok(owner) => owner,
+        Err(e) => return error_response(e),
+    };
+    if let Err(response) = require_lease(&state, &headers, "workflow", &owner) {
+        return response;
+    }
     match wf_api::workflow::draft::save_draft(&state.ctx, &workflow).await {
         Ok(()) => ok(workflow.id.to_string()).into_response(),
         Err(e) => error_response(e),
@@ -143,7 +153,15 @@ pub(crate) async fn handle_get_draft(
 pub(crate) async fn handle_delete_draft(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    let owner = match wf_api::workflow::draft::draft_owner_id(&state.ctx, &path.id).await {
+        Ok(owner) => owner,
+        Err(e) => return error_response(e),
+    };
+    if let Err(response) = require_lease(&state, &headers, "workflow", &owner) {
+        return response;
+    }
     match wf_api::definition::draft::delete_draft(&state.ctx, KIND, &path.id).await {
         Ok(deleted) => ok(deleted).into_response(),
         Err(e) => error_response(e),
@@ -164,7 +182,15 @@ pub(crate) use crate::api::system::dependencies::PromoteReportDoc;
 pub(crate) async fn handle_promote_draft(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    let owner = match wf_api::workflow::draft::draft_owner_id(&state.ctx, &path.id).await {
+        Ok(owner) => owner,
+        Err(e) => return error_response(e),
+    };
+    if let Err(response) = require_write_guard(&state, &headers, "workflow", &owner).await {
+        return response;
+    }
     match wf_api::definition::draft::promote_draft(&state.ctx, KIND, &path.id).await {
         Ok(outcome) => ok(PromotionDoc {
             warnings: outcome

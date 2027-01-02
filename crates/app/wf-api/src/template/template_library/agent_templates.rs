@@ -73,7 +73,7 @@ pub fn library_entry(
 /// the wrapper leaves open keeps the one the definition states. Identity
 /// fields flow from the wrapper into the definition so a rename through
 /// the template write lands on the persisted row.
-fn template_definition(template: &AgentTemplate) -> AgentDefinition {
+pub(crate) fn template_definition(template: &AgentTemplate) -> AgentDefinition {
     let mut definition = template.definition.clone();
     definition.id = template.id.clone();
     definition.name = template.name.clone();

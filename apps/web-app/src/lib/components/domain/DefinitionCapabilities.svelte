@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy, onMount, untrack } from 'svelte';
+	import { onMount } from 'svelte';
 	import Badge from '#lib/ui/components/Badge.svelte';
 	import Button from '#lib/ui/components/Button.svelte';
 	import Card from '#lib/ui/components/Card.svelte';
@@ -16,13 +16,9 @@
 		type DefinitionLifecycle,
 	} from '#lib/services/definitions';
 	import { getDependencyImpact } from '#lib/services/dependencies';
-	import {
-		parseDefinitionChange,
-		watchDefinitionInvalidation,
-	} from '#lib/services/list-invalidation';
 	import { getWorkflowGraph } from '#lib/services/workflows';
 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
-	import { EditLockStore } from '#lib/stores/edit-lock.svelte';
+	import type { DefinitionWriteGuard } from '#lib/services/definitions';
 	import { toasts } from '#lib/stores/toast.svelte';
 	import type {
 		DefinitionDraft,
@@ -33,18 +29,34 @@
 	} from '#lib/types/models';
 	import { t } from '#lib/i18n';
 
+	export interface CapabilityLockState {
+		held: boolean;
+		holderName: string;
+		error: string | null;
+	}
+
 	interface Props {
 		/** The kind of definition the capabilities belong to. */
 		kind: DefinitionKind;
 		/** The definition the capabilities apply to. */
 		definitionId: string;
+		/** Read-only lock state owned by the detail page editor controller. */
+		lock?: CapabilityLockState | null;
+		/** Run a guarded write with the page's editing or temporary lease. */
+		withWriteGuard: (action: (guard: DefinitionWriteGuard) => Promise<unknown>) => Promise<unknown>;
+		/** Incremented by the page's single realtime subscription to refresh silently. */
+		refreshKey?: number;
+		onmutated?: () => void;
 	}
 
-	let { kind, definitionId }: Props = $props();
-
-	// The lease is bound to one kind of definition for the lifetime of the
-	// panel; the kind never changes under a mounted panel.
-	const lock = new EditLockStore(untrack(() => kind));
+	let {
+		kind,
+		definitionId,
+		lock = null,
+		withWriteGuard,
+		refreshKey = 0,
+		onmutated,
+	}: Props = $props();
 
 	let drafts = $state<DefinitionDraft[]>([]);
 	let versions = $state<DefinitionVersion[]>([]);
@@ -145,7 +157,9 @@
 
 	async function promote(draftId: string): Promise<void> {
 		try {
-			const report = await promoteDefinitionDraft(kind, draftId);
+			const report = (await withWriteGuard((guard) =>
+				promoteDefinitionDraft(kind, draftId, guard),
+			)) as Awaited<ReturnType<typeof promoteDefinitionDraft>>;
 			impact = {
 				resourceKind: kind,
 				resourceId: definitionId,
@@ -171,6 +185,7 @@
 				else toasts.info(message);
 			}
 			await load({ silent: true });
+			onmutated?.();
 		} catch (e) {
 			toasts.error(
 				t('domain.definition.promoteFailed'),
@@ -212,26 +227,11 @@
 	}
 
 	$effect(() => {
-		lock.watch(definitionId);
+		if (refreshKey > 0) void load({ silent: true });
 	});
-
-	onDestroy(() => lock.releaseAndDispose());
 
 	onMount(() => {
 		void load();
-		// Another editor (or an upstream child change) invalidates the
-		// cached drafts, versions and impact: refresh them in place. Only
-		// events for this definition reload; payloads without metadata
-		// reload conservatively so older servers still converge.
-		return watchDefinitionInvalidation((events) => {
-			const matched = events.some((event) => {
-				const change = parseDefinitionChange(event);
-				if (change.kind !== null && change.kind !== kind) return false;
-				if (change.definitionId !== null && change.definitionId !== definitionId) return false;
-				return true;
-			});
-			if (matched) void load({ silent: true });
-		});
 	});
 </script>
 
@@ -244,31 +244,21 @@
 		{:else if lifecycle === 'formal'}
 			<Badge variant="success">{t('domain.definition.lifecycleFormal')}</Badge>
 		{/if}
-		{#if lock.held}
+		{#if lock?.held}
 			<Badge variant="success">{t('domain.workflowEdit.lockHeld')}</Badge>
-		{:else if lock.lockedByOther}
+		{:else if lock?.holderName}
 			<Badge variant="danger"
 				>{t('domain.workflowEdit.lockedByOther', {
-					holder: lock.displayHolder,
+					holder: lock.holderName,
 				})}</Badge
 			>
 		{:else}
 			<Badge variant="outline">{t('domain.workflowEdit.unlocked')}</Badge>
 		{/if}
-		{#if lock.refreshError}
+		{#if lock?.error}
 			<span class="text-micro text-muted-foreground"
 				>{t('domain.workflowEdit.lockQueryFailed')}</span
 			>
-		{/if}
-		{#if !lock.held}
-			<Button size="sm" onclick={() => void lock.acquire()}>
-				{t('domain.definition.acquireLock')}
-			</Button>
-		{/if}
-		{#if lock.held}
-			<Button variant="ghost" size="sm" onclick={() => void lock.release()}>
-				{t('domain.definition.releaseLock')}
-			</Button>
 		{/if}
 	</div>
 
@@ -297,7 +287,11 @@
 			{versions}
 			{nodes}
 			{edges}
-			onchanged={() => void load({ silent: true })}
+			{withWriteGuard}
+			onchanged={() => {
+				void load({ silent: true });
+				onmutated?.();
+			}}
 		/>
 
 		<Card title={t('domain.definition.impactTitle')}>

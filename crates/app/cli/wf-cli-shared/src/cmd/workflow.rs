@@ -515,18 +515,23 @@ pub(crate) async fn run_with_client(
         },
         WorkflowSub::Import { file, format } => {
             let def = load_workflow_file(Path::new(file), format)?;
-            // Named request body; response stays passthrough JSON.
-            let json = serde_json::to_string(&def).unwrap_or_default();
-            let body = wf_client::models::ImportBody { json };
-            let envelope = client
-                .generated()
-                .handle_import_workflow(&body)
-                .await
-                .map_err(wf_client::client::into_typed_client_error)?;
-            let data: serde_json::Value =
-                wf_client::client::unwrap_generated_envelope(envelope.into_inner())?;
+            // CLI imports stay create-only through the portable config endpoint.
+            let body = serde_json::json!({
+                "envelope": {
+                    "apiVersion": "wf.resource/v1",
+                    "kind": "workflow",
+                    "id": def.id.clone(),
+                    "source": "formal",
+                    "baseRevision": 0,
+                    "spec": &def,
+                },
+                "mode": "create"
+            });
+            let data: serde_json::Value = client
+                .post_json("/api/v1/definitions/import", &body)
+                .await?;
             let wf_id = data
-                .get("imported")
+                .get("resource_id")
                 .and_then(|v| v.as_str())
                 .unwrap_or(def.id.as_str())
                 .to_string();

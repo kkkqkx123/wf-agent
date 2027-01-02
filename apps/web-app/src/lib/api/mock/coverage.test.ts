@@ -65,11 +65,8 @@ const PREVIEW_EXEMPT: ReadonlyArray<readonly [method: string, path: string, reas
 	// passes to `downloadFile`.
 	['GET', '/api/v1/query/export', 'download-only endpoint outside the JSON envelope'],
 	['POST', '/api/v1/query/export', 'download-only endpoint outside the JSON envelope'],
-	['GET', '/api/v1/templates/{}/{}/export', 'download-only endpoint outside the JSON envelope'],
-	['POST', '/api/v1/templates/{}/{}/export', 'download-only endpoint outside the JSON envelope'],
 	['GET', '/api/v1/workflows/{}/export', 'download-only endpoint outside the JSON envelope'],
 	['POST', '/api/v1/workflows/{}/export', 'download-only endpoint outside the JSON envelope'],
-	['POST', '/api/v1/agent-definitions/{}/export', 'download-only endpoint outside the JSON envelope'],
 	['POST', '/api/v1/file-checkpoint/content', 'download-only endpoint outside the JSON envelope'],
 ];
 

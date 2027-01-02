@@ -25,7 +25,15 @@ pub async fn save_draft(
             "draft agent name must not be empty".into(),
         ));
     }
-    ctx.storage.agent_draft.save(definition).await?;
+    let mut next = definition.clone();
+    next.revision = ctx
+        .storage
+        .agent_draft
+        .load(&next.id)
+        .await?
+        .map(|stored| stored.revision + 1)
+        .unwrap_or(1);
+    ctx.storage.agent_draft.save(&next).await?;
     Ok(())
 }
 

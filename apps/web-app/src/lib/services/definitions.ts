@@ -20,12 +20,57 @@ import type {
 } from '#lib/types/models';
 
 type LockView = components['schemas']['LockView'];
-type PromoteReportDoc = components['schemas']['PromoteReportDoc'];
-type PromotionDoc = components['schemas']['PromotionDoc'];
-type DraftSummaryDoc = components['schemas']['DraftSummaryDoc'];
-type DraftValidationDoc = components['schemas']['DraftValidationDoc'];
-type DraftDetailDoc = components['schemas']['DraftDetailDoc'];
-type LifecycleStatusDoc = components['schemas']['LifecycleStatusDoc'];
+interface IssueDoc {
+	field: string;
+	message: string;
+}
+
+interface DraftValidationDoc {
+	status: DefinitionValidationStatus | null;
+	errors?: IssueDoc[];
+	warnings?: IssueDoc[];
+	message?: string | null;
+}
+
+interface DraftSummaryDoc {
+	id: string;
+	name: string;
+	updated_at: number;
+	validation: DraftValidationDoc;
+}
+
+interface DraftDetailDoc extends DraftSummaryDoc {
+	definition: unknown;
+}
+
+type LifecycleStatusDoc = 'draft' | 'formal' | 'expired';
+
+interface DependentImpactRowDoc {
+	dependent_kind: string;
+	workflow_id: string;
+	workflow_name: string;
+	node_id: string;
+	field: string;
+	level: string;
+	errors?: string[];
+	warnings?: string[];
+}
+
+interface PromoteReportDoc {
+	dependents?: DependentImpactRowDoc[];
+	error_count?: number;
+	warning_count?: number;
+	pass_count?: number;
+}
+
+interface PromotionDoc {
+	warnings?: IssueDoc[];
+	impact?: PromoteReportDoc | null;
+}
+type ConfigEnvelopeDoc = components['schemas']['ConfigEnvelopeDoc'];
+type ImportConfigRequestDoc = components['schemas']['ImportConfigRequestDoc'];
+type ImportPreviewDoc = components['schemas']['ImportPreviewDoc'];
+type ImportResultDoc = components['schemas']['ImportResultDoc'];
 
 interface DiffNodeDto {
 	id?: unknown;
@@ -54,6 +99,27 @@ export interface DefinitionLock {
 	ownerId: string;
 	ownerName: string;
 	expiresAt: number;
+	/** Server-issued token; only present in the acquire/heartbeat response. */
+	leaseId: string | null;
+}
+
+/** Explicit write credential for guarded definition mutations. */
+export interface DefinitionWriteGuard {
+	leaseId: string;
+	revision: number;
+}
+
+export function leaseHeaders(guard?: DefinitionWriteGuard | null): Record<string, string> | undefined {
+	if (!guard) return undefined;
+	return { 'X-WF-Edit-Lease': guard.leaseId };
+}
+
+export function writeHeaders(guard?: DefinitionWriteGuard | null): Record<string, string> | undefined {
+	if (!guard) return undefined;
+	return {
+		'X-WF-Edit-Lease': guard.leaseId,
+		'If-Match': `"${guard.revision}"`,
+	};
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -73,6 +139,7 @@ function toLock(value: LockView | null): DefinitionLock | null {
 		ownerId: value.owner_id,
 		ownerName: value.owner_name,
 		expiresAt: value.expires_at,
+		leaseId: typeof value.lease_id === 'string' ? value.lease_id : null,
 	};
 }
 
@@ -203,19 +270,26 @@ export async function getDefinitionDraft(
 export async function saveDefinitionDraft(
 	kind: DefinitionKind,
 	definition: Record<string, unknown>,
+	guard?: DefinitionWriteGuard | null,
 ): Promise<string> {
 	const id = String(definition.id ?? '');
+	const headers = leaseHeaders(guard);
 	let data: string | null;
 	if (kind === 'workflow') {
-		data = await call<string>(client.POST('/api/v1/workflows/drafts', { body: definition }));
+		data = await call<string>(
+			client.POST('/api/v1/workflows/drafts', { body: definition, headers }),
+		);
 	} else if (kind === 'agent') {
-		data = await call<string>(client.POST('/api/v1/agents/drafts', { body: definition }));
+		data = await call<string>(client.POST('/api/v1/agents/drafts', { body: definition, headers }));
 	} else if (kind === 'node') {
-		data = await call<string>(client.POST('/api/v1/templates/node/drafts', { body: definition }));
+		data = await call<string>(
+			client.POST('/api/v1/templates/node/drafts', { body: definition, headers }),
+		);
 	} else {
 		data = await call<string>(
 			client.POST('/api/v1/templates/trigger/drafts', {
 				body: definition,
+				headers,
 			}),
 		);
 	}
@@ -223,11 +297,17 @@ export async function saveDefinitionDraft(
 }
 
 /** Delete a draft. */
-export async function deleteDefinitionDraft(kind: DefinitionKind, id: string): Promise<void> {
+export async function deleteDefinitionDraft(
+	kind: DefinitionKind,
+	id: string,
+	guard?: DefinitionWriteGuard | null,
+): Promise<void> {
+	const headers = leaseHeaders(guard);
 	if (kind === 'workflow') {
 		await call<boolean>(
 			client.DELETE('/api/v1/workflows/drafts/{id}', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 		return;
@@ -236,6 +316,7 @@ export async function deleteDefinitionDraft(kind: DefinitionKind, id: string): P
 		await call<boolean>(
 			client.DELETE('/api/v1/agents/drafts/{id}', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 		return;
@@ -244,6 +325,7 @@ export async function deleteDefinitionDraft(kind: DefinitionKind, id: string): P
 		await call<boolean>(
 			client.DELETE('/api/v1/templates/node/drafts/{id}', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 		return;
@@ -251,6 +333,7 @@ export async function deleteDefinitionDraft(kind: DefinitionKind, id: string): P
 	await call<boolean>(
 		client.DELETE('/api/v1/templates/trigger/drafts/{id}', {
 			params: { path: { id } },
+			headers,
 		}),
 	);
 }
@@ -315,30 +398,36 @@ function toPromotion(value: PromotionDoc): DefinitionPromotion {
 export async function promoteDefinitionDraft(
 	kind: DefinitionKind,
 	id: string,
+	guard: DefinitionWriteGuard,
 ): Promise<DefinitionPromotion> {
+	const headers = writeHeaders(guard);
 	let data: PromotionDoc | null;
 	if (kind === 'workflow') {
 		data = await call<PromotionDoc | null>(
 			client.POST('/api/v1/workflows/drafts/{id}/promote', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 	} else if (kind === 'agent') {
 		data = await call<PromotionDoc | null>(
 			client.POST('/api/v1/agents/drafts/{id}/promote', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 	} else if (kind === 'node') {
 		data = await call<PromotionDoc | null>(
 			client.POST('/api/v1/templates/node/drafts/{id}/promote', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 	} else {
 		data = await call<PromotionDoc | null>(
 			client.POST('/api/v1/templates/trigger/drafts/{id}/promote', {
 				params: { path: { id } },
+				headers,
 			}),
 		);
 	}
@@ -475,12 +564,15 @@ export async function rollbackDefinition(
 	kind: DefinitionKind,
 	id: string,
 	version: string,
+	guard: DefinitionWriteGuard,
 ): Promise<void> {
+	const headers = writeHeaders(guard);
 	if (kind === 'workflow') {
 		await call<unknown>(
 			client.POST('/api/v1/workflows/{id}/rollback', {
 				params: { path: { id } },
 				body: { version },
+				headers,
 			}),
 		);
 		return;
@@ -490,6 +582,7 @@ export async function rollbackDefinition(
 			client.POST('/api/v1/agent-definitions/{id}/rollback', {
 				params: { path: { id } },
 				body: { version },
+				headers,
 			}),
 		);
 		return;
@@ -499,6 +592,7 @@ export async function rollbackDefinition(
 			client.POST('/api/v1/templates/node/{id}/rollback', {
 				params: { path: { id } },
 				body: { version },
+				headers,
 			}),
 		);
 		return;
@@ -507,6 +601,7 @@ export async function rollbackDefinition(
 		client.POST('/api/v1/templates/trigger/{id}/rollback', {
 			params: { path: { id } },
 			body: { version },
+			headers,
 		}),
 	);
 }
@@ -721,9 +816,9 @@ export async function acquireDefinitionLock(
 export async function heartbeatDefinitionLock(
 	kind: DefinitionKind,
 	id: string,
-	ownerId: string,
+	leaseId: string,
 ): Promise<DefinitionLock> {
-	const body = { owner_id: ownerId };
+	const body = { lease_id: leaseId };
 	let data: LockView | null;
 	if (kind === 'workflow') {
 		data = await call<LockView | null>(
@@ -763,14 +858,16 @@ export async function heartbeatDefinitionLock(
 export async function releaseDefinitionLock(
 	kind: DefinitionKind,
 	id: string,
-	ownerId: string,
+	leaseId: string,
+	options: { keepalive?: boolean } = {},
 ): Promise<void> {
-	const body = { owner_id: ownerId };
+	const body = { lease_id: leaseId };
+	const requestOptions = options.keepalive ? { body, keepalive: true } : { body };
 	if (kind === 'workflow') {
 		await call<LockView | null>(
 			client.POST('/api/v1/workflows/{id}/lock/release', {
 				params: { path: { id } },
-				body,
+				...requestOptions,
 			}),
 		);
 		return;
@@ -779,7 +876,7 @@ export async function releaseDefinitionLock(
 		await call<LockView | null>(
 			client.POST('/api/v1/agents/{id}/lock/release', {
 				params: { path: { id } },
-				body,
+				...requestOptions,
 			}),
 		);
 		return;
@@ -788,7 +885,7 @@ export async function releaseDefinitionLock(
 		await call<LockView | null>(
 			client.POST('/api/v1/templates/node/{id}/lock/release', {
 				params: { path: { id } },
-				body,
+				...requestOptions,
 			}),
 		);
 		return;
@@ -796,7 +893,58 @@ export async function releaseDefinitionLock(
 	await call<LockView | null>(
 		client.POST('/api/v1/templates/trigger/{id}/lock/release', {
 			params: { path: { id } },
-			body,
+			...requestOptions,
 		}),
+	);
+}
+
+// ── portable config files ───────────────────────────────────────
+
+export type DefinitionConfigEnvelope = ConfigEnvelopeDoc;
+export type ImportConfigRequest = ImportConfigRequestDoc;
+export type ImportPreview = ImportPreviewDoc;
+export type ImportResult = ImportResultDoc;
+
+/** Export one formal definition or draft as a portable config envelope. */
+export async function exportDefinitionConfig(
+	kind: DefinitionKind,
+	id: string,
+	source: 'formal' | 'draft' = 'formal',
+): Promise<DefinitionConfigEnvelope> {
+	return requireData(
+		await call<DefinitionConfigEnvelope | null>(
+			client.GET('/api/v1/definitions/{kind}/{id}/export', {
+				params: { path: { kind, id }, query: { source } },
+			}) as never,
+		),
+		`Config export for ${kind}:${id}`,
+	);
+}
+
+/** Preview an import without writing, leasing, or emitting events. */
+export async function previewDefinitionImport(
+	request: ImportConfigRequest,
+): Promise<ImportPreview> {
+	return requireData(
+		await call<ImportPreview | null>(
+			client.POST('/api/v1/definitions/import/preview', { body: request }),
+		),
+		'Import preview',
+	);
+}
+
+/** Apply an import. Draft mode requires an active editing lease. */
+export async function importDefinitionConfig(
+	request: ImportConfigRequest,
+	guard?: DefinitionWriteGuard | null,
+): Promise<ImportResult> {
+	return requireData(
+		await call<ImportResult | null>(
+			client.POST('/api/v1/definitions/import', {
+				body: request,
+				headers: leaseHeaders(guard),
+			}),
+		),
+		'Import result',
 	);
 }

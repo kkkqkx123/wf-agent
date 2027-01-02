@@ -4,12 +4,14 @@
 //! form is the agent definition, the registry holds the composed view.
 
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
+use crate::api::definition::write_guard::require_write_guard;
 use crate::api::system::dependencies::PromoteReportDoc;
 use crate::envelope::{error_response, ok};
 use crate::extract::{IdPath, IdVersionPath};
@@ -20,10 +22,6 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route(
             "/agent-definitions",
             get(handle_list_agent_templates).post(handle_register_agent_template),
-        )
-        .route(
-            "/agent-definitions/import",
-            post(handle_import_agent_template),
         )
         .route(
             "/agent-definitions/{id}/export",
@@ -116,11 +114,6 @@ fn page_registry<T: Clone>(items: Vec<T>, limit: Option<u64>, offset: Option<u64
             items.into_iter().skip(start).take(limit as usize).collect()
         }
     }
-}
-
-#[derive(Deserialize, ToSchema)]
-pub(crate) struct LibraryImportBody {
-    json: String,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -230,9 +223,15 @@ pub(crate) async fn handle_register_agent_template(
 pub(crate) async fn handle_update_agent_template(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(mut template): Json<wf_api::AgentTemplate>,
 ) -> impl IntoResponse {
+    let (_, expected_revision) = match require_write_guard(&state, &headers, "agent", &path.id).await {
+        Ok(guard) => guard,
+        Err(response) => return response,
+    };
     template.id = wf_api::Id::from(path.id.clone());
+    template.definition.revision = expected_revision;
     match wf_api::template::template_library::replace_agent_template(&state.ctx, &template).await {
         Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
@@ -250,32 +249,13 @@ pub(crate) async fn handle_update_agent_template(
 pub(crate) async fn handle_delete_agent_template(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "agent", &path.id).await {
+        return response;
+    }
     match wf_api::template::template_library::delete_agent_template(&state.ctx, &path.id).await {
         Ok(()) => ok(()).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/agent-definitions/import",
-    tag = "agent",
-    request_body = LibraryImportBody,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
-    security(("api_key" = []))
-)]
-pub(crate) async fn handle_import_agent_template(
-    State(state): State<ApiState>,
-    Json(body): Json<LibraryImportBody>,
-) -> impl IntoResponse {
-    let template: wf_api::AgentTemplate =
-        match serde_json::from_str(&body.json).map_err(wf_api::ApiError::from) {
-            Ok(template) => template,
-            Err(e) => return error_response(e),
-        };
-    match wf_api::template::template_library::register_agent_template(&state.ctx, &template).await {
-        Ok(report) => ok(report.resource_id).into_response(),
         Err(e) => error_response(e),
     }
 }
@@ -369,8 +349,12 @@ pub(crate) async fn handle_get_agent_template_version(
 pub(crate) async fn handle_save_agent_template_version(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(body): Json<SaveAgentTemplateVersionBody>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "agent", &path.id).await {
+        return response;
+    }
     match wf_api::template::template_library::save_agent_template_version(
         &state.ctx,
         &path.id,
@@ -396,8 +380,12 @@ pub(crate) async fn handle_save_agent_template_version(
 pub(crate) async fn handle_rollback_agent_template(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(body): Json<RollbackAgentTemplateBody>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "agent", &path.id).await {
+        return response;
+    }
     match wf_api::template::template_library::rollback_agent_template(
         &state.ctx,
         &path.id,
@@ -421,7 +409,11 @@ pub(crate) async fn handle_rollback_agent_template(
 pub(crate) async fn handle_delete_agent_template_version(
     State(state): State<ApiState>,
     Path(path): Path<IdVersionPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "agent", &path.id).await {
+        return response;
+    }
     match wf_api::template::template_library::delete_agent_template_version(
         &state.ctx,
         &path.id,
@@ -445,7 +437,11 @@ pub(crate) async fn handle_delete_agent_template_version(
 pub(crate) async fn handle_publish_agent_template(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "agent", &path.id).await {
+        return response;
+    }
     match wf_api::template::template_library::publish_agent_template(&state.ctx, &path.id).await {
         Ok(()) => ok(path.id).into_response(),
         Err(e) => error_response(e),
@@ -463,7 +459,11 @@ pub(crate) async fn handle_publish_agent_template(
 pub(crate) async fn handle_unpublish_agent_template(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "agent", &path.id).await {
+        return response;
+    }
     match wf_api::template::template_library::unpublish_agent_template(&state.ctx, &path.id).await {
         Ok(()) => ok(path.id).into_response(),
         Err(e) => error_response(e),
@@ -575,9 +575,13 @@ pub(crate) struct IncrementAgentTemplateVersionQuery {
 pub(crate) async fn handle_increment_agent_template_version(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Query(query): Query<IncrementAgentTemplateVersionQuery>,
     Json(body): Json<IncrementAgentTemplateVersionBody>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "agent", &path.id).await {
+        return response;
+    }
     let strategy = match query.level.as_deref() {
         None | Some("patch") => wf_types::VersionStrategy::Patch,
         Some("minor") => wf_types::VersionStrategy::Minor,
@@ -620,8 +624,12 @@ pub(crate) async fn handle_increment_agent_template_version(
 pub(crate) async fn handle_prune_agent_template_versions(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(policy): Json<wf_types::SnapshotPrunePolicy>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "agent", &path.id).await {
+        return response;
+    }
     match wf_api::definition::draft::prune_definition_versions(
         &state.ctx,
         wf_api::definition::draft::DefinitionKind::Agent,

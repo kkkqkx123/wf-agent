@@ -99,9 +99,13 @@ describe('preview template definition flows', () => {
 			ownerName: 'Preview User',
 		});
 		expect(lock.ownerId).toBe('owner-1');
-		await releaseDefinitionLock('node', 'tpl-node-http', 'owner-1');
+		expect(lock.leaseId).toBeTruthy();
+		await releaseDefinitionLock('node', 'tpl-node-http', lock.leaseId ?? 'lease-preview');
 
-		const promoted = await promoteDefinitionDraft('node', drafts[0].id);
+		const promoted = await promoteDefinitionDraft('node', drafts[0].id, {
+			leaseId: 'lease-preview',
+			revision: 0,
+		});
 		expect(typeof promoted.errorCount).toBe('number');
 	});
 });
@@ -152,14 +156,19 @@ describe('preview workflow and workspace sync flows', () => {
 		const updated = await updateWorkflow(created.id, { name: 'Renamed Flow' });
 		expect(updated.id).toBe(created.id);
 
-		const replaced = await replaceWorkflow(created.id, {
-			id: created.id,
-			name: 'Renamed Flow',
-			nodes: [],
-			edges: [],
-		});
+		const guard = { leaseId: 'lease-preview', revision: 0 };
+		const replaced = await replaceWorkflow(
+			created.id,
+			{
+				id: created.id,
+				name: 'Renamed Flow',
+				nodes: [],
+				edges: [],
+			},
+			guard,
+		);
 		expect(replaced.id).toBe(created.id);
-		expect(await deleteWorkflow(created.id)).toBe(true);
+		expect(await deleteWorkflow(created.id, guard)).toBe(true);
 	});
 
 	it('round-trips the external workspace sync', async () => {

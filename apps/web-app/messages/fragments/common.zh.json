@@ -49,6 +49,7 @@
 	"common.manual": "手动",
 	"common.mergeCommitIdToRevert": "要回退的合并提交 ID",
 	"common.metadataJson": "元数据 JSON",
+	"common.no": "否",
 	"common.noContentRecorded": "暂无记录内容",
 	"common.openMenu": "打开菜单",
 	"common.optionalJsonFileScope": "可选 JSON 文件范围",
@@ -115,5 +116,6 @@
 	"common.version": "版本",
 	"common.workflowExecutionId": "工作流执行 ID",
 	"common.workflowId": "工作流 ID",
+	"common.yes": "是",
 	"page.executions.selectB": "选择执行 B"
 }

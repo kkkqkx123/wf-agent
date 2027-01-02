@@ -17,11 +17,19 @@
 	import StarterPanel from '#lib/components/domain/StarterPanel.svelte';
 	import {
 		cloneTemplate,
-		importTemplate,
 		listFeaturedTemplates,
 		listTemplates,
 		recordTemplateUsage,
 	} from '#lib/services/templates';
+	import {
+		acquireDefinitionLock,
+		importDefinitionConfig,
+		previewDefinitionImport,
+		releaseDefinitionLock,
+		type DefinitionConfigEnvelope,
+		type ImportPreview,
+	} from '#lib/services/definitions';
+	import { editClientIdentity } from '#lib/services/edit-client';
 	import type { Template, TemplateKind } from '#lib/types/models';
 	import { watchDefinitionInvalidation } from '#lib/services/list-invalidation';
 	import { toasts } from '#lib/stores/toast.svelte';
@@ -60,10 +68,13 @@
 	let listError = $state<string | null>(null);
 
 	let importOpen = $state(false);
-	let importKind = $state<TemplateKind>('node');
 	let importText = $state('');
 	let importError = $state<string | null>(null);
 	let importBusy = $state(false);
+	let importPreview = $state<ImportPreview | null>(null);
+	let importDraftPreview = $state<ImportPreview | null>(null);
+	let importPreviewText = $state('');
+	const importPreviewStale = $derived(importPreview !== null && importPreviewText !== importText);
 
 	async function reload(): Promise<void> {
 		// Browse-only discovery: the unified library is the single source
@@ -126,27 +137,113 @@
 		}
 	}
 
-	async function runImport(): Promise<void> {
-		importError = null;
+	function parseImportEnvelope(): DefinitionConfigEnvelope | null {
 		let parsed: unknown;
 		try {
 			parsed = JSON.parse(importText);
 		} catch (e) {
 			importError = e instanceof Error ? e.message : 'Invalid JSON';
-			return;
+			return null;
 		}
-		if (!parsed || typeof parsed !== 'object') {
-			importError = 'Import body must be a JSON object';
-			return;
+		if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+			importError = t('domain.templateImport.envelopeRequired');
+			return null;
 		}
+		const envelope = parsed as Partial<DefinitionConfigEnvelope>;
+		if (
+			envelope.apiVersion !== 'wf.resource/v1' ||
+			typeof envelope.kind !== 'string' ||
+			!['workflow', 'agent', 'node', 'trigger'].includes(envelope.kind) ||
+			typeof envelope.id !== 'string' ||
+			!envelope.id ||
+			(envelope.source !== 'formal' && envelope.source !== 'draft') ||
+			typeof envelope.baseRevision !== 'number' ||
+			!envelope.spec ||
+			typeof envelope.spec !== 'object'
+		) {
+			importError = t('domain.templateImport.envelopeRequired');
+			return null;
+		}
+		return envelope as DefinitionConfigEnvelope;
+	}
+
+	async function runPreview(): Promise<void> {
+		importError = null;
+		importPreview = null;
+		importDraftPreview = null;
+		const envelope = parseImportEnvelope();
+		if (!envelope) return;
 		importBusy = true;
 		try {
-			const newId = await importTemplate(importKind, importText);
+			const createPreview = await previewDefinitionImport({
+				envelope,
+				mode: 'create',
+			});
+			importPreview = createPreview;
+			importPreviewText = importText;
+			try {
+				importDraftPreview = await previewDefinitionImport({
+					envelope,
+					mode: 'draft',
+					target_id: envelope.id,
+				});
+			} catch {
+				importDraftPreview = null;
+			}
+		} catch (e) {
+			importError = e instanceof Error ? e.message : 'Import preview failed.';
+		} finally {
+			importBusy = false;
+		}
+	}
+
+	async function runImport(mode: 'create' | 'draft'): Promise<void> {
+		importError = null;
+		const envelope = parseImportEnvelope();
+		if (!envelope || !importPreview || importPreviewStale) return;
+		importBusy = true;
+		try {
+			let result;
+			if (mode === 'draft') {
+				const targetId = importDraftPreview?.target_id || envelope.id;
+				const identity = editClientIdentity();
+				const lock = await acquireDefinitionLock(
+					envelope.kind as TemplateKind,
+					targetId,
+					{ ownerId: identity.clientId, ownerName: identity.clientName },
+				);
+				if (!lock.leaseId) throw new Error('Lease token is missing');
+				try {
+					result = await importDefinitionConfig(
+						{ envelope, mode: 'draft', target_id: targetId },
+						{
+							leaseId: lock.leaseId,
+							revision: importDraftPreview?.current_revision ?? importPreview.current_revision,
+						},
+					);
+				} finally {
+					await releaseDefinitionLock(
+						envelope.kind as TemplateKind,
+						targetId,
+						lock.leaseId,
+					).catch(() => undefined);
+				}
+			} else {
+				result = await importDefinitionConfig({ envelope, mode: 'create' });
+			}
 			toasts.success(t('page.templates.imported'));
 			importOpen = false;
 			importText = '';
+			importPreview = null;
+			importDraftPreview = null;
+			importPreviewText = '';
 			await reload();
-			await goto(resolve('/templates/[kind]/[id]', { kind: importKind, id: newId }));
+			await goto(
+				resolve('/templates/[kind]/[id]', {
+					kind: result.kind as TemplateKind,
+					id: result.resource_id,
+				}),
+			);
 		} catch (e) {
 			importError = e instanceof Error ? e.message : 'Import failed.';
 		} finally {
@@ -275,10 +372,19 @@
 
 <TemplateImportDialog
 	bind:open={importOpen}
-	bind:kind={importKind}
 	bind:text={importText}
 	error={importError}
 	busy={importBusy}
-	onimport={() => void runImport()}
-	ondiscard={() => (importError = null)}
+	preview={importPreview}
+	draftPreview={importDraftPreview}
+	previewStale={importPreviewStale}
+	onpreview={() => void runPreview()}
+	onimportcreate={() => void runImport('create')}
+	onimportdraft={() => void runImport('draft')}
+	ondiscard={() => {
+		importError = null;
+		importPreview = null;
+		importDraftPreview = null;
+		importPreviewText = '';
+	}}
 />

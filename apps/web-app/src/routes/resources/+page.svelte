@@ -1,5 +1,6 @@
 <script lang="ts">
 	import Segmented from '#lib/ui/components/Segmented.svelte';
+	import Button from '#lib/ui/components/Button.svelte';
 	import PageShell from '#lib/components/layout/PageShell.svelte';
 	import PageState from '#lib/components/layout/PageState.svelte';
 	import ModelsPanel from '#lib/components/domain/resources/ModelsPanel.svelte';
@@ -56,6 +57,9 @@
 	let providers = $state<Provider[]>([]);
 	let tools = $state<Tool[]>([]);
 	let scripts = $state<Script[]>([]);
+	let toolsHasMore = $state(false);
+	let scriptsHasMore = $state(false);
+	let loadingMore = $state(false);
 	let skills = $state<Skill[]>([]);
 	let authProviders = $state<AuthProviderStatus[]>([]);
 	let authBusyId = $state<string | null>(null);
@@ -116,15 +120,53 @@
 		if (current === 'models') {
 			await loadModels();
 		} else if (current === 'tools') {
-			const toolPage = await listTools({ limit: 200 });
+			const toolPage = await listTools({ limit: 200, offset: 0 });
 			tools = toolPage.items;
+			toolsHasMore = toolPage.hasMore;
 			toolEnabled = Object.fromEntries(tools.map((tool) => [tool.id, tool.enabled]));
 		} else if (current === 'scripts') {
-			const scriptPage = await listScripts({ limit: 200 });
+			const scriptPage = await listScripts({ limit: 200, offset: 0 });
 			scripts = scriptPage.items;
+			scriptsHasMore = scriptPage.hasMore;
 		} else {
 			skills = await listSkills();
 			skillEnabled = Object.fromEntries(skills.map((skill) => [skill.id, skill.enabled]));
+		}
+	}
+
+
+	async function loadMoreTools(): Promise<void> {
+		if (loadingMore || !toolsHasMore) return;
+		loadingMore = true;
+		try {
+			const page = await listTools({ limit: 200, offset: tools.length });
+			const known = new Set(tools.map((tool) => tool.id));
+			const next = page.items.filter((tool) => !known.has(tool.id));
+			tools = [...tools, ...next];
+			toolsHasMore = page.hasMore;
+			toolEnabled = {
+				...toolEnabled,
+				...Object.fromEntries(next.map((tool) => [tool.id, tool.enabled])),
+			};
+		} catch (e) {
+			toasts.error(t('page.resources.loadFailed'), e instanceof Error ? e.message : undefined);
+		} finally {
+			loadingMore = false;
+		}
+	}
+
+	async function loadMoreScripts(): Promise<void> {
+		if (loadingMore || !scriptsHasMore) return;
+		loadingMore = true;
+		try {
+			const page = await listScripts({ limit: 200, offset: scripts.length });
+			const known = new Set(scripts.map((script) => script.id));
+			scripts = [...scripts, ...page.items.filter((script) => !known.has(script.id))];
+			scriptsHasMore = page.hasMore;
+		} catch (e) {
+			toasts.error(t('page.resources.loadFailed'), e instanceof Error ? e.message : undefined);
+		} finally {
+			loadingMore = false;
 		}
 	}
 
@@ -260,14 +302,48 @@
 				profiles={modelProfiles.map((profile) => ({ id: profile.id, name: profile.name }))}
 			/>
 		{:else if tab === 'tools'}
-			<ToolsPanel
-				{tools}
-				{toolEnabled}
-				ontoggle={(id, checked) => void toggleTool(id, checked)}
-				onrun={openToolDialog}
-			/>
+			<div class="space-y-3">
+				<ToolsPanel
+					{tools}
+					{toolEnabled}
+					ontoggle={(id, checked) => void toggleTool(id, checked)}
+					onrun={openToolDialog}
+				/>
+				{#if toolsHasMore}
+					<div class="flex items-center justify-center gap-2">
+						<span class="text-caption text-muted-foreground">
+							{t('page.resources.loadedCount', { count: tools.length })}
+						</span>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={loadingMore}
+							onclick={() => void loadMoreTools()}
+						>
+							{loadingMore ? t('page.resources.loadingMore') : t('page.resources.loadMore')}
+						</Button>
+					</div>
+				{/if}
+			</div>
 		{:else if tab === 'scripts'}
-			<ScriptsPanel {scripts} />
+			<div class="space-y-3">
+				<ScriptsPanel {scripts} />
+				{#if scriptsHasMore}
+					<div class="flex items-center justify-center gap-2">
+						<span class="text-caption text-muted-foreground">
+							{t('page.resources.loadedCount', { count: scripts.length })}
+						</span>
+						<Button
+							variant="outline"
+							size="sm"
+							disabled={loadingMore}
+							onclick={() => void loadMoreScripts()}
+						>
+							{loadingMore ? t('page.resources.loadingMore') : t('page.resources.loadMore')}
+						</Button>
+					</div>
+				{/if}
+			</div>
 		{:else}
 			<SkillsPanel
 				{skills}

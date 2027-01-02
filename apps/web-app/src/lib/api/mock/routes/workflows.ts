@@ -178,11 +178,13 @@ export function registerWorkflows(router: MockRouter): void {
 		owner_name:
 			typeof body?.owner_name === 'string' && body.owner_name ? body.owner_name : 'Preview Owner',
 		expires_at: FIXTURE_EPOCH,
+		lease_id: 'lease-preview',
 	}));
 	router.on('POST', '/api/v1/workflows/{id}/lock/heartbeat', (_p, _q, body) => ({
 		owner_id: typeof body?.owner_id === 'string' && body.owner_id ? body.owner_id : 'preview-owner',
 		owner_name: 'Preview Owner',
 		expires_at: FIXTURE_EPOCH,
+		lease_id: typeof body?.lease_id === 'string' ? body.lease_id : 'lease-preview',
 	}));
 	router.on('POST', '/api/v1/workflows/{id}/lock/release', () => null);
 
@@ -237,7 +239,6 @@ export function registerWorkflows(router: MockRouter): void {
 		}
 		return camelToSnakeDeep(workflowDocument(workflows[0]));
 	});
-	router.on('POST', '/api/v1/workflows/import', () => `wf-import-${(workflowSeq += 1)}`);
 	router.on('POST', '/api/v1/workflows/validate', () => ({}));
 	router.on('POST', '/api/v1/workflows/{id}/execute', () => ({
 		execution_id: `exec-preview-${(workflowSeq += 1)}`,

@@ -4,6 +4,7 @@
 //! shared draft service at `wf-api::definition::draft`.
 
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -15,6 +16,7 @@ use crate::api::definition::drafts::{
     ValidationIssueDoc,
 };
 use crate::api::system::dependencies::PromoteReportDoc;
+use crate::api::definition::write_guard::{require_lease, require_write_guard};
 use crate::envelope::{error_response, ok};
 use crate::extract::IdPath;
 use crate::router::ApiState;
@@ -98,8 +100,12 @@ pub(crate) async fn handle_list_drafts(
 )]
 pub(crate) async fn handle_save_draft(
     State(state): State<ApiState>,
+    headers: HeaderMap,
     Json(template): Json<wf_api::TriggerTemplateStorageMetadata>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_lease(&state, &headers, "trigger", &template.id) {
+        return response;
+    }
     match wf_api::trigger::trigger_draft::save_draft(&state.ctx, &template).await {
         Ok(()) => ok(template.id.to_string()).into_response(),
         Err(e) => error_response(e),
@@ -147,7 +153,11 @@ pub(crate) async fn handle_get_draft(
 pub(crate) async fn handle_delete_draft(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_lease(&state, &headers, "trigger", &path.id) {
+        return response;
+    }
     match wf_api::definition::draft::delete_draft(&state.ctx, KIND, &path.id).await {
         Ok(deleted) => ok(deleted).into_response(),
         Err(e) => error_response(e),
@@ -166,7 +176,11 @@ pub(crate) async fn handle_delete_draft(
 pub(crate) async fn handle_promote_draft(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "trigger", &path.id).await {
+        return response;
+    }
     match wf_api::definition::draft::promote_draft(&state.ctx, KIND, &path.id).await {
         Ok(outcome) => ok(PromotionDoc {
             warnings: outcome

@@ -1,6 +1,7 @@
 import { client } from '#lib/api/client';
 import { call } from '#lib/api/envelope';
 import type { GraphLayoutKind } from '#lib/graph/display-model';
+import { writeHeaders, type DefinitionWriteGuard } from '#lib/services/definitions';
 
 /**
  * Layout semantics: workflow persisted, template temporary.
@@ -50,20 +51,26 @@ export async function getWorkflowLayout(id: string): Promise<WorkflowLayout | nu
 export async function saveWorkflowLayout(
 	id: string,
 	layout: WorkflowLayout,
+	guard: DefinitionWriteGuard,
 ): Promise<WorkflowLayout | null> {
 	return call<WorkflowLayout | null>(
 		client.PUT('/api/v1/workflows/{id}/layout', {
 			params: { path: { id } },
 			body: layout,
+			headers: writeHeaders(guard),
 		}),
 	);
 }
 
 /** Remove the persisted canvas layout; the graph falls back to its default. */
-export async function resetWorkflowLayout(id: string): Promise<void> {
+export async function resetWorkflowLayout(
+	id: string,
+	guard: DefinitionWriteGuard,
+): Promise<void> {
 	await call<unknown>(
 		client.DELETE('/api/v1/workflows/{id}/layout', {
 			params: { path: { id } },
+			headers: writeHeaders(guard),
 		}),
 	);
 }

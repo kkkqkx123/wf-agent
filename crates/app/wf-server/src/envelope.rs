@@ -28,6 +28,9 @@ pub struct ApiErrorBody {
     /// local parameter parsing) that carry no engine classification.
     #[serde(skip_serializing_if = "Option::is_none")]
     category: Option<String>,
+    /// Structured conflict information (current revision, lock holder, ...).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    details: Option<serde_json::Value>,
 }
 
 #[derive(Serialize, ToSchema)]
@@ -56,9 +59,25 @@ impl ErrorResponse {
                 code: code.into(),
                 message: message.into(),
                 category: None,
+                details: None,
             },
         }
     }
+
+    pub(crate) fn with_details(mut self, details: serde_json::Value) -> Self {
+        self.error.details = Some(details);
+        self
+    }
+}
+
+/// Conflict response used by write guards and lease endpoints. The details
+/// payload carries machine-readable state (current revision or holder).
+pub(crate) fn conflict_with_details(
+    code: &str,
+    message: impl Into<String>,
+    details: serde_json::Value,
+) -> ErrorResponse {
+    ErrorResponse::new(code, message).with_details(details)
 }
 
 /// Single mapping from an engine-error category onto the HTTP status and

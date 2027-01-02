@@ -6,8 +6,11 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 
-use crate::api::workflow::locks::{publish_lock_event, AcquireLockBody, LockView, OwnerBody};
-use crate::envelope::{err, ok, InvalidParams};
+use crate::api::workflow::locks::{
+    acquire_lock_response, heartbeat_lock_response, now_ms, release_lock_response,
+    AcquireLockBody, OwnerBody,
+};
+use crate::envelope::ok;
 use crate::extract::IdPath;
 use crate::router::ApiState;
 
@@ -41,14 +44,6 @@ pub(crate) fn routes() -> Router<ApiState> {
         )
 }
 
-fn now_ms() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64
-}
-
 async fn current(state: &ApiState, kind: &str, id: &str) -> impl IntoResponse {
     ok(state.locks.current(kind, id, now_ms())).into_response()
 }
@@ -59,28 +54,7 @@ async fn acquire(
     id: &str,
     body: AcquireLockBody,
 ) -> axum::response::Response {
-    if body.owner_id.is_empty() {
-        return err(InvalidParams::validation("owner_id must not be empty")).into_response();
-    }
-    let before = state
-        .locks
-        .current(kind, id, now_ms())
-        .map(|view| view.owner_id);
-    let view = state
-        .locks
-        .acquire(kind, id, &body.owner_id, &body.owner_name);
-    if before.as_deref() != Some(view.owner_id.as_str()) {
-        publish_lock_event(
-            &state.ctx,
-            kind,
-            id,
-            "acquired",
-            &view.owner_id,
-            &view.owner_name,
-        )
-        .await;
-    }
-    ok(view).into_response()
+    acquire_lock_response(state, kind, id, body).await
 }
 
 async fn heartbeat(
@@ -89,24 +63,7 @@ async fn heartbeat(
     id: &str,
     body: OwnerBody,
 ) -> axum::response::Response {
-    let before = state.locks.current(kind, id, now_ms());
-    match state.locks.heartbeat(kind, id, &body.owner_id) {
-        Some(view) => ok(view).into_response(),
-        None => {
-            if let Some(prev) = before {
-                publish_lock_event(
-                    &state.ctx,
-                    kind,
-                    id,
-                    "expired",
-                    &prev.owner_id,
-                    &prev.owner_name,
-                )
-                .await;
-            }
-            err(InvalidParams::validation("no active lease to renew")).into_response()
-        }
-    }
+    heartbeat_lock_response(state, kind, id, body).await
 }
 
 async fn release(
@@ -115,25 +72,7 @@ async fn release(
     id: &str,
     body: OwnerBody,
 ) -> axum::response::Response {
-    let before = state.locks.current(kind, id, now_ms());
-    let after: Option<LockView> = state.locks.release(kind, id, &body.owner_id);
-    if let Some(prev) = before {
-        let changed = after
-            .as_ref()
-            .is_none_or(|view| view.owner_id != prev.owner_id);
-        if changed {
-            publish_lock_event(
-                &state.ctx,
-                kind,
-                id,
-                "released",
-                &prev.owner_id,
-                &prev.owner_name,
-            )
-            .await;
-        }
-    }
-    ok(after).into_response()
+    release_lock_response(state, kind, id, body).await
 }
 
 // ── node template locks ──────────────────────────────────────────

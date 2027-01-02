@@ -10,7 +10,12 @@ import type {
 } from '#lib/types/models';
 import { showImpactToast, toPromoteReport } from '#lib/services/dependencies';
 import { getGraphEdges, getGraphNodes, toWorkflowGraph } from '#lib/services/graph';
-import { listDefinitionDrafts, listDefinitionVersions } from '#lib/services/definitions';
+import {
+	listDefinitionDrafts,
+	listDefinitionVersions,
+	writeHeaders,
+	type DefinitionWriteGuard,
+} from '#lib/services/definitions';
 
 interface WorkflowDto {
 	id?: string;
@@ -226,20 +231,26 @@ export async function updateWorkflow(id: string, updates: Partial<Workflow>): Pr
  * downstream impact, so callers must pass nodes, edges and config — never
  * a partial patch.
  */
-export async function replaceWorkflow(id: string, definition: object): Promise<Workflow> {
+export async function replaceWorkflow(
+	id: string,
+	definition: object,
+	guard: DefinitionWriteGuard,
+): Promise<Workflow> {
 	const data = await call<unknown>(
 		client.PUT('/api/v1/workflows/{id}', {
 			params: { path: { id } },
 			body: definition,
+			headers: writeHeaders(guard),
 		}),
 	);
 	return savedWorkflow(data, id);
 }
 
 /** Delete a workflow. */
-export async function deleteWorkflow(id: string): Promise<boolean> {
+export async function deleteWorkflow(id: string, guard: DefinitionWriteGuard): Promise<boolean> {
 	const { response } = await client.DELETE('/api/v1/workflows/{id}', {
 		params: { path: { id } },
+		headers: writeHeaders(guard),
 	});
 	return response.ok;
 }
@@ -250,13 +261,6 @@ export async function exportWorkflow(id: string): Promise<void> {
 		`/api/v1/workflows/${encodeURIComponent(id)}/export?download=true`,
 		`workflow-${id}.json`,
 	);
-}
-
-/** Import a workflow definition from JSON text, returning the new id. */
-export async function importWorkflow(json: string): Promise<string> {
-	const data = await call<string>(client.POST('/api/v1/workflows/import', { body: { json } }));
-	if (!data) throw new Error('Import returned no id');
-	return data;
 }
 
 /** Create a minimal start→end workflow and return it. */

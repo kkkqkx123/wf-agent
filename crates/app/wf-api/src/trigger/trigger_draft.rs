@@ -33,7 +33,15 @@ pub async fn save_draft(
     template: &wf_types::TriggerTemplateStorageMetadata,
 ) -> ApiResult<()> {
     validate_draft_parse(template)?;
-    ctx.storage.trigger_draft.save(template).await?;
+    let mut next = template.clone();
+    next.revision = ctx
+        .storage
+        .trigger_draft
+        .load(&next.id)
+        .await?
+        .map(|stored| stored.revision + 1)
+        .unwrap_or(1);
+    ctx.storage.trigger_draft.save(&next).await?;
     Ok(())
 }
 

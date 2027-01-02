@@ -12,6 +12,7 @@
 		diffDefinitionVersions,
 		rollbackDefinition,
 		type DefinitionDiff,
+		type DefinitionWriteGuard,
 	} from '#lib/services/definitions';
 	import { buildVersionDiffView } from '#lib/graph/execution-projection';
 	import type { DisplayEdge, DisplayNode } from '#lib/graph/display-model';
@@ -28,10 +29,11 @@
 		versions: DefinitionVersion[];
 		nodes: DisplayNode[];
 		edges: DisplayEdge[];
+		withWriteGuard: (action: (guard: DefinitionWriteGuard) => Promise<unknown>) => Promise<unknown>;
 		onchanged: () => void;
 	}
 
-	let { kind, definitionId, versions, nodes, edges, onchanged }: Props = $props();
+	let { kind, definitionId, versions, nodes, edges, withWriteGuard, onchanged }: Props = $props();
 
 	let selectedId = $state<string | null>(null);
 	let compareFrom = $state('');
@@ -116,7 +118,7 @@
 		if (!rollbackTarget) return;
 		rollbackBusy = true;
 		try {
-			await rollbackDefinition(kind, definitionId, rollbackTarget);
+			await withWriteGuard((guard) => rollbackDefinition(kind, definitionId, rollbackTarget, guard));
 			rollbackArmed = false;
 			toasts.success(t('domain.versions.rolledBack', { rollbackTarget }));
 			onchanged();

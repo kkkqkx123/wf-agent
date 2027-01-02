@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use utoipa::{IntoParams, ToSchema};
 
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{get, patch, post};
 use axum::{Json, Router};
@@ -19,6 +20,7 @@ use wf_api::WorkflowDefinition;
 use wf_api::WorkflowLayout;
 use wf_api::WorkflowListOptions;
 
+use crate::api::definition::write_guard::require_write_guard;
 use crate::api::system::dependencies::PromoteReportDoc;
 use crate::envelope::{error_response, ok};
 use crate::extract::{IdPath, ListQuery, NamePath};
@@ -58,8 +60,6 @@ pub(crate) fn routes() -> Router<ApiState> {
         )
         .route("/workflows/export-all", post(handle_export_workflows))
         .route("/workflows/{id}/export", get(handle_export_workflow))
-        .route("/workflows/import", post(handle_import_workflow))
-        .route("/workflows/import-many", post(handle_import_many))
         .route("/workflows/{id}/metadata", patch(handle_update_metadata))
         .route(
             "/workflows/{id}/layout",
@@ -144,9 +144,15 @@ pub(crate) async fn handle_create_workflow(
 pub(crate) async fn handle_update_workflow(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(mut workflow): Json<WorkflowDefinition>,
 ) -> impl IntoResponse {
+    let (_, expected_revision) = match require_write_guard(&state, &headers, "workflow", &path.id).await {
+        Ok(guard) => guard,
+        Err(response) => return response,
+    };
     workflow.id = path.id;
+    workflow.revision = expected_revision;
     match wf_api::workflow::replace_workflow_with_impact(&state.ctx, &workflow).await {
         Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
@@ -164,7 +170,11 @@ pub(crate) async fn handle_update_workflow(
 pub(crate) async fn handle_delete_workflow(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "workflow", &path.id).await {
+        return response;
+    }
     match wf_api::workflow::delete_workflow(&state.ctx, &path.id).await {
         Ok(deleted) => ok(deleted).into_response(),
         Err(e) => error_response(e),
@@ -225,7 +235,11 @@ pub(crate) async fn handle_clone_workflow(
 pub(crate) async fn handle_publish_workflow(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "workflow", &path.id).await {
+        return response;
+    }
     match wf_api::workflow::publish_workflow(&state.ctx, &path.id).await {
         Ok(()) => ok(path.id).into_response(),
         Err(e) => error_response(e),
@@ -243,7 +257,11 @@ pub(crate) async fn handle_publish_workflow(
 pub(crate) async fn handle_unpublish_workflow(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "workflow", &path.id).await {
+        return response;
+    }
     match wf_api::workflow::unpublish_workflow(&state.ctx, &path.id).await {
         Ok(()) => ok(path.id).into_response(),
         Err(e) => error_response(e),
@@ -650,50 +668,6 @@ pub(crate) async fn handle_export_workflows(
     }
 }
 
-#[derive(Deserialize, ToSchema)]
-pub(crate) struct ImportBody {
-    json: String,
-    new_id: Option<String>,
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/workflows/import",
-    tag = "workflow",
-    request_body = ImportBody,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
-    security(("api_key" = []))
-)]
-pub(crate) async fn handle_import_workflow(
-    State(state): State<ApiState>,
-    Json(body): Json<ImportBody>,
-) -> impl IntoResponse {
-    match wf_api::workflow::import_workflow_json(&state.ctx, &body.json, body.new_id.as_deref())
-        .await
-    {
-        Ok(id) => ok(id).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/workflows/import-many",
-    tag = "workflow",
-    request_body = serde_json::Value,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
-    security(("api_key" = []))
-)]
-pub(crate) async fn handle_import_many(
-    State(state): State<ApiState>,
-    Json(json): Json<serde_json::Value>,
-) -> impl IntoResponse {
-    match wf_api::workflow::import_workflows(&state.ctx, &json).await {
-        Ok(ids) => ok(ids).into_response(),
-        Err(e) => error_response(e),
-    }
-}
-
 #[utoipa::path(
     patch,
     path = "/api/v1/workflows/{id}/metadata",
@@ -706,8 +680,12 @@ pub(crate) async fn handle_import_many(
 pub(crate) async fn handle_update_metadata(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(metadata): Json<HashMap<String, serde_json::Value>>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "workflow", &path.id).await {
+        return response;
+    }
     match wf_api::workflow::update_workflow_metadata(&state.ctx, &path.id, &metadata).await {
         Ok(()) => ok(metadata).into_response(),
         Err(e) => error_response(e),
@@ -744,8 +722,12 @@ pub(crate) async fn handle_get_workflow_layout(
 pub(crate) async fn handle_update_workflow_layout(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(layout): Json<WorkflowLayout>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "workflow", &path.id).await {
+        return response;
+    }
     match wf_api::workflow::save_workflow_layout(&state.ctx, &path.id, layout).await {
         Ok(saved) => ok(saved).into_response(),
         Err(e) => error_response(e),
@@ -763,7 +745,11 @@ pub(crate) async fn handle_update_workflow_layout(
 pub(crate) async fn handle_delete_workflow_layout(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "workflow", &path.id).await {
+        return response;
+    }
     match wf_api::workflow::reset_workflow_layout(&state.ctx, &path.id).await {
         Ok(()) => ok(None::<WorkflowLayout>).into_response(),
         Err(e) => error_response(e),

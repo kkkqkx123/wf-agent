@@ -2,6 +2,7 @@
 //! shared template library lives in `template/library`.
 
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
@@ -10,6 +11,7 @@ use utoipa::{IntoParams, ToSchema};
 
 use wf_api::{NodeTemplateStorageMetadata, TriggerTemplateStorageMetadata};
 
+use crate::api::definition::write_guard::require_write_guard;
 use crate::api::system::dependencies::PromoteReportDoc;
 use crate::envelope::{error_response, ok};
 use crate::extract::IdPath;
@@ -23,7 +25,6 @@ pub(crate) fn routes() -> Router<ApiState> {
             "/templates/node",
             get(handle_list_node_templates).post(handle_save_node_template),
         )
-        .route("/templates/node/import", post(handle_import_node_template))
         .route(
             "/templates/node/batch-delete",
             post(handle_batch_delete_node_templates),
@@ -43,10 +44,6 @@ pub(crate) fn routes() -> Router<ApiState> {
         .route(
             "/templates/trigger",
             get(handle_list_trigger_templates).post(handle_save_trigger_template),
-        )
-        .route(
-            "/templates/trigger/import",
-            post(handle_import_trigger_template),
         )
         .route(
             "/templates/trigger/search",
@@ -182,9 +179,15 @@ pub(crate) async fn handle_get_node_template(
 pub(crate) async fn handle_update_node_template(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(mut template): Json<NodeTemplateStorageMetadata>,
 ) -> impl IntoResponse {
+    let (_, expected_revision) = match require_write_guard(&state, &headers, "node", &path.id).await {
+        Ok(guard) => guard,
+        Err(response) => return response,
+    };
     template.id = wf_api::Id::from(path.id.clone());
+    template.revision = expected_revision;
     match wf_api::template::node_template::replace_node_template(&state.ctx, &template).await {
         Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
@@ -202,7 +205,11 @@ pub(crate) async fn handle_update_node_template(
 pub(crate) async fn handle_delete_node_template(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "node", &path.id).await {
+        return response;
+    }
     match wf_api::template::node_template::delete_node_template(&state.ctx, &path.id).await {
         Ok(deleted) => ok(deleted).into_response(),
         Err(e) => error_response(e),
@@ -243,29 +250,6 @@ pub(crate) async fn handle_export_node_template(
 #[into_params(parameter_in = Query)]
 pub(crate) struct ExportTemplateQuery {
     download: Option<bool>,
-}
-
-#[derive(Deserialize, ToSchema)]
-pub(crate) struct ImportBody {
-    json: String,
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/templates/node/import",
-    tag = "template",
-    request_body = ImportBody,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
-    security(("api_key" = []))
-)]
-pub(crate) async fn handle_import_node_template(
-    State(state): State<ApiState>,
-    Json(body): Json<ImportBody>,
-) -> impl IntoResponse {
-    match wf_api::template::node_template::import_template(&state.ctx, &body.json).await {
-        Ok(id) => ok(id).into_response(),
-        Err(e) => error_response(e),
-    }
 }
 
 // ── trigger templates ─────────────────────────────────────────────
@@ -373,9 +357,15 @@ pub(crate) async fn handle_get_trigger_template(
 pub(crate) async fn handle_update_trigger_template(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(mut template): Json<TriggerTemplateStorageMetadata>,
 ) -> impl IntoResponse {
+    let (_, expected_revision) = match require_write_guard(&state, &headers, "trigger", &path.id).await {
+        Ok(guard) => guard,
+        Err(response) => return response,
+    };
     template.id = wf_api::Id::from(path.id.clone());
+    template.revision = expected_revision;
     match wf_api::trigger::template::replace(&state.ctx, &template).await {
         Ok(report) => ok(PromoteReportDoc::from(report)).into_response(),
         Err(e) => error_response(e),
@@ -393,7 +383,11 @@ pub(crate) async fn handle_update_trigger_template(
 pub(crate) async fn handle_delete_trigger_template(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "trigger", &path.id).await {
+        return response;
+    }
     match wf_api::trigger::template::delete(&state.ctx, &path.id).await {
         Ok(deleted) => ok(deleted).into_response(),
         Err(e) => error_response(e),
@@ -426,24 +420,6 @@ pub(crate) async fn handle_export_trigger_template(
                 ok(json).into_response()
             }
         }
-        Err(e) => error_response(e),
-    }
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/templates/trigger/import",
-    tag = "template",
-    request_body = ImportBody,
-    responses((status = 200, description = "Success", body = crate::envelope::ApiEnvelope<serde_json::Value>), (status = 400, description = "Invalid parameters", body = crate::envelope::ErrorResponse), (status = 500, description = "Internal server error", body = crate::envelope::ErrorResponse)),
-    security(("api_key" = []))
-)]
-pub(crate) async fn handle_import_trigger_template(
-    State(state): State<ApiState>,
-    Json(body): Json<ImportBody>,
-) -> impl IntoResponse {
-    match wf_api::trigger::template::import_template(&state.ctx, &body.json).await {
-        Ok(id) => ok(id).into_response(),
         Err(e) => error_response(e),
     }
 }

@@ -2,12 +2,14 @@
 //! rollback.
 
 use axum::extract::{Path, Query, State};
+use axum::http::HeaderMap;
 use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use serde::Deserialize;
 use utoipa::{IntoParams, ToSchema};
 
+use crate::api::definition::write_guard::require_write_guard;
 use crate::envelope::{error_response, ok};
 use crate::extract::{IdPath, IdVersionPath};
 use crate::router::ApiState;
@@ -97,8 +99,12 @@ pub(crate) struct SaveVersionBody {
 pub(crate) async fn handle_save_version(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(body): Json<SaveVersionBody>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "node", &path.id).await {
+        return response;
+    }
     match wf_api::template::node_version::save_node_template_version(
         &state.ctx,
         &path.id,
@@ -130,8 +136,12 @@ pub(crate) struct RollbackBody {
 pub(crate) async fn handle_rollback(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(body): Json<RollbackBody>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "node", &path.id).await {
+        return response;
+    }
     match wf_api::template::node_version::rollback_node_template(
         &state.ctx,
         &path.id,
@@ -156,7 +166,11 @@ pub(crate) async fn handle_rollback(
 pub(crate) async fn handle_delete_version(
     State(state): State<ApiState>,
     Path(path): Path<IdVersionPath>,
+    headers: HeaderMap,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "node", &path.id).await {
+        return response;
+    }
     match wf_api::template::node_version::delete_node_template_version(
         &state.ctx,
         &path.id,
@@ -199,9 +213,13 @@ pub(crate) struct IncrementNodeVersionQuery {
 pub(crate) async fn handle_increment_version(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Query(query): Query<IncrementNodeVersionQuery>,
     Json(body): Json<IncrementNodeVersionBody>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "node", &path.id).await {
+        return response;
+    }
     let strategy = match query.level.as_deref() {
         None | Some("patch") => wf_types::VersionStrategy::Patch,
         Some("minor") => wf_types::VersionStrategy::Minor,
@@ -244,8 +262,12 @@ pub(crate) async fn handle_increment_version(
 pub(crate) async fn handle_prune_versions(
     State(state): State<ApiState>,
     Path(path): Path<IdPath>,
+    headers: HeaderMap,
     Json(policy): Json<wf_types::SnapshotPrunePolicy>,
 ) -> impl IntoResponse {
+    if let Err(response) = require_write_guard(&state, &headers, "node", &path.id).await {
+        return response;
+    }
     match wf_api::definition::draft::prune_definition_versions(
         &state.ctx,
         wf_api::definition::draft::DefinitionKind::Node,

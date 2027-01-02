@@ -4,6 +4,7 @@ import { resolve } from '$app/paths';
 import type { ResolvedPathname } from '$app/types';
 import { GraphEditStore } from '#lib/graph/edit-store.svelte';
 import { EditLockStore } from '#lib/stores/edit-lock.svelte';
+import type { DefinitionWriteGuard } from '#lib/services/definitions';
 import type { CanvasPosition } from '#lib/graph/canvas-model';
 import { createWorkflow, deleteWorkflow, replaceWorkflow } from '#lib/services/workflows';
 import { getWorkflowLayout, saveWorkflowLayout } from '#lib/services/layout';
@@ -171,6 +172,11 @@ export class TemplateEditController {
 		const kind = this.kind;
 		const detail = this.detail;
 		if (!kind || !detail) return;
+		if (this.lockStore) {
+			const previous = this.lockStore;
+			this.lockStore = null;
+			void previous.releaseAndDispose();
+		}
 		if (tab === 'graph' && kind !== 'workflow') tab = 'json';
 		this.editMode = true;
 		this.editTab = tab;
@@ -195,9 +201,67 @@ export class TemplateEditController {
 		this.serverIssues = [];
 		this.validatedText = null;
 		this.syntaxError = null;
-		if (this.lockStore) {
-			this.lockStore.acknowledgeLockLoss();
-			void this.lockStore.release();
+		const store = this.lockStore;
+		this.lockStore = null;
+		if (store) {
+			store.acknowledgeLockLoss();
+			void store.releaseAndDispose().then((ok) => {
+				if (!ok && this.lockStore === null) this.lockStore = store;
+			});
+		}
+	}
+
+	async retryLockRelease(): Promise<void> {
+		const store = this.lockStore;
+		if (!store) return;
+		const ok = await store.retryRelease();
+		if (ok && !this.editMode) this.lockStore = null;
+	}
+
+	/** Explicit write credential from the single edit controller lock. */
+	writeGuard(): DefinitionWriteGuard | null {
+		const store = this.lockStore;
+		const leaseId = store?.currentLeaseId ?? null;
+		if (!store || !store.held || !leaseId) return null;
+		return { leaseId, revision: this.detail?.revision ?? 0 };
+	}
+
+	/**
+	 * Run one guarded write with the editing lease when held, otherwise with a
+	 * short-lived temporary lease that is always released afterwards.
+	 */
+	async withTemporaryWriteGuard<T>(
+		action: (guard: DefinitionWriteGuard) => Promise<T>,
+	): Promise<T> {
+		const kind = this.kind;
+		if (!kind || this.isNew) throw new Error('No definition is loaded');
+		const current = this.lockStore;
+		if (current && current.held) {
+			const guard = this.writeGuard();
+			if (!guard) throw new Error('Editing lease token is unavailable');
+			return action(guard);
+		}
+		if (current && current.releasing) throw new Error('The previous lease is still being released');
+		const temp = new EditLockStore(kind);
+		temp.watch(this.routeIdParam);
+		const acquired = await temp.acquire();
+		if (!acquired) {
+			const holder = temp.displayHolder;
+			await temp.releaseAndDispose();
+			throw new Error(`Definition is locked by ${holder}`);
+		}
+		const leaseId = temp.currentLeaseId;
+		if (!leaseId) {
+			await temp.releaseAndDispose();
+			throw new Error('Temporary lease returned no token');
+		}
+		try {
+			return await action({ leaseId, revision: this.detail?.revision ?? 0 });
+		} finally {
+			const released = await temp.releaseAndDispose();
+			if (!released) {
+				toasts.warning(t('page.templates.lockReleaseFailed'), temp.releaseError ?? undefined);
+			}
 		}
 	}
 
@@ -220,11 +284,7 @@ export class TemplateEditController {
 
 	private async acquireEditLock(): Promise<void> {
 		const kind = this.kind;
-		if (!kind || !supportsDefinitionLock(kind)) {
-			this.lockStore = null;
-			return;
-		}
-		if (this.isNew) {
+		if (!kind || this.isNew) {
 			this.lockStore = null;
 			return;
 		}
@@ -456,25 +516,33 @@ export class TemplateEditController {
 					}),
 				);
 			} else if (kind === 'workflow') {
+				const guard = this.writeGuard();
+				if (!guard) throw new Error('Editing lease is unavailable');
 				const definition = templateBackendDefinition(
 					kind,
 					value,
 					this.routeIdParam,
 					this.routeIdParam,
 				);
-				await replaceWorkflow(this.routeIdParam, { ...definition, id: this.routeIdParam });
-				await this.saveTemplateLayout().catch((e) => {
+				await this.saveTemplateLayout(guard).catch((e) => {
 					toasts.warning(
 						t('page.templates.layoutSaveFailed'),
 						e instanceof Error ? e.message : undefined,
 					);
 				});
+				await replaceWorkflow(
+					this.routeIdParam,
+					{ ...definition, id: this.routeIdParam },
+					guard,
+				);
 				toasts.success(t('page.templates.saved'));
 				this.session.markClean();
 				this.exitEdit();
 				await this.context.loadDetail(kind, this.routeIdParam, 'preview');
 			} else {
-				await saveTemplate(kind, this.routeIdParam, this.editedPayload(value));
+				const guard = this.writeGuard();
+				if (!guard) throw new Error('Editing lease is unavailable');
+				await saveTemplate(kind, this.routeIdParam, this.editedPayload(value), guard);
 				toasts.success(t('page.templates.saved'));
 				this.session.markClean();
 				this.exitEdit();
@@ -521,13 +589,15 @@ export class TemplateEditController {
 
 	async runDelete(): Promise<void> {
 		const kind = this.kind;
-		if (!kind || this.isNew) return;
+		if (!kind || this.isNew || this.editMode) return;
 		try {
-			if (kind === 'workflow') {
-				await deleteWorkflow(this.routeIdParam);
-			} else {
-				await deleteTemplate(kind, this.routeIdParam);
-			}
+			await this.withTemporaryWriteGuard(async (guard) => {
+				if (kind === 'workflow') {
+					await deleteWorkflow(this.routeIdParam, guard);
+				} else {
+					await deleteTemplate(kind, this.routeIdParam, guard);
+				}
+			});
 			toasts.success(t('page.templates.deleted'));
 			await this.backToLibrary();
 		} catch (e) {
@@ -655,7 +725,7 @@ export class TemplateEditController {
 	}
 
 	/** Save edited canvas positions with the workflow definition. */
-	private async saveTemplateLayout(): Promise<void> {
+	private async saveTemplateLayout(guard: DefinitionWriteGuard): Promise<void> {
 		if (this.kind !== 'workflow' || this.isNew) return;
 		const entries = Object.entries(this.templateEditStore.positions);
 		if (entries.length === 0) return;
@@ -664,10 +734,14 @@ export class TemplateEditController {
 		);
 		const id = this.routeIdParam;
 		const saved = await getWorkflowLayout(id).catch(() => null);
-		await saveWorkflowLayout(id, {
-			positions: { ...(saved?.positions ?? {}), ...positions },
-			...(saved?.settings ? { settings: saved.settings } : {}),
-		});
+		await saveWorkflowLayout(
+			id,
+			{
+				positions: { ...(saved?.positions ?? {}), ...positions },
+				...(saved?.settings ? { settings: saved.settings } : {}),
+			},
+			guard,
+		);
 	}
 
 	discardEditsAndLeave(): void {
@@ -683,10 +757,9 @@ export class TemplateEditController {
 	/** Release the lease and stop timers when the route unmounts. */
 	dispose(): void {
 		this.acquirePromise = null;
-		if (this.lockStore) {
-			this.lockStore.releaseAndDispose();
-			this.lockStore = null;
-		}
+		const store = this.lockStore;
+		this.lockStore = null;
+		if (store) void store.releaseAndDispose();
 	}
 
 }

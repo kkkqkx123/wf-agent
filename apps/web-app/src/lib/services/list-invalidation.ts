@@ -1,4 +1,5 @@
 import { openRealtime } from '#lib/api/realtime';
+import { live } from '#lib/stores/live.svelte';
 import type { StreamState } from '#lib/api/sse';
 import type { EventRecord } from '#lib/types/models';
 
@@ -136,14 +137,10 @@ export function watchDefinitionInvalidation(
 		document.addEventListener('visibilitychange', onVisibilityChange);
 	}
 
-	const unsubscribe = openRealtime({
-		dimensions: [{ global: true, eventTypes: [DEFINITION_DIRTY_TYPE] }],
-		onEvent: (event) => {
-			if (event.type.trim().toUpperCase() !== DEFINITION_DIRTY_TYPE) return;
-			pending.push(event);
-			if (timer === null) timer = setTimeout(flush, INVALIDATION_DEBOUNCE_MS);
-		},
-		onState: () => undefined,
+	const unsubscribe = live.subscribe((event) => {
+		if (event.type.trim().toUpperCase() !== DEFINITION_DIRTY_TYPE) return;
+		pending.push(event);
+		if (timer === null) timer = setTimeout(flush, INVALIDATION_DEBOUNCE_MS);
 	});
 
 	return () => {
